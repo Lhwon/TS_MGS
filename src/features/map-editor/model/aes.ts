@@ -4,7 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { serializeLegacy, type LegacySource, type MapDocument } from '@/entities/map/index.ts'
+import { serializeLegacy, type LegacySource } from '@/entities/map/model/legacyWriter.ts'
+import { type MapDocument } from '@/entities/map/model/map.ts'
 
 export interface AesVehicle {
   width: number

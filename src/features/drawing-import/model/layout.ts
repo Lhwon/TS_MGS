@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import { parseDocument, type MapDocument, type MapLayout } from '@/entities/map/index.ts'
+import { parseDocument, type MapDocument, type MapLayout } from '@/entities/map/model/map.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'
 export interface LayoutOptions {
   widthMm?: number
@@ -91,7 +91,7 @@ export const createLayout = (
   }
   return parseDocument(JSON.stringify({ ...map, layout })).layout!
 }
-export { layoutCorners } from '@/entities/map/index.ts'
+export { layoutCorners } from '@/entities/map/model/interaction.ts'
 /**
  * 이미 적용한 배경과 같은 좌표에 생성 경로를 정렬하는 도면 맞춤
  * @param map 새로 생성한 원본 좌표 지도

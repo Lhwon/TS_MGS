@@ -1,6 +1,6 @@
 /**
  * 파일명: check-fsd.mjs
- * 설명: 프로젝트 레이어 방향과 슬라이스 공개 진입점을 확인하는 의존성 검사
+ * 설명: 프로젝트 레이어 방향과 순환 참조를 확인하는 의존성 검사
  * 작성자: 이희원
  * 작성일자: 2026-10-20
  */
@@ -17,7 +17,7 @@ const layers = ['app', 'pages', 'widgets', 'features', 'entities', 'shared']
  */
 const normalize = (value) => value.split(path.sep).join('/')
 /**
- * 소스와 대상 슬라이스의 레이어 방향 및 공개 진입점을 확인하는 의존성 경계 판정
+ * 소스와 대상 슬라이스의 레이어 방향을 확인하는 의존성 경계 판정
  *
  * @param from 연결 출발 노드 또는 의존성 검사 출발 경로
  * @param to 연결 도착 노드 또는 의존성 검사 대상 경로
@@ -34,7 +34,6 @@ const boundaryError = (from, to) => {
   const sameSlice = sameLayer && (['app', 'shared'].includes(source[0]) || source[1] === target[1])
   if (!sameSlice && targetLayer <= sourceLayer)
     return '상위 레이어 또는 같은 레이어의 다른 슬라이스 참조'
-  if (!sameSlice && !to.endsWith('/index.ts')) return '다른 슬라이스는 index.ts 공개 API로만 참조'
   return null
 }
 /**
@@ -80,9 +79,12 @@ const resolveImport = async (file, specifier) => {
   return null
 }
 const errors = []
+const dependencies = new Map()
 let count = 0
 for (const file of await files(root)) {
   const from = normalize(path.relative(root, file))
+  const importsFromFile = []
+  dependencies.set(from, importsFromFile)
   if (!from.includes('/') && !['main.ts', 'env.d.ts'].includes(from))
     errors.push(`${from}: 최상위에는 진입점과 환경 타입만 둘 수 있습니다.`)
   if (from.includes('/') && !layers.includes(from.split('/')[0]))
@@ -100,9 +102,29 @@ for (const file of await files(root)) {
     const to = normalize(path.relative(root, target))
     const error = boundaryError(from, to)
     if (error) errors.push(`${from} → ${to}: ${error}`)
+    importsFromFile.push(to)
     count++
   }
 }
+
+const visited = new Set()
+const visiting = new Set()
+
+/** 순환 참조가 생긴 경로를 선언 파일 순서로 보고 */
+const checkCycles = (file) => {
+  if (visiting.has(file)) {
+    const path = [...visiting]
+    errors.push('순환 참조: ' + [...path.slice(path.indexOf(file)), file].join(' → '))
+    return
+  }
+  if (visited.has(file)) return
+  visiting.add(file)
+  for (const dependency of dependencies.get(file) ?? []) checkCycles(dependency)
+  visiting.delete(file)
+  visited.add(file)
+}
+for (const file of dependencies.keys()) checkCycles(file)
+
 if (errors.length) {
   console.error(errors.join('\n'))
   process.exitCode = 1

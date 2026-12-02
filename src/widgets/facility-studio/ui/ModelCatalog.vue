@@ -8,7 +8,8 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiClose, mdiCubeOutline, mdiFolderOpenOutline } from '@mdi/js'
 import { VIcon, VProgressLinear } from 'vuetify/components'
-import { facilityLight, facilityModelSize, type FacilityAsset } from '@/entities/facility/index.ts'
+import { facilityLight, type FacilityAsset } from '@bem/map3d'
+import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
 import { createModelThumbnails } from '@/widgets/facility-studio/lib/modelThumbnails.ts'
 
 const category = defineModel<NonNullable<FacilityAsset['catalogCategory']>>('category', { required: true })

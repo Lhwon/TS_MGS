@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { VSlider } from 'vuetify/components'
-import { maxLightTemperature, minLightTemperature, type FacilityLight, type FacilityLightAngles } from '@/entities/facility/index.ts'
+import { maxLightTemperature, minLightTemperature, type FacilityLight, type FacilityLightAngles } from '@bem/map3d'
 
 const kind = defineModel<FacilityLight['kind']>('kind', { required: true })
 const temperature = defineModel<string>('temperature', { required: true })

@@ -4,8 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import { emptyDocument, parseDocument } from '@/entities/map/index.ts'
-import type { MapDocument } from '@/entities/map/index.ts'
+import { emptyDocument, parseDocument } from '@/entities/map/model/map.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
 import type {
   DrawingAttachment,
   DrawingGraph,

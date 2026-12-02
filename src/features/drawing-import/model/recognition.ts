@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import type { DrawingObject } from '@/entities/map/index.ts'
+import type { DrawingObject } from '@/entities/map/model/map.ts'
 import type {
   DrawingAttachment,
   DrawingGraph,

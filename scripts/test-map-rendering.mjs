@@ -516,7 +516,7 @@ try {
       labels: view.labelCanvas.width,
     }
   })
-  assert.equal(topology.radius, 50)
+  assert.equal(topology.radius, 42.5)
   assert.equal(topology.nodes, 8000)
   assert.equal(topology.canvas, topology.labels)
   assert.equal(topology.far, 20000)
@@ -610,7 +610,7 @@ try {
   nodeSize2D.forEach((sample, index) => {
     assert.ok(Math.abs(sample.radiusMm - nodeSize3D[index].radiusMm) < 0.001)
     assert.ok(Math.abs(sample.radiusPixels - nodeSize3D[index].radiusPixels) < 0.001)
-    assert.ok(Math.abs(sample.radiusPixels - Math.max(2.5, 50 * sample.pixelsPerMm)) < 0.001)
+    assert.ok(Math.abs(sample.radiusPixels - Math.max(2.125, 42.5 * sample.pixelsPerMm)) < 0.001)
   })
   await page.evaluate(async () => {
     const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')

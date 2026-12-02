@@ -18,7 +18,7 @@ import {
   readScheduleGroups,
   type RouteSettingKey,
 } from '@/features/map-editor/model/contextFiles.ts'
-import { downloadJson } from '@/shared/lib/files/index.ts'
+import { downloadJson } from '@/shared/lib/files/fileDialogs.ts'
 
 const target = defineModel<{ nodeId: number } | { portId: string }>()
 const editor = useEditor()

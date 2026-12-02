@@ -7,9 +7,9 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import { surfaceForPart, surfaceMaterials, type FacilityPart } from '@/entities/facility/index.ts'
-import { createSpacePan } from '@/shared/lib/input/index.ts'
-import { mgsTheme } from '@/entities/map/index.ts'
+import { surfaceForPart, surfaceMaterials, type FacilityPart } from '@bem/map3d'
+import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
+import { mgsTheme } from '@/entities/map/model/view.ts'
 import { getWallOverlapPass } from '@/widgets/facility-studio/lib/wallOverlapPass.ts'
 
 /**

@@ -8,16 +8,15 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import {
-  ContextDataEditor,
-  DEFAULT_AES_VEHICLE,
-  readAesVehicle,
-  useEditor,
-} from '@/features/map-editor/index.ts'
-import { createMapScene } from '@/widgets/map-canvas/lib/MapScene'
-import { calibrateDrawingMap } from '@/features/drawing-import/index.ts'
-import { calculateCurve, MAX_NODES } from '@/entities/map/index.ts'
-import type { Layers, MapShape } from '@/entities/map/index.ts'
+import ContextDataEditor from '@/features/map-editor/ui/ContextDataEditor.vue'
+import { DEFAULT_AES_VEHICLE, readAesVehicle } from '@/features/map-editor/model/aes.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useMapViewport } from '@/widgets/map-canvas/model/useMapViewport.ts'
+import { calibrateDrawingMap } from '@/features/drawing-import/model/drawing.ts'
+import { calculateCurve } from '@/entities/map/model/curve.ts'
+import { MAX_NODES } from '@/entities/map/model/map.ts'
+import type { Layers } from '@/entities/map/model/view.ts'
+import type { MapShape } from '@/entities/map/model/map.ts'
 const props = defineProps<{
   layers: Layers
 }>()
@@ -46,12 +45,11 @@ const calibrate = () => {
     editor.applyComputedMap(calibrated)
     calibrationError.value = ''
     editor.message = '도면 축척을 mm로 확정했습니다.'
-    scene?.fit()
+    scene.value?.fit()
   } catch (cause) {
     calibrationError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
-watch(showDrawing, (visible) => scene?.setDrawingVisible(visible))
 watch(
   () => editor.mapRevision,
   () => {
@@ -113,9 +111,9 @@ const refreshCurvePreview = () => {
     const curve = draft.open
       ? draftCurve.value
       : calculateCurve(editor.document, editor.selectedId, drawingPoint, editor.curveOptions)
-    scene?.setCurvePreview(curve?.points)
+    scene.value?.setCurvePreview(curve?.points)
   } catch {
-    scene?.setCurvePreview()
+    scene.value?.setCurvePreview()
   }
 }
 watch(
@@ -312,7 +310,7 @@ const placeVehicle = (nodeId: number | null, degree?: number) => {
         ? control.vehicleDegree / 1000 - (control.reverse === 1 ? 180 : 0)
         : (Math.atan2(destination.y - node.y, destination.x - node.x) * 180) / Math.PI
   }
-  scene?.addVehiclePreview(node.x, node.y, heading, vehicleDimensions.value)
+  scene.value?.addVehiclePreview(node.x, node.y, heading, vehicleDimensions.value)
   vehicleCount.value++
   closeMenu()
 }
@@ -332,7 +330,7 @@ const loadVehicleConfig = async (event: Event) => {
 /** 지도에 누적된 차량 외곽을 모두 지우는 미리보기 정리 */
 const clearVehicles = () => {
   vehicleCount.value = 0
-  scene?.clearVehiclePreviews()
+  scene.value?.clearVehiclePreviews()
   closeMenu()
 }
 /** 우클릭 대상이 선택된 상태로 기존 객체 편집창 열기 */
@@ -471,7 +469,7 @@ const escape = (event: KeyboardEvent) => {
     draft.open = false
     repeat.value = undefined
     shapeMove.value = undefined
-    scene?.cancelInteraction()
+    scene.value?.cancelInteraction()
   }
 }
 /**
@@ -639,7 +637,6 @@ const add = () => {
     draft.open = false
   })
 }
-let scene: ReturnType<typeof createMapScene> | undefined
 /**
  * 편집 명령의 예외를 지도 상태 메시지로 변환
  *
@@ -820,78 +817,25 @@ const handleMapCursorMove = (worldX: number, worldY: number) => {
   emit('cursor', worldX, worldY)
 }
 
+const { scene, resetViewport } = useMapViewport({
+  host, editor, layers: () => props.layers, showDrawing,
+  events: {
+    click: handleMapClick, context: handleMapContextMenu, area: handleMapAreaDrag,
+    cursor: handleMapCursorMove, zoom: (value) => emit('zoom', value),
+  },
+  pathPoints: () => editor.pathPlanPreview.flatMap((id) => {
+    const node = nodesById.value.get(id)
+    return node ? [node] : []
+  })  ,
+  onDocumentChange: () => { closeMenu(); draft.open = false },
+  reportError: (message) => { error.value = message },
+})
+
 onMounted(() => {
   document.addEventListener('pointerdown', outsideMenu, true)
   window.addEventListener('keydown', escape)
-  try {
-    scene = createMapScene(host.value!, {
-      click: handleMapClick,
-      context: handleMapContextMenu,
-      area: handleMapAreaDrag,
-      cursor: handleMapCursorMove,
-      zoom: (value) => emit('zoom', value),
-    })
-    scene.setRenderPaused(editor.renderPaused)
-    scene.setDocument(editor.visibleDocument, editor.theme)
-    scene.setLayers(props.layers)
-    scene.setCrosshair(editor.showCrosshair)
-    scene.setPortDisplayType(editor.portDisplayType)
-    scene.setViewRotation(editor.viewTurns)
-    scene.setSelectedPort(editor.selectedPortId)
-    scene.setTool(editor.tool)
-    scene.fit()
-  } catch (cause) {
-    error.value = `Three.js 초기화 실패: ${cause instanceof Error ? cause.message : String(cause)}`
-  }
 })
-watch(
-  () => editor.selectedIds,
-  (ids) => scene?.setAreaSelection(ids),
-)
-watch(
-  () => [editor.visibleDocument, editor.theme] as const,
-  ([map, theme], [previous]) => {
-    if (map !== previous) {
-      closeMenu()
-      draft.open = false
-    }
-    scene?.setDocument(map, theme)
-    if (!editor.canUndo && !editor.canRedo && map !== previous) scene?.fit()
-  },
-)
-watch(
-  () => editor.selectedId,
-  (id) => scene?.setSelected(id),
-)
-watch(
-  () => editor.selectedPortId,
-  (id) => scene?.setSelectedPort(id),
-)
-watch(
-  () => [editor.tool, editor.readOnly] as const,
-  ([tool]) => scene?.setTool(tool),
-)
-watch(
-  () => props.layers,
-  (layers) => scene?.setLayers(layers),
-  { deep: true },
-)
-/** 계획 경로에 속한 노드 좌표를 지도 수정 없이 별도 강조 레이어로 표시 */
-const refreshPathPlan = () => {
-  const points = editor.pathPlanPreview.flatMap((id) => {
-    const node = nodesById.value.get(id)
-    return node ? [node] : []
-  })
-  scene?.setPathPlanPreview(points)
-}
-watch([() => editor.pathPlanPreview, () => editor.visibleDocument], refreshPathPlan)
-watch(() => editor.viewTurns, (turns) => scene?.setViewRotation(turns))
-watch(() => editor.showCrosshair, (visible) => scene?.setCrosshair(visible))
-watch(() => editor.portDisplayType, (type) => scene?.setPortDisplayType(type))
-watch(
-  () => editor.renderPaused,
-  (paused) => scene?.setRenderPaused(paused),
-)
+
 watch(
   () => editor.mapRevision,
   () => {
@@ -900,39 +844,34 @@ watch(
     draft.open = false
     repeat.value = undefined
     shapeMove.value = undefined
-    scene?.cancelInteraction()
-    scene?.setDocument(editor.visibleDocument, editor.theme)
-    contextData.value = undefined
-    clearVehicles()
-    scene?.fit()
+    resetViewport(() => { contextData.value = undefined; clearVehicles() })
   },
   { flush: 'post' },
 )
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', outsideMenu, true)
   window.removeEventListener('keydown', escape)
-  scene?.dispose()
 })
 /**
  * 원본 지도 맞춤 규칙을 렌더러에 전달하는 화면 맞춤
  * @param alternate 여백 없는 원본 맞춤 규칙의 적용 여부
  */
-const fit = (alternate = false) => scene?.fit(alternate)
+const fit = (alternate = false) => scene.value?.fit(alternate)
 /**
  * 지정 노드를 중심으로 지도 화면을 이동하는 포커스 전달
  * @param id 화면 중심에 배치할 노드 식별자
  */
-const focus = (id: number) => scene?.focus(id)
+const focus = (id: number) => scene.value?.focus(id)
 /**
  * 확대 배수를 지도 렌더러에 전달하는 배율 변경
  * @param factor 현재 화면 배율에 적용할 확대 또는 축소 비율
  */
-const zoomBy = (factor: number) => scene?.zoomBy(factor)
+const zoomBy = (factor: number) => scene.value?.zoomBy(factor)
 /**
  * 현재 지도와 라벨의 합성 이미지를 다운로드하는 지도 캡처
  */
 const capture = () => {
-  const image = scene?.capture()
+  const image = scene.value?.capture()
   if (!image) return
   const anchor = document.createElement('a')
   anchor.href = image

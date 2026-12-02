@@ -5,7 +5,7 @@
  * 작성일자: 2026-11-23
  */
 import * as THREE from 'three'
-import type { FacilityInstance, facilityScaleLimits, Point3 } from '@/entities/facility/index.ts'
+import type { FacilityInstance, facilityScaleLimits, Point3 } from '@bem/map3d'
 import { projectSelectionHandles, type SelectionProjection } from '@/widgets/facility-studio/lib/selectionHandles.ts'
 import { snapToStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
 

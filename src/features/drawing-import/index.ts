@@ -14,6 +14,7 @@ export {
 } from '@/features/drawing-import/model/drawing.ts'
 export type {
   DrawingAttachment,
+  CadDrawingSummary,
   DrawingVision,
   DrawingGraph,
   RouteColor,

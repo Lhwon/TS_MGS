@@ -6,7 +6,8 @@
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { shortestMapPath, useEditor } from '@/features/map-editor/index.ts'
+import { shortestMapPath } from '@/features/map-editor/model/operations.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
 
 const editor = useEditor()
 const showVirtual = ref(false)

@@ -10,6 +10,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import fs from 'node:fs/promises'
 import { appendHandlingModels } from './material-handling-models.mjs'
 import { embedSurfaceTextures } from './wood-texture.mjs'
+import { appendCeramCadModels, detailCeramProcess } from './ceram-cad-models.mjs'
 
 /** 내장 바이너리 내보내기의 파일 읽기 어댑터 */
 class ExportReader {
@@ -36,7 +37,16 @@ const cargoIds = new Set(['wooden-crate', 'wooden-crate-stack'])
 const handlingOnly = process.argv.includes('--handling-only')
 const rackOnly = process.argv.includes('--rack-only')
 const handlingIds = new Set(['centering-station', 'double-deck-conveyor'])
-const output = 'public/models/ceram-mp5'
+/** 현장 프로젝트의 적용 전 검증에 사용할 모델 출력 범위 */
+const siteOption = process.argv.indexOf('--site-output')
+const siteOutput = siteOption === -1 ? undefined : process.argv[siteOption + 1]
+if (siteOption !== -1 && !siteOutput) throw new Error('현장 모델 출력 폴더를 지정하세요.')
+const siteIds = new Set([
+  'storage-rack', 'roller-conveyor', 'discrete-spray', 'lehr', 'chain-conveyor-102',
+  'chain-conveyor-lcp', 'l-frame-15', 'l-frame-25', 'spray-ceiling-panel', 'spray-linear-led',
+  'vi-inspection-cell', 'vi-transfer-table', 'vi-repack-station',
+])
+const output = siteOutput ?? 'public/models/ceram-mp5'
 await fs.mkdir(output, { recursive: true })
 const unitBox = new THREE.BoxGeometry(1, 1, 1),
   unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 16)
@@ -67,13 +77,19 @@ const materials = Object.fromEntries(
     shutterCurtain: '#54798D',
     shutterSeam: '#456474',
     shutterWindow: '#A3B7BE',
+    ceilingPanel: '#c4ccd0',
+    ceilingRail: '#798489',
+    lightDiffuser: '#e9ece9',
+    plasticPad: '#e3dfd0',
   }).map(([name, color]) => [
     name,
     new THREE.MeshStandardMaterial({
       name: /^(rack|wood|machine|steelBand|fastener|rubber|warning|button|shutter)/.test(name)
+        || (siteOutput && /^(steel|paint|dark|ceiling|light|plastic)/.test(name))
         ? name
         : '',
       color,
+      ...(name === 'lightDiffuser' && { emissive: '#cbd9de', emissiveIntensity: 0.5 }),
       transparent: name === 'shutterWindow',
       opacity: name === 'shutterWindow' ? 0.5 : 1,
       depthWrite: name !== 'shutterWindow',
@@ -121,7 +137,8 @@ const cylinder = (root, material, x, y, z, diameter, h, horizontal = false) => {
   return mesh
 }
 /** 실제 생성 외곽을 기록한 바이너리 모델 저장 */
-const save = async (id, name, kind, model) => {
+const save = async (id, name, kind, model, metadata) => {
+  if (siteOutput && !siteIds.has(id)) return
   if (cargoOnly && !cargoIds.has(id)) return
   if (handlingOnly && !handlingIds.has(id)) return
   if (rackOnly && !id.startsWith('storage-rack')) return
@@ -134,6 +151,7 @@ const save = async (id, name, kind, model) => {
     id: `ceram-mp5-${id}`,
     name,
     kind,
+    ...metadata,
     parts: [],
     glb: {
       data: buffer.toString('base64'),
@@ -173,16 +191,17 @@ const cabinet = (w, d, h, doors = 1) => {
 }
 
 /** 양 끝점을 잇는 철제 보강재 생성 */
-const brace = (root, start, end) => {
+const beam = (root, start, end, height = 45, width = 35, material = 'rackFrame') => {
   const a = point(...start)
   const b = point(...end)
   const direction = b.clone().sub(a)
-  const mesh = new THREE.Mesh(unitBox, materials.rackFrame)
-  mesh.name = 'rack-diagonal-brace'
+  const mesh = new THREE.Mesh(unitBox, materials[material])
+  mesh.name = 'structural-beam'
   mesh.position.copy(a).lerp(b, 0.5)
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), direction.clone().normalize())
-  mesh.scale.set(direction.length(), 0.045, 0.035)
+  mesh.scale.set(direction.length(), height / 1000, width / 1000)
   root.add(mesh)
+  return mesh
 }
 
 /** 층마다 독립된 데크와 보강대를 가진 산업용 보관 랙 생성 */
@@ -208,7 +227,9 @@ const storageRack = (levels) => {
     }
     for (let floor = 0; floor < levels; floor++) {
       const base = floor * pitch
-      brace(rack, [x, -1145, base + 160], [x, 1145, base + pitch - 145])
+      beam(rack, [x, -1145, base + 160], [x, 1145, base + pitch - 145]).name = 'rack-diagonal-brace'
+      if (siteOutput)
+        box(rack, 'rackFrame', x, 0, base + 160, 48, 2290, 45).name = 'rack-lateral-brace'
     }
   }
   for (let floor = 0; floor < levels; floor++) {
@@ -219,8 +240,11 @@ const storageRack = (levels) => {
       box(rack, 'rackFrame', x, 0, z + 16, 55, 2310, 64).name = 'rack-deck-support'
     box(rack, 'rackDeck', 0, 0, z + 55, 2390, 2390, 20).name = `storage-deck-${floor + 1}`
     for (const x of [-1200, 1200])
-      for (const y of [-1180, 1180])
+      for (const y of [-1180, 1180]) {
         box(rack, 'fastener', x, y, z - 56, 28, 44, 29).name = 'rack-beam-connector'
+        if (siteOutput)
+          cylinder(rack, 'fastener', x, y - Math.sign(y) * 24, z - 52, 9, 5).name = 'rack-beam-safety-pin'
+      }
   }
   return rack
 }
@@ -244,6 +268,16 @@ for (const x of [-500, 500]) {
 }
 box(conveyor, 'machineGray', 470, -1170, 706, 140, 240, 130)
 for (let rib = 0; rib < 4; rib++) box(conveyor, 'dark', 540, -1250 + rib * 50, 706, 12, 18, 100)
+if (siteOutput) {
+  for (const y of [-1370, 1370]) {
+    box(conveyor, 'machineFrame', 0, y, 741, 1010, 60, 90).name = 'roller-end-member'
+    for (const x of [-515, 515]) {
+      box(conveyor, 'machineGray', x, y, 681, 82, 95, 28).name = 'bearing-plate'
+      cylinder(conveyor, 'fastener', x, y, 702, 20, 12).name = 'bearing-bolt'
+    }
+  }
+  box(conveyor, 'rubber', 505, 0, 725, 27, 2810, 26).name = 'roller-drive-chain'
+}
 await save('roller-conveyor', '롤러 컨베이어', 'conveyor', conveyor)
 for (const [id, name, w, d, h, doors] of [
   ['rapid-cooling', 'Rapid cooling chambers · 개략', 2800, 3200, 3200, 2],
@@ -254,8 +288,12 @@ for (const [id, name, w, d, h, doors] of [
   ['lift', 'LIFT 승강 설비 · 개략', 2000, 2000, 3500, 2],
   ['agv-power-220', 'AGV 전원·충전 스테이션 220V · 개략', 600, 450, 1200, 1],
   ['agv-power-440', 'AGV 전원·충전 스테이션 440V · 개략', 600, 450, 1200, 1],
-])
-  await save(id, name.replace(' · 개략', ''), 'equipment', cabinet(w, d, h, doors))
+]) {
+  const root = cabinet(w, d, h, doors)
+  if (siteOutput && (id === 'discrete-spray' || id === 'lehr'))
+    detailCeramProcess({ root, id, box, cylinder, w, d, h, doors })
+  await save(id, name.replace(' · 개략', ''), 'equipment', root)
+}
 const robot = new THREE.Group()
 box(robot, 'dark', 0, 0, 100, 1000, 1000, 200)
 cylinder(robot, 'steel', 0, 0, 380, 650, 560)
@@ -291,7 +329,8 @@ box(workbench, 'rackDeck', 0, 0, 230, 1670, 615, 35)
 box(workbench, 'machineGray', 490, 0, 749, 485, 620, 175)
 box(workbench, 'fastener', 490, -314, 755, 140, 18, 20)
 await save('industrial-workbench', '산업용 작업대', 'equipment', workbench)
-await appendHandlingModels({ box, cylinder, save })
+if (siteOutput) await appendCeramCadModels({ box, cylinder, beam, save, cabinet })
+else await appendHandlingModels({ box, cylinder, save })
 const library = {
   format: 'bem-equipment-library',
   version: 1,
@@ -300,7 +339,7 @@ const library = {
   assets,
 }
 for (const file of [
-  'src/entities/facility/ceram-mp5.equipment.json',
+  ...(siteOutput ? [] : ['src/entities/facility/ceram-mp5.equipment.json']),
   `${output}/ceram-mp5.equipment.json`,
 ]) {
   const partial = cargoOnly || handlingOnly || rackOnly
@@ -314,7 +353,7 @@ for (const file of [
   await fs.writeFile(file, JSON.stringify(target))
 }
 console.log(`Generated ${assets.length} static GLB models`)
-if (!handlingOnly && !rackOnly)
+if (!siteOutput && !handlingOnly && !rackOnly)
   await fs.writeFile(
     'packages/map3d/cargo-models.ts',
     `import type { FacilityAsset } from './index'\n\n// 모델 생성기로 관리하는 공통 캐리어 원본\nexport const cargoModels: readonly FacilityAsset[] = ${JSON.stringify(assets.filter((asset) => cargoIds.has(asset.id.replace('ceram-mp5-', ''))))}\n`,

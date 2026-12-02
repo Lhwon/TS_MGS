@@ -4,4 +4,4 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-export { editMapObjects } from '@/entities/map/index.ts'
+export { editMapObjects } from '@/entities/map/model/editing.ts'

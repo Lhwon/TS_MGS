@@ -4,11 +4,9 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import {
-  serializeLegacySnapshot,
-  type LegacySource,
-  type MapDocument,
-} from '@/entities/map/index.ts'
+import { serializeLegacySnapshot } from '@/entities/map/model/nativeSnapshot.ts'
+import { type LegacySource } from '@/entities/map/model/legacyWriter.ts'
+import { type MapDocument } from '@/entities/map/model/map.ts'
 export const MAP_CONTROL_ACTIONS = [
   { value: 'spin-off', title: 'Spinturnable · 전체 해제' },
   { value: 'spin-on', title: 'Spinturnable · 곡선 제외 전체 설정' },

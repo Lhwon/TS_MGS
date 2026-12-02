@@ -4,9 +4,10 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { serializeAreas, serializeLegacy } from '@/entities/map/index.ts'
+import { serializeAreas } from '@/entities/map/model/areas.ts'
+import { serializeLegacy } from '@/entities/map/model/legacyWriter.ts'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { downloadJson, pickMapFile } from '@/shared/lib/files/index.ts'
+import { downloadJson, pickMapFile } from '@/shared/lib/files/fileDialogs.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { makeAroundData } from '@/features/map-editor/model/around.ts'
 import { makeAesData, type AesVehicle } from '@/features/map-editor/model/aes.ts'
@@ -21,9 +22,13 @@ export interface NativeSaveOptions {
 /**
  * 파일 열기와 저장 및 브라우저 이탈 처리를 연결하는 지도 파일 작업 구성
  * @param beforeReplace 함께 연결된 설계의 교체 가능 여부를 확인하는 사전 검사
+ * @param onProjectChanged 성공적으로 열린 지도의 프로젝트가 변경될 때 수행할 초기화
  * @returns 작업 진행 상태와 환경별 지도 파일 명령 묶음
  */
-export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
+export const useMapFiles = (
+  beforeReplace: (opening?: boolean) => boolean = () => true,
+  onProjectChanged: () => void = () => {},
+) => {
   const editor = useEditor()
   const busy = ref(false)
 
@@ -31,8 +36,15 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
    * 저장하지 않은 변경의 폐기 여부를 사용자에게 확인하는 문서 교체 사전 확인
    * @returns 현재 문서의 교체를 진행할 수 있는지 여부
    */
-  const discardAllowed = () =>
-    (!editor.dirty || window.confirm('저장하지 않은 2D 변경을 버리시겠습니까?')) && beforeReplace()
+  const discardAllowed = (opening = false) =>
+    (!editor.dirty || window.confirm('저장하지 않은 2D 변경을 버리시겠습니까?')) &&
+    beforeReplace(opening)
+
+  /** 지도 열기가 완료된 뒤 프로젝트 식별자 변경에 따른 초기화 */
+  const setOpenedProject = (previousToken: string | undefined, token: string | undefined) => {
+    editor.projectToken = token
+    if (token !== previousToken) onProjectChanged()
+  }
   /**
    * 발생한 예외를 사용자가 확인할 수 있는 상태 메시지로 바꾸는 오류 표시
    *
@@ -66,7 +78,7 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
   const open = async () => {
     if (
       busy.value ||
-      !discardAllowed() ||
+      !discardAllowed(true) ||
       (window.desktop && !window.confirm('맵 파일을 여시겠습니까?'))
     )
       return
@@ -74,6 +86,7 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
     try {
       const file = window.desktop ? await window.desktop.openMap() : await pickMapFile()
       if (file) {
+        const previousToken = editor.projectToken
         editor.load(
           file.content,
           file.name,
@@ -81,7 +94,7 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
           'portGroups' in file ? (file.portGroups as string) : undefined,
           'areaFiles' in file ? (file.areaFiles as Record<string, string>) : undefined,
         )
-        editor.projectToken = 'token' in file ? (file.token as string) : undefined
+        setOpenedProject(previousToken, 'token' in file ? (file.token as string) : undefined)
       }
     } catch (error) {
       report(error)
@@ -188,6 +201,7 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
    * 원본 프로그램의 지도 폴더에서 최신 지도를 찾아 여는 데스크톱 파일 작업
    */
   const applyProject = (project: DesktopMapProject) => {
+    const previousToken = editor.projectToken
     if (project.content !== undefined && project.name)
       editor.load(
         project.content,
@@ -200,11 +214,11 @@ export const useMapFiles = (beforeReplace: () => boolean = () => true) => {
       editor.newMap()
       editor.message = `${project.project} · 새 맵 작업을 시작합니다.`
     }
-    editor.projectToken = project.token
+    setOpenedProject(previousToken, project.token)
   }
   /** 프로젝트를 선택하고 최신 지도를 읽거나 빈 편집 화면을 여는 파일 작업 */
   const openFolder = async () => {
-    if (busy.value || !window.desktop || !discardAllowed()) return
+    if (busy.value || !window.desktop || !discardAllowed(true)) return
     busy.value = true
     try {
       const file = await window.desktop.openMapFolder()

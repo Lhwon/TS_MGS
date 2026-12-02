@@ -6,8 +6,8 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { DrawingObject, MapDocument } from '@/entities/map/index.ts'
-import { drawingObjectBounds, drawingObjectPixelBox, type DrawingFinding } from '@/features/drawing-import/index.ts'
+import type { DrawingObject, MapDocument } from '@/entities/map/model/map.ts'
+import { drawingObjectBounds, drawingObjectPixelBox, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
 const props = defineProps<{ map: MapDocument; findings: DrawingFinding[]; disabled: boolean }>()
 const settings = defineModel<{
   recognize: boolean

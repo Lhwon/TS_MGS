@@ -8,14 +8,14 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { AppIcon } from '@/shared/ui/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
 const emit = defineEmits<{
   focus: [id: number]
 }>()
 const editor = useEditor()
 const tab = ref<'properties' | 'connections'>('properties')
 const draft = reactive({ name: '', x: 0, y: 0 })
+const applyError = ref('')
 const changed = computed(
   () =>
     !!editor.selectedNode &&
@@ -34,6 +34,7 @@ const ports = computed(() =>
 watch(
   () => editor.selectedNode,
   (node) => {
+    applyError.value = ''
     if (node) Object.assign(draft, { name: node.name, x: node.x, y: node.y })
   },
   { immediate: true },
@@ -51,7 +52,8 @@ const apply = () => {
     })
     editor.message = '노드 속성을 적용했습니다. 연결 포트도 함께 이동했습니다.'
   } catch (error) {
-    editor.message = error instanceof Error ? error.message : String(error)
+    applyError.value = error instanceof Error ? error.message : String(error)
+    editor.message = applyError.value
   }
 }
 /**
@@ -71,8 +73,8 @@ const select = (id: number) => {
   >
     <div class="panel-title d-flex align-center justify-space-between flex-shrink-0 py-0 px-5">
       <h2>속성 검사기</h2>
-      <AppIcon
-        name="panel"
+      <v-icon
+        icon="mgs:panel"
         :size="17"
       />
       <v-btn
@@ -86,8 +88,8 @@ const select = (id: number) => {
     <template v-if="editor.selectedNode">
       <div class="selection-card d-flex align-center">
         <div class="selection-glyph flex-shrink-0">
-          <AppIcon
-            name="node"
+          <v-icon
+            icon="mgs:node"
             :size="25"
           />
         </div>
@@ -134,6 +136,7 @@ const select = (id: number) => {
         <form
           v-if="tab === 'properties'"
           class="properties-form"
+          @input="applyError = ''"
           @submit.prevent="apply"
         >
           <div class="section-heading d-flex align-center justify-space-between mb-4">
@@ -159,8 +162,8 @@ const select = (id: number) => {
               <input
                 :value="editor.selectedId"
                 disabled
-              /><AppIcon
-                name="lock"
+              /><v-icon
+                icon="mgs:lock"
                 :size="14"
               /></div
           ></label>
@@ -201,7 +204,7 @@ const select = (id: number) => {
             ><input
               v-model.number="draft.x"
               type="number"
-              step="10"
+              step="any"
               required
               aria-label="X 좌표"
               :disabled="editor.readOnly"
@@ -215,7 +218,7 @@ const select = (id: number) => {
             ><input
               v-model.number="draft.y"
               type="number"
-              step="10"
+              step="any"
               required
               aria-label="Y 좌표"
               :disabled="editor.readOnly"
@@ -225,21 +228,26 @@ const select = (id: number) => {
             }}</span></label
           >
           <p class="field-help d-flex align-center">
-            <AppIcon
-              name="target"
+            <v-icon
+              icon="mgs:target"
               :size="13"
             />좌표를 입력한 뒤 변경 사항을 적용합니다.
           </p>
+          <v-alert
+            v-if="applyError"
+            type="error"
+            density="compact"
+            class="mb-2"
+            :text="applyError"
+          />
           <v-btn
             type="submit"
             class="apply-button w-100"
             :disabled="editor.readOnly || !changed"
             data-testid="apply"
+            prepend-icon="mgs:check"
           >
-            <AppIcon
-              name="check"
-              :size="16"
-            />변경 사항 적용<span>↵</span>
+            변경 사항 적용<span>↵</span>
           </v-btn>
           <div class="node-statistics">
             <div>
@@ -267,12 +275,12 @@ const select = (id: number) => {
             @click="select(edge.from === editor.selectedId ? edge.to : edge.from)"
           >
             <span class="path-dot"></span><strong>N{{ edge.from }}</strong
-            ><AppIcon
-              name="arrow"
+            ><v-icon
+              icon="mgs:arrow"
               :size="14"
             /><strong>N{{ edge.to }}</strong
-            ><AppIcon
-              name="chevron"
+            ><v-icon
+              icon="mgs:chevron"
               :size="13"
             />
           </v-btn>
@@ -299,8 +307,8 @@ const select = (id: number) => {
             :key="port.id"
             class="connected-port d-flex align-center"
           >
-            <AppIcon
-              name="port"
+            <v-icon
+              icon="mgs:port"
               :size="17"
             />
             <div>
@@ -322,8 +330,8 @@ const select = (id: number) => {
       class="inspector-empty d-flex flex-column align-center text-center"
     >
       <div class="empty-illustration position-relative mb-6">
-        <AppIcon
-          name="select"
+        <v-icon
+          icon="mgs:select"
           :size="31"
         /><span></span><i></i>
       </div>
@@ -332,8 +340,8 @@ const select = (id: number) => {
       <span class="empty-shortcut d-flex align-center"><kbd>V</kbd>선택 도구</span>
     </div>
     <div class="inspector-tip d-flex mt-auto flex-shrink-0">
-      <AppIcon
-        :name="editor.readOnly ? 'lock' : 'help'"
+      <v-icon
+        :icon="editor.readOnly ? 'mgs:lock' : 'mgs:help'"
         :size="17"
       />
       <div>
@@ -613,8 +621,9 @@ kbd {
   margin-right: 7px;
   color: var(--text-secondary);
 }
-.apply-button :deep(.v-btn__content) > svg {
-  margin-left: 9px;
+.apply-button :deep(.v-btn__prepend) {
+  --mgs-icon-size: 16px;
+  margin-inline: 9px 6px;
 }
 .node-statistics {
   display: grid;

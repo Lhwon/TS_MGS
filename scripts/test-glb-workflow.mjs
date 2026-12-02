@@ -364,7 +364,9 @@ try {
   await page.waitForFunction(() => !!window.__glbPreviewCamera)
   assert.match(await dialog.getByTestId('glb-preview-size').textContent(), /mm/)
   const previewView = await page.evaluate(() => window.__glbPreviewCamera)
-  const previewBounds = await dialog.getByTestId('glb-preview-canvas').boundingBox()
+  const previewCanvas = dialog.getByTestId('glb-preview-canvas')
+  await previewCanvas.hover()
+  const previewBounds = await previewCanvas.boundingBox()
   await page.mouse.move(previewBounds.x + previewBounds.width / 2, previewBounds.y + previewBounds.height / 2)
   await page.mouse.down()
   await page.mouse.move(previewBounds.x + previewBounds.width / 2 + 45, previewBounds.y + previewBounds.height / 2 + 15, { steps: 5 })
@@ -921,7 +923,7 @@ try {
   await page.getByTestId('facility-equipment-mode').click()
   assert.equal(await page.getByTestId('building-structure-view').count(), 0)
   await page.getByTestId('tool-place').waitFor()
-  const expectBuildingView = (full) => page.waitForFunction(({ structures, fixture, full }) => {
+  const expectBuildingView = (full, ceilingOutline = false) => page.waitForFunction(({ structures, fixture, full, ceilingOutline }) => {
     const { THREE, scene } = window.__facilityView
     const matrix = new THREE.Matrix4()
     const models = new Map()
@@ -935,10 +937,10 @@ try {
       })
     })
     const guide = scene.getObjectByName('facility-building-guide')
-    return guide?.visible === !full && (full || guide.geometry.getAttribute('position').count >= 16) &&
-      structures.every((id) => models.get(id)?.consistent && models.get(id)?.shown === full) &&
-      models.get(fixture)?.consistent && models.get(fixture)?.shown
-  }, { structures: [wall.id, ceiling.id], fixture: shifted.id, full })
+    return guide?.visible === (!full || ceilingOutline) && (full || guide.geometry.getAttribute('position').count >= 16) &&
+      structures.every((id, index) => models.get(id)?.consistent && models.get(id)?.shown === (full && !(index === 1 && ceilingOutline))) &&
+      models.get(fixture)?.consistent && models.get(fixture)?.shown === !ceilingOutline
+  }, { structures: [wall.id, ceiling.id], fixture: shifted.id, full, ceilingOutline })
   await expectBuildingView(false)
   assert.equal((await placed()).id, shifted.id)
   await page.getByTestId('instance-size-x').locator('input').fill('1800')
@@ -950,7 +952,10 @@ try {
   await ribbonCommand('View', 'equipment-show-building')
   await expectBuildingView(false)
   await page.getByTestId('facility-building-mode').click()
+  await expectBuildingView(true, true)
+  await page.getByTestId('building-show-ceiling').click()
   await expectBuildingView(true)
+  await page.getByTestId('building-show-ceiling').click()
   await page.getByTestId('facility-equipment-mode').click()
 
   const initialGroup = await page.evaluate(async () => {
@@ -986,7 +991,7 @@ try {
     scene.traverse((object) => {
       if (object.userData.ids?.includes('snap-first')) metal = object.material
     })
-    return !!metal?.envMap && metal.envMapIntensity === 0.72 && metal.color.getHex() === 0x273039
+    return !!scene.environment && metal?.metalness === 0.85 && metal.roughness === 0.32 && metal.color.getHex() === 0x273039
   })
   const groupStart = await screenPoint([7123, 5127, 850])
   await page.mouse.click(...groupStart)
@@ -1083,9 +1088,9 @@ try {
     return lights.some(light => light.isSpotLight && light.userData.temperature === 2000) &&
       lights.some(light => light.isRectAreaLight && light.userData.temperature === 6000 &&
         Math.abs(light.width - 2) < 0.00001 && Math.abs(light.rotation.z - Math.PI / 2) < 0.00001) &&
-      scene.environmentIntensity === 0 &&
-      !scene.children.some(child => child.isDirectionalLight && child.visible) &&
-      lights.length === 8 && group.visible && scene.environment === null && map?.channel === 1 &&
+      scene.environmentIntensity === 0.22 &&
+      scene.children.filter(child => child.isDirectionalLight && child.visible && child.castShadow).length === 1 &&
+      lights.length === 8 && group.visible && !!scene.environment && map?.channel === 1 &&
       lights.every(light => light.visible && light.layers.mask === 0)
   })
   const bakedId = await page.evaluate(() => window.__facilityView.scene.getObjectByName('Lighting fixture floor').material.lightMap.uuid)
@@ -1127,8 +1132,17 @@ try {
     ribbonCommand('File', 'scene-save'),
   ])
   const lightingProject = JSON.parse(await fs.readFile(await lightingDownload.path(), 'utf8'))
-  assert.deepEqual(lightingProject.assets.find(asset => asset.id === 'light-0').light, { kind: 'spot', temperature: 2700 })
-  assert.deepEqual(lightingProject.assets.find(asset => asset.name === 'Custom light').light, { kind: 'spot', temperature: 5300 })
+  const defaultAngles = { direction: 0, tilt: 0, beamAngle: 80, penumbra: 0.65 }
+  assert.deepEqual(lightingProject.assets.find((asset) => asset.id === 'light-0').light, {
+    kind: 'spot',
+    temperature: 2700,
+    ...defaultAngles,
+  })
+  assert.deepEqual(lightingProject.assets.find((asset) => asset.name === 'Custom light').light, {
+    kind: 'spot',
+    temperature: 5300,
+    ...defaultAngles,
+  })
   await fs.writeFile(path.join(output, 'lighting.map3d.json'), JSON.stringify(lightingProject))
   await page.evaluate(async () => {
     const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
@@ -1138,7 +1152,7 @@ try {
   await page.waitForFunction(() => {
     const { scene } = window.__facilityView
     return scene.getObjectByName('showroom-fixtures').children.length === 0 &&
-      scene.environmentIntensity === 0.55 && !scene.getObjectByName('Lighting fixture floor').material.lightMap
+      scene.environmentIntensity === 0.5 && !scene.getObjectByName('Lighting fixture floor').material.lightMap
   })
 
 

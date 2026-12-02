@@ -6,7 +6,8 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import { floorMaterials, readSceneResource, registerFloorTexture, type FloorArea, type FloorMaterial, type SceneResource } from '@/entities/facility/index.ts'
+import { floorMaterials, resolveFloorFinish, type FloorArea, type FloorFinish, type FloorMaterial, type SceneResource } from '@bem/map3d'
+import { readSceneResource, registerFloorTexture } from '@/entities/facility/api/sceneResources.ts'
 
 const props = defineProps<{ areas: FloorArea[]; selected?: FloorArea; busy: boolean }>()
 const emit = defineEmits<{
@@ -38,12 +39,21 @@ const form = reactive({
   rotation: 0,
 })
 const index = computed(() => props.areas.findIndex((area) => area.id === props.selected?.id))
+/** 바닥별 광택 편집 초안과 고급 코팅 항목 구성 */
+const finish = reactive(resolveFloorFinish({ material: 'concrete' }))
+const advancedFinishFields: { key: keyof FloorFinish; label: string; max: number }[] = [
+  { key: 'specularIntensity', label: '하이라이트 강도', max: 1 },
+  { key: 'clearcoat', label: '코팅 강도', max: 1 },
+  { key: 'clearcoatRoughness', label: '코팅 거칠기', max: 1 },
+  { key: 'envMapIntensity', label: '환경 반사 강도', max: 3 },
+]
 watch(
   () => props.selected,
   (area) => {
     if (!area) return
     const { name, material, color, repeatMm, rotation } = area
     Object.assign(form, { name, material, color, repeatMm, rotation })
+    Object.assign(finish, resolveFloorFinish(area))
     texture.value = area.texture
     textureName.value = area.textureName ?? ''
     importError.value = ''
@@ -56,12 +66,13 @@ const setMaterial = (event: Event) => {
   const material = (event.target as HTMLSelectElement).value as FloorMaterial
   const { color, repeatMm } = floorMaterials[material]
   Object.assign(form, { material, color: texture.value ? form.color : color, repeatMm: texture.value ? form.repeatMm : repeatMm })
+  Object.assign(finish, resolveFloorFinish({ material }))
 }
 
 /** 기존 경계와 사용자 이미지를 보존하고 표면 마감 및 반복 설정 적용 */
 const apply = () => {
   if (!props.selected) return
-  const area = { ...props.selected, ...form }
+  const area = { ...props.selected, ...form, finish: { ...finish } }
   delete area.texture
   delete area.textureName
   if (texture.value) {
@@ -237,6 +248,33 @@ watch(texture, async (reference, _, cleanup) => {
           />
         </label>
       </div>
+      <!-- 영역별 광택과 관제 객체 반사를 조절하는 저장 설정 구성 -->
+      <fieldset class="floor-finish-fields" :disabled="locked" data-testid="floor-finish">
+        <legend>광택과 반사</legend>
+        <label>광택 {{ Math.round((1 - finish.roughness) * 100) }}%
+          <input type="range" :value="Math.round((1 - finish.roughness) * 100)" min="0" max="100" step="1"
+            aria-label="바닥 광택" data-testid="floor-gloss"
+            @input="finish.roughness = 1 - Number(($event.target as HTMLInputElement).value) / 100" />
+        </label>
+        <label>객체 반사 강도 {{ Math.round(finish.reflectionStrength * 100) }}%
+          <input v-model.number="finish.reflectionStrength" type="range" min="0" max="1" step="0.01"
+            aria-label="객체 반사 강도" data-testid="floor-reflection-strength" />
+        </label>
+        <label>객체 반사 흐림 {{ Math.round(finish.reflectionBlur * 100) }}%
+          <input v-model.number="finish.reflectionBlur" type="range" min="0" max="1" step="0.01"
+            aria-label="객체 반사 흐림" data-testid="floor-reflection-blur" />
+        </label>
+        <small>적용 후 편집 화면에서 확인 · 3D 설계를 저장하고 TS_UI에서 다시 불러오면 동일 설정 반영</small>
+        <details>
+          <summary>고급 코팅 설정</summary>
+          <label v-for="field in advancedFinishFields" :key="field.key">{{ field.label }} {{ Math.round(finish[field.key] * 100) }}%
+            <input v-model.number="finish[field.key]" type="range" min="0" :max="field.max" step="0.01"
+              :aria-label="field.label" :data-testid="`floor-${field.key}`" />
+          </label>
+        </details>
+        <v-btn type="button" text="재질 기본 광택 복원" data-testid="floor-finish-reset"
+          @click="Object.assign(finish, resolveFloorFinish({ material: form.material }))" />
+      </fieldset>
       <v-btn
         type="submit"
         color="primary"
@@ -275,6 +313,13 @@ watch(texture, async (reference, _, cleanup) => {
 </template>
 
 <style scoped lang="scss">
+/** 광택 슬라이더의 공통 시작선과 전체 조절 구간 구성 */
+.floor-finish-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.floor-finish-fields label { display: flex; flex-direction: column; gap: 4px; }
+.floor-finish-fields input[type='range'] { width: 100%; height: 22px; padding: 0; margin: 0; accent-color: var(--accent); box-shadow: none; }
+.floor-finish-fields small { white-space: normal; word-break: keep-all; }
+.floor-finish-fields details > label { margin-top: 10px; }
+
 /** 등록한 바닥 이미지의 패널 크기 내 미리보기 적용 */
 .floor-texture-preview {
   width: 100%;

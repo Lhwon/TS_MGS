@@ -1,19 +1,6 @@
-<!--
-/**
- * 파일명: AppIcon.vue
- * 설명: 프로젝트 공통 아이콘 이름과 크기를 표시하는 벡터 아이콘 컴포넌트
- * 작성자: 이희원
- * 작성일자: 2026-10-20
- */
--->
-<script setup lang="ts">
-withDefaults(
-  defineProps<{
-    name: string
-    size?: number
-  }>(),
-  { size: 20 },
-)
+import { h } from 'vue'
+import type { IconSet } from 'vuetify'
+
 const paths: Record<string, string> = {
   select: 'm5 3 14 9-7 1-3 7-4-17Z',
   pan: 'M8 13V6a2 2 0 0 1 4 0v6m0-5a2 2 0 0 1 4 0v6m0-4a2 2 0 0 1 4 0v6c0 4-2 7-6 7h-1c-2 0-3-1-4-2l-5-6a2 2 0 0 1 3-3l1 1',
@@ -46,19 +33,22 @@ const paths: Record<string, string> = {
   panel: 'M3 4h18v16H3ZM15 4v16',
   target: 'M12 2v4m0 12v4M2 12h4m12 0h4M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
 }
-</script>
-<template>
-  <svg
-    :width="size"
-    :height="size"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.65"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    <path :d="paths[name] || paths.node" />
-  </svg>
-</template>
+
+/** 작업 화면의 선형 아이콘을 Vuetify 아이콘 이름으로 제공 */
+export const mgsIcons: IconSet = {
+  component: ({ icon }) =>
+    h(
+      'svg',
+      {
+        class: 'mgs-icon',
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': 1.65,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        'aria-hidden': 'true',
+      },
+      h('path', { d: (typeof icon === 'string' ? paths[icon] : undefined) ?? paths.node }),
+    ),
+}

@@ -4,11 +4,12 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-20
  */
-import { readSceneResource } from '@/entities/facility/index.ts'
+import { readSceneResource } from '@/entities/facility/api/sceneResources.ts'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GlbModelCache } from '@bem/map3d/glb'
-import { facilityPartMatrix, surfaceForPart, surfaceMaterials, type FacilityAsset } from '@/entities/facility/index.ts'
+import { facilityPartMatrix } from '@/entities/facility/facilityDimensions.ts'
+import { surfaceForPart, surfaceMaterials, type FacilityAsset } from '@bem/map3d'
 
 /** 하나의 렌더러에서 GLB와 조합 모델의 카탈로그 이미지를 순서대로 캡처 */
 export const createModelThumbnails = () => {

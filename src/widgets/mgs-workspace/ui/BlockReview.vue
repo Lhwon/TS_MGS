@@ -6,8 +6,9 @@
 -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { MAX_FILE_BYTES } from '@/entities/map/index.ts'
-import { readBlockReview, useEditor, type BlockReviewType } from '@/features/map-editor/index.ts'
+import { MAX_FILE_BYTES } from '@/entities/map/model/map.ts'
+import { readBlockReview, type BlockReviewType } from '@/features/map-editor/model/blockReview.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
 
 const type = defineModel<BlockReviewType | null>({ required: true })
 const emit = defineEmits<{ focus: [nodeId: number] }>()

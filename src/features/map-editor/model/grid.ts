@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
-import { MAX_NODES, parseDocument, type MapDocument } from '@/entities/map/index.ts'
+import { MAX_NODES, parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 /** 기존 문서에 격자를 추가하며 개수와 좌표 중복을 확인하는 노드 생성 */
 export const createGrid = (
   input: MapDocument,

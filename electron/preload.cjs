@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 /**
  * 운영체제 파일 선택기로 지도 파일을 여는 요청
  * @returns 파일 내용과 선택적인 테마를 포함하는 비동기 열기 결과
@@ -59,6 +59,8 @@ const aiStatus = () => ipcRenderer.invoke('ai:status')
 const aiPropose = (payload) => ipcRenderer.invoke('ai:propose', payload)
 /** 도면 이미지의 색상과 의미 분석 요청 */
 const aiAnalyzeDrawing = (payload) => ipcRenderer.invoke('ai:drawing', payload)
+/** 선택한 파일의 로컬 경로를 통해 도면 요약 요청 */
+const aiReadCad = (file) => ipcRenderer.invoke('ai:cad-drawing', webUtils.getPathForFile(file))
 /** 진행 중인 추론 요청 중단 */
 const cancelAi = (id) => ipcRenderer.send('ai:cancel', id)
 
@@ -68,6 +70,7 @@ contextBridge.exposeInMainWorld('desktop', {
   aiStatus,
   aiPropose,
   aiAnalyzeDrawing,
+  aiReadCad,
   cancelAi,
   openMap,
   restoreMapProject,

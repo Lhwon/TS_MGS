@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { parseDocument, type MapDocument } from '@/entities/map/index.ts'
+import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 export interface TeachingSheet {
   name: string
   headers: string[]

@@ -16,6 +16,56 @@ export const floorMaterials = {
 
 export type FloorMaterial = keyof typeof floorMaterials
 export type FloorPoint = { x: number; y: number }
+/** 바닥별 광택과 코팅 및 객체 반사의 저장 속성 정의 */
+export interface FloorFinish {
+  roughness: number
+  specularIntensity: number
+  clearcoat: number
+  clearcoatRoughness: number
+  envMapIntensity: number
+  reflectionStrength: number
+  reflectionBlur: number
+}
+
+/** 관제 화면에서 사용하던 재질별 기본 광택과 객체 반사 설정 반환 */
+export const resolveFloorFinish = (area: Pick<FloorArea, 'material' | 'finish'>): FloorFinish => ({
+  roughness: { concrete: 0.87, epoxy: 0.34, 'showroom-epoxy': 0.34, tile: 0.49, wood: 0.62 }[
+    area.material
+  ],
+  specularIntensity: area.material === 'showroom-epoxy' ? 0.8 : 1,
+  clearcoat: area.material === 'showroom-epoxy' ? 0.8 : 0,
+  clearcoatRoughness: area.material === 'showroom-epoxy' ? 0.22 : 0,
+  envMapIntensity: area.material === 'showroom-epoxy' ? 1.6 : 1,
+  reflectionStrength: area.material === 'showroom-epoxy' ? 0.42 : 0,
+  reflectionBlur: 0.45,
+  ...area.finish,
+})
+
+/** 파일과 편집 입력의 바닥 광택 범위 및 유한 숫자 검증 */
+export const parseFloorFinish = (value: unknown): Partial<FloorFinish> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('바닥 광택 설정을 확인하세요.')
+  const input = value as Record<string, unknown>,
+    result: Partial<FloorFinish> = {}
+  for (const key of [
+    'roughness',
+    'specularIntensity',
+    'clearcoat',
+    'clearcoatRoughness',
+    'envMapIntensity',
+    'reflectionStrength',
+    'reflectionBlur',
+  ] as const) {
+    if (input[key] === undefined) continue
+    const number = input[key]
+    const maximum = key === 'envMapIntensity' ? 3 : 1
+    if (typeof number !== 'number' || !Number.isFinite(number) || number < 0 || number > maximum)
+      throw new Error('바닥 광택과 반사 설정 범위를 확인하세요.')
+    result[key] = number
+  }
+  return result
+}
+
 export interface FloorArea {
   id: string
   name: string
@@ -27,6 +77,8 @@ export interface FloorArea {
   texture?: SceneResource
   /** 사용자 등록 이미지의 원본 표시 이름 정의 */
   textureName?: string
+  /** 재질 기본값보다 우선하는 사용자 광택과 반사 설정 정의 */
+  finish?: Partial<FloorFinish>
 }
 
 export const MAX_FLOOR_AREAS = 128
@@ -120,6 +172,7 @@ export const parseFloorAreas = (
       rotation: area.rotation,
       ...(area.texture ? { texture: parseSceneResource(area.texture, true) } : {}),
       ...(area.texture && area.textureName ? { textureName: area.textureName } : {}),
+      ...(area.finish === undefined ? {} : { finish: parseFloorFinish(area.finish) }),
     }
   })
 }

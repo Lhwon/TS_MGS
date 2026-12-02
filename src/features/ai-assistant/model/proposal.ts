@@ -4,8 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import type { MapDocument } from '@/entities/map/index.ts'
-import type { FacilityDocument } from '@/entities/facility/index.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
+import type { FacilityDocument } from '@bem/map3d'
 
 export interface AssistantHistory {
   role: 'user' | 'assistant' | 'tool'

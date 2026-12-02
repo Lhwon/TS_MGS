@@ -15,6 +15,7 @@ const { openSceneFile, openMapScene, saveMapScene, createSceneAccess } = require
 const sceneAccess = createSceneAccess()
 const builtInTexture = path.join(__dirname, '../packages/map3d/showroom-epoxy.webp')
 const { aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing } = require('./ai-service.cjs')
+const { readCadDrawing } = require('./cad-drawing.cjs')
 const mapLocations = new Map()
 const MAX_BYTES = 32 * 1024 * 1024
 let window
@@ -47,6 +48,10 @@ ipcMain.handle('ai:propose', async (event, payload) => {
   trusted(event)
   return aiPropose(payload)
 })
+ipcMain.handle('ai:cad-drawing', async (event, path) => {
+  trusted(event)
+  return readCadDrawing(path)
+})
 ipcMain.handle('ai:drawing', async (event, payload) => {
   trusted(event)
   return aiAnalyzeDrawing(payload)
@@ -59,21 +64,30 @@ ipcMain.on('map:dirty', (event, value) => {
   trusted(event)
   dirty = value === true
 })
-/** 선택한 프로젝트의 최신 지도 또는 빈 상태에 접근할 수 있는 편집 세션 발급 */
-const selectProject = async (folder, remember = true) => {
-  const { directory, ...data } = await openMapFolder(folder, true)
-  if (remember) {
-    const settingsDirectory = app.getPath('userData')
-    await mkdir(settingsDirectory, { recursive: true })
-    await writeFile(
-      path.join(settingsDirectory, 'map-project.json'),
-      JSON.stringify({ folder }),
-      'utf8',
-    )
-  }
+/** 실제 지도 폴더에 연결된 편집 세션 반환 */
+const activateProject = (directory) => {
+  if (activeProject && path.relative(activeProject.directory, directory) === '')
+    return activeProject.token
   const token = randomUUID()
   mapLocations.set(token, directory)
   activeProject = { directory, token }
+  return token
+}
+/** 다음 실행에서 복원할 프로젝트 폴더 저장 */
+const rememberProject = async (folder) => {
+  const settingsDirectory = app.getPath('userData')
+  await mkdir(settingsDirectory, { recursive: true })
+  await writeFile(
+    path.join(settingsDirectory, 'map-project.json'),
+    JSON.stringify({ folder }),
+    'utf8',
+  )
+}
+/** 선택한 프로젝트의 최신 지도 또는 빈 상태에 접근할 수 있는 편집 세션 발급 */
+const selectProject = async (folder, remember = true) => {
+  const { directory, ...data } = await openMapFolder(folder, true)
+  if (remember) await rememberProject(folder)
+  const token = activateProject(directory)
   return { ...data, token, project: path.basename(path.dirname(directory)) }
 }
 ipcMain.handle('map:restore-project', async (event) => {
@@ -101,10 +115,11 @@ ipcMain.handle('map:open', async (event) => {
     ],
   })
   if (result.canceled) return null
-  const file = await readMapFile(result.filePaths[0])
-  if (activeProject) return { ...file, token: activeProject.token }
-  const token = randomUUID()
-  mapLocations.set(token, path.dirname(result.filePaths[0]))
+  const filePath = result.filePaths[0]
+  const file = await readMapFile(filePath)
+  const directory = path.dirname(filePath)
+  if (path.basename(directory).toLowerCase() === 'map') await rememberProject(directory)
+  const token = activateProject(directory)
   return { ...file, token }
 })
 ipcMain.handle('map:open-folder', async (event) => {

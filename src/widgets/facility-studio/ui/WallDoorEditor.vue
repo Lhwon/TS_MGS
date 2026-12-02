@@ -6,7 +6,7 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import type { WallDoor } from '@/entities/facility/index.ts'
+import type { WallDoor } from '@bem/map3d'
 
 const props = defineProps<{ doors: WallDoor[]; width: number; height: number; focus: string }>()
 const emit = defineEmits<{ apply: [doors: WallDoor[], focus: string] }>()

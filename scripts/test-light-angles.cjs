@@ -195,7 +195,7 @@ global.document = {}
 const mgsLighting = checkLighting(mgs, false, 0.001)
 if (fs.existsSync(path.join(ui, 'package.json'))) {
   assert.deepEqual(
-    checkContract(load(path.join(ui, 'src/widgets/digital-twin/utils/facilityDocument.ts'))),
+    checkContract(load(path.join(ui, 'src/widgets/digital-twin/interior/facilityDocument.ts'))),
     mgsDocument,
   )
   const uiLighting = checkLighting(ui, true, 1)

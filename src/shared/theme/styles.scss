@@ -219,7 +219,16 @@ $disabled-buttons: ':is(:disabled, .v-btn--disabled, [aria-disabled="true"])';
 }
 
 /** 설계 리본의 아이콘과 명령 이름을 쌓는 공용 버튼 구성 */
+/** Vuetify 아이콘 크기와 화면별 조작 버튼 크기 연동 */
+svg.mgs-icon {
+  width: var(--mgs-icon-size, 1em);
+  height: var(--mgs-icon-size, 1em);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
 .design-ribbon-commands {
+  --mgs-icon-size: 20px;
   display: flex;
   align-items: stretch;
   gap: 4px;
@@ -236,25 +245,21 @@ $disabled-buttons: ':is(:disabled, .v-btn--disabled, [aria-disabled="true"])';
   line-height: 16px;
 }
 
-/** 라벨 길이에 영향받지 않는 아이콘 행과 두 줄 설명 영역 정렬 */
+/** Vuetify 세로 버튼의 아이콘과 두 줄 라벨 정렬 */
+.design-ribbon-commands .v-btn__prepend {
+  flex: 0 0 20px;
+  margin: 0;
+  color: var(--accent);
+}
+
 .design-ribbon-commands .v-btn .v-btn__content {
-  display: grid;
-  grid-template-rows: 20px 32px;
-  align-content: center;
-  align-items: start;
-  justify-content: stretch;
-  justify-items: center;
-  gap: 4px;
-  height: 100%;
   min-width: 0;
+  min-height: 32px;
+  justify-content: flex-start;
+  line-height: 16px;
   text-align: center;
   word-break: keep-all;
   overflow-wrap: anywhere;
-}
-
-.design-ribbon-commands .v-btn__content svg {
-  align-self: center;
-  color: var(--accent);
 }
 
 /** 리본 보조 설명과 버튼 묶음의 수직 중앙 정렬 */
@@ -268,8 +273,8 @@ $disabled-buttons: ':is(:disabled, .v-btn--disabled, [aria-disabled="true"])';
   overflow-wrap: anywhere;
 }
 
-.design-ribbon-commands .v-btn--disabled .v-btn__content svg,
-.design-ribbon-commands .facility-primary:not([aria-pressed='true']) .v-btn__content svg {
+.design-ribbon-commands .v-btn--disabled .v-btn__prepend,
+.design-ribbon-commands .facility-primary:not([aria-pressed='true']) .v-btn__prepend {
   color: inherit;
 }
 

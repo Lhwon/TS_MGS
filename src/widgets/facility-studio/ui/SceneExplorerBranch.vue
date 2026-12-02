@@ -3,22 +3,9 @@
  * 장면 탐색의 구조물 및 부착 모델 계층과 개별 선택을 표시하는 분기 구성
  */
 -->
-<script lang="ts">
-/** 설계 문서에서 파생된 탐색 항목의 선택과 계층 정보 정의 */
-export type SceneExplorerEntry = {
-  id: string
-  name: string
-  kind: 'group' | 'instance' | 'floor' | 'opening'
-  detail?: string
-  parentId?: string
-  selected?: boolean
-  disabled?: boolean
-  count?: number
-  children?: SceneExplorerEntry[]
-}
-</script>
-
 <script setup lang="ts">
+import type { SceneExplorerEntry } from '@/widgets/facility-studio/model/sceneExplorer.ts'
+
 defineProps<{ item: SceneExplorerEntry }>()
 const emit = defineEmits<{ select: [item: SceneExplorerEntry, toggle: boolean] }>()
 </script>

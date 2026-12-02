@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import type { Point3 } from '@/entities/facility/index.ts'
+import type { Point3 } from '@bem/map3d'
 
 /** 팝업 크기에 맞춰 GLB의 실제 비율과 표면 재질을 렌더링하는 독립 뷰 생성 */
 export const createGlbImportPreview = (host: HTMLElement, model: THREE.Group, dark: boolean) => {

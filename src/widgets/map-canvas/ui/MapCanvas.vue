@@ -6,9 +6,8 @@
 -->
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { AppIcon } from '@/shared/ui/index.ts'
-import type { Layers } from '@/entities/map/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import type { Layers } from '@/entities/map/model/view.ts'
 import MapViewport from '@/widgets/map-canvas/ui/MapViewport.vue'
 import EditorToolbar from '@/widgets/map-canvas/ui/EditorToolbar.vue'
 
@@ -84,8 +83,8 @@ defineExpose({ fit, focus })
         v-if="editor.readOnly"
         class="legacy-notice position-absolute d-flex align-center"
       >
-        <AppIcon
-          name="lock"
+        <v-icon
+          icon="mgs:lock"
           :size="15"
         />
         MGS 원본 연결·좌표 미리보기 · 원본 좌표·방향·포트·도형 표시
@@ -96,8 +95,8 @@ defineExpose({ fit, focus })
         class="empty-map position-absolute d-flex align-center justify-center flex-column"
       >
         <div>
-          <AppIcon
-            name="add"
+          <v-icon
+            icon="mgs:add"
             :size="34"
           />
         </div>
@@ -106,13 +105,10 @@ defineExpose({ fit, focus })
         <v-btn
           data-testid="empty-add"
           @click="editor.tool = 'add'"
-        >
-          <AppIcon
-            name="plus"
-            :size="17"
-          />
-          첫 노드 추가
-        </v-btn>
+          prepend-icon="mgs:plus"
+          text="첫 노드 추가"
+          style="--mgs-icon-size: 17px"
+        />
       </div>
       <div class="canvas-legend d-flex position-absolute">
         <span>
@@ -135,12 +131,9 @@ defineExpose({ fit, focus })
           title="축소"
           data-testid="zoom-out"
           @click="viewport?.zoomBy(1 / 1.2)"
-        >
-          <AppIcon
-            name="minus"
-            :size="16"
-          />
-        </v-btn>
+          icon="mgs:minus"
+          style="--mgs-icon-size: 16px"
+        />
         <span data-testid="zoom-level">{{ (zoom * 100).toFixed(0) }}%</span>
         <v-btn
           class="icon-button pa-0 flex-shrink-0"
@@ -148,12 +141,9 @@ defineExpose({ fit, focus })
           title="확대"
           data-testid="zoom-in"
           @click="viewport?.zoomBy(1.2)"
-        >
-          <AppIcon
-            name="plus"
-            :size="16"
-          />
-        </v-btn>
+          icon="mgs:plus"
+          style="--mgs-icon-size: 16px"
+        />
         <i />
         <v-btn
           class="icon-button pa-0 flex-shrink-0"
@@ -161,12 +151,9 @@ defineExpose({ fit, focus })
           title="전체 보기 (M)"
           data-testid="fit"
           @click="fit()"
-        >
-          <AppIcon
-            name="fit"
-            :size="17"
-          />
-        </v-btn>
+          icon="mgs:fit"
+          style="--mgs-icon-size: 17px"
+        />
       </div>
       <div class="axis-widget position-absolute">
         <span class="axis-y position-absolute">Y</span>

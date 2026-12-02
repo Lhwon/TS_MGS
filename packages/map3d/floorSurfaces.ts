@@ -5,11 +5,19 @@
  * 작성일자: 2026-11-19
  */
 import * as THREE from 'three'
-import { MAX_FLOOR_AREAS, type FloorArea, type FloorMaterial } from './floorAreas'
+import {
+  MAX_FLOOR_AREAS,
+  resolveFloorFinish,
+  type FloorArea,
+  type FloorMaterial,
+} from './floorAreas'
 import showroomEpoxyUrl from './showroom-epoxy.webp'
 import { bakeFacilityFloorLightMap } from './facilityFloorLightMap'
 import { createFacilityObjectLighting } from './facilityObjectLighting'
 import type { SceneResourceReader } from './sceneResources'
+import { createFloorMarkingMesh } from './floorMarkingMesh'
+import type { FloorMarking } from './floorMarkings'
+export { createFloorMarkingMesh } from './floorMarkingMesh'
 
 /** 면적과 관계없이 일정한 간격으로 반복할 기본 재질 텍스처 생성 */
 const createProceduralTexture = (material: FloorMaterial) => {
@@ -54,11 +62,21 @@ const createProceduralTexture = (material: FloorMaterial) => {
   return new THREE.CanvasTexture(canvas)
 }
 
+/** 관제와 동일한 쇼룸 바닥의 중성 색조 및 밝기 보정 적용 */
+const showroomFloorColor = (source: THREE.ColorRepresentation) => {
+  const color = new THREE.Color(source)
+  const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
+  color
+    .lerp(new THREE.Color(luminance, luminance, luminance), 0.6)
+    .lerp(new THREE.Color(0xffffff), 0.42)
+  return color.multiply(new THREE.Color(1.16, 1.2, 1.28))
+}
+
 // 바닥 재질의 반사 특성과 표면 요철 높이
 const floorFinish = {
   concrete: { roughness: 0.87, reliefMm: 0.65 },
   epoxy: { roughness: 0.34, reliefMm: 0 },
-  'showroom-epoxy': { roughness: 0.42, reliefMm: 0 },
+  'showroom-epoxy': { roughness: 0.34, reliefMm: 0 },
   tile: { roughness: 0.49, reliefMm: 0.45 },
   wood: { roughness: 0.62, reliefMm: 0.25 },
 } as const
@@ -76,6 +94,10 @@ export const createFloorSurfaces = (
 ) => {
   const group = new THREE.Group()
   group.name = 'facility-floor-surfaces'
+  const markingsGroup = new THREE.Group()
+  markingsGroup.name = 'facility-floor-markings'
+  let currentMarkings: FloorMarking[] | undefined
+  let paintMeshes: ReturnType<typeof createFloorMarkingMesh>[] = []
   const textures = new Map<FloorMaterial, THREE.Texture>()
   const externalTextures = new Map<
     string,
@@ -96,12 +118,33 @@ export const createFloorSurfaces = (
     bakedLighting = undefined
     lightMap = undefined
     lightMapKey = ''
+    for (const mesh of paintMeshes) applySurfaceLight(mesh)
     for (const mesh of meshes) {
+      mesh.removeFromParent()
       mesh.geometry.dispose()
       mesh.material.dispose()
     }
     meshes = []
-    group.clear()
+  }
+
+  const applySurfaceLight = ({
+    geometry,
+    material,
+    position,
+  }: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>) => {
+    const baked = bakedLighting
+    if (baked) {
+      const points = geometry.getAttribute('position')
+      const uv = new Float32Array(points.count * 2)
+      for (let i = 0; i < points.count; i++) {
+        uv[i * 2] = (points.getX(i) + position.x / unit - baked.bounds.min.x) / baked.size.x
+        uv[i * 2 + 1] = (points.getY(i) + position.y / unit - baked.bounds.min.y) / baked.size.y
+      }
+      geometry.setAttribute('uv1', new THREE.BufferAttribute(uv, 2))
+    }
+    if (Boolean(material.lightMap) !== Boolean(lightMap)) material.needsUpdate = true
+    material.lightMap = lightMap ?? null
+    material.lightMapIntensity = 6
   }
 
   /** 배치와 조명 설정이 같으면 기존 조명 텍스처를 유지하는 캐시 갱신 */
@@ -130,20 +173,7 @@ export const createFloorSurfaces = (
     bakedLighting = baked
     lightMap = baked?.texture
     objectLighting.setLighting(baked, fixtures, unit)
-    for (const { geometry, material, position } of meshes) {
-      if (baked) {
-        const points = geometry.getAttribute('position')
-        const uv = new Float32Array(points.count * 2)
-        for (let i = 0; i < points.count; i++) {
-          uv[i * 2] = (points.getX(i) + position.x / unit - baked.bounds.min.x) / baked.size.x
-          uv[i * 2 + 1] = (points.getY(i) + position.y / unit - baked.bounds.min.y) / baked.size.y
-        }
-        geometry.setAttribute('uv1', new THREE.BufferAttribute(uv, 2))
-      }
-      if (Boolean(material.lightMap) !== Boolean(lightMap)) material.needsUpdate = true
-      material.lightMap = lightMap ?? null
-      material.lightMapIntensity = 6
-    }
+    for (const mesh of [...meshes, ...paintMeshes]) applySurfaceLight(mesh)
     previous?.dispose()
   }
 
@@ -243,32 +273,35 @@ export const createFloorSurfaces = (
         ? THREE.MirroredRepeatWrapping
         : THREE.RepeatWrapping
       texture.anisotropy = 4
-      const { roughness, reliefMm } = floorFinish[area.material]
+      const { reliefMm } = floorFinish[area.material]
+      const finish = resolveFloorFinish(area)
       const parameters: THREE.MeshStandardMaterialParameters = {
         color: area.color,
         map: texture,
-        roughness,
+        roughness: finish.roughness,
         bumpMap: reliefMm ? texture : null,
         bumpScale: reliefMm * unit,
         // 낮은 시점에서도 기본 바닥 뒤로 사라지지 않도록 바닥끼리는 렌더 순서로 합성
         depthTest: false,
         depthWrite: false,
       }
-      const material = showroomEpoxy
-        ? new THREE.MeshPhysicalMaterial({
-            ...parameters,
-            // 저장된 색조를 유지하며 바닥을 살짝 밝히고, 실내 조명 맵의 천장을 지도 Z축에 맞춘다.
-            color: new THREE.Color(area.color).lerp(new THREE.Color(0xffffff), 0.18),
-            envMap: environment,
-            envMapRotation: new THREE.Euler(Math.PI / 2, 0, 0),
-            envMapIntensity: 0.68,
-            specularIntensity: 0.7,
-            clearcoat: 0.65,
-            clearcoatRoughness: 0.3,
-          })
-        : new THREE.MeshStandardMaterial(parameters)
+      const material =
+        showroomEpoxy || area.finish
+          ? new THREE.MeshPhysicalMaterial({
+              ...parameters,
+              /** 바닥 색조와 환경 반사의 지도 좌표계 적용 */
+              color: showroomEpoxy ? showroomFloorColor(area.color) : new THREE.Color(area.color),
+              envMap: environment,
+              envMapRotation: new THREE.Euler(Math.PI / 2, 0, 0),
+              envMapIntensity: finish.envMapIntensity,
+              specularIntensity: finish.specularIntensity,
+              clearcoat: finish.clearcoat,
+              clearcoatRoughness: finish.clearcoatRoughness,
+            })
+          : new THREE.MeshStandardMaterial(parameters)
       const mesh = new THREE.Mesh(geometry, material)
       mesh.name = area.name
+      mesh.userData.floorFinish = finish
       mesh.receiveShadow = true
       mesh.position.set(origin.x * unit, origin.y * unit, 0)
       mesh.scale.setScalar(unit)
@@ -276,12 +309,35 @@ export const createFloorSurfaces = (
       group.add(mesh)
       meshes.push(mesh)
     }
+    group.userData.floorReflectionEnabled = meshes.some(
+      (mesh) => mesh.userData.floorFinish.reflectionStrength > 0,
+    )
+  }
+
+  /** 바닥의 텍스처와 메시를 유지하면서 페인트 표식만 갱신 */
+  const setMarkings = (markings?: FloorMarking[]) => {
+    if (markings === currentMarkings) return
+    currentMarkings = markings
+    for (const mesh of paintMeshes) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+    paintMeshes = (markings ?? []).map((marking) => {
+      const mesh = createFloorMarkingMesh(marking, unit)
+      mesh.name = marking.name
+      mesh.userData.markingId = marking.id
+      applySurfaceLight(mesh)
+      markingsGroup.add(mesh)
+      return mesh
+    })
   }
 
   /** 장면이 닫힐 때 바닥의 형상과 캐시한 재질 자원을 함께 해제 */
   const dispose = () => {
     disposed = true
     setAreas()
+    setMarkings()
     externalTextures.clear()
     for (const texture of textures.values()) texture.dispose()
     textures.clear()
@@ -299,7 +355,9 @@ export const createFloorSurfaces = (
 
   return {
     group,
+    markingsGroup,
     setAreas,
+    setMarkings,
     prepareTextures,
     setFixtureLighting,
     applyFixtureLighting: objectLighting.apply,

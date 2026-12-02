@@ -6,7 +6,7 @@
 -->
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
-import type { MapDocument, MapLayout } from '@/entities/map/index.ts'
+import type { MapDocument, MapLayout } from '@/entities/map/model/map.ts'
 import { createLayout, trimDrawing } from '@/features/drawing-import/model/layout.ts'
 import { prepareDrawing } from '@/features/drawing-import/model/drawing.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'

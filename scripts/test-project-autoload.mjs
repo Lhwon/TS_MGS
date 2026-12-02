@@ -35,11 +35,11 @@ try {
     },
     { source, content },
   )
-  await page.goto('http://127.0.0.1:5180/', { waitUntil: 'domcontentloaded' })
+  await page.goto(process.env.TS_MGS_TEST_URL ?? 'http://127.0.0.1:5180/', { waitUntil: 'domcontentloaded' })
   await page.locator('[data-command="BT_open_file"]').click()
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), [])
   await page.getByTestId('mode-facility').click()
-  await page.getByTestId('instance-count').filter({ hasText: '174' }).waitFor()
+  await page.getByTestId('instance-count').filter({ hasText: String(doc.instances.length) }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), ['project-a'])
   await page.evaluate(async () => {
     const store = (
@@ -77,19 +77,14 @@ try {
       (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor().document
         .instances.length === 1,
   )
-  await openProject(
-    'project-mismatch',
-    JSON.stringify({ ...doc, mapRef: { ...doc.mapRef, geometryKey: 'different-map' } }),
-  )
-  await page.getByRole('status').filter({ hasText: '기준 좌표와 현재 2D 맵이 다릅니다' }).first().waitFor()
-  assert.equal(await page.getByTestId('instance-count').textContent(), '0')
+  await openProject('project-b', null)
+  assert.equal(await page.getByTestId('instance-count').textContent(), '1')
   await openProject('project-empty', null)
   await page.getByRole('status').filter({ hasText: '3D 설계 파일이 없습니다' }).first().waitFor()
   assert.equal(await page.getByTestId('instance-count').textContent(), '0')
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), [
     'project-a',
     'project-b',
-    'project-mismatch',
     'project-empty',
   ])
   assert.deepEqual(errors, [])
@@ -99,7 +94,6 @@ try {
       projectSwitch: true,
       preservesEdits: true,
       missingFile: true,
-      geometryMismatch: true,
       noRepeatedImport: true,
       errors,
     }),

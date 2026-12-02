@@ -5,35 +5,17 @@
  * 작성일자: 2026-11-16
  */
 import type { Ref } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { useFacilityEditor } from '@/features/facility-editor/index.ts'
-import {
-  assistantContext,
-  validateProposal,
-  inspectMap,
-  analyzeDrawing,
-} from '@/features/ai-assistant/index.ts'
-import {
-  extractDrawingGraph,
-  buildDrawingMap,
-  alignDrawingToLayout,
-  calibrateDrawingMap,
-  mergeDrawingRegion,
-  inDrawingRegion,
-  recognizeDrawing,
-  visionDrawingGraph,
-  applyDrawingObjects,
-  drawingObjectBounds,
-  drawingObjectPixelBox,
-  patchDrawingObjects,
-  roundDrawingPaths,
-  validateDrawingMap,
-  planDrawingRoute,
-  type DrawingAttachment,
-  type RouteColor,
-  type DrawingFinding,
-} from '@/features/drawing-import/index.ts'
-import type { DrawingObject } from '@/entities/map/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
+import { assistantContext, validateProposal, inspectMap } from '@/features/ai-assistant/model/proposal.ts'
+import { analyzeDrawing } from '@/features/ai-assistant/model/transport.ts'
+import { extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion } from '@/features/drawing-import/model/drawing.ts'
+import { alignDrawingToLayout } from '@/features/drawing-import/model/layout.ts'
+import { recognizeDrawing, visionDrawingGraph } from '@/features/drawing-import/model/recognition.ts'
+import { applyDrawingObjects, drawingObjectBounds, drawingObjectPixelBox, patchDrawingObjects, roundDrawingPaths, validateDrawingMap, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
+import { planDrawingRoute } from '@/features/drawing-import/model/routePlan.ts'
+import { type DrawingAttachment, type RouteColor } from '@/features/drawing-import/model/types.ts'
+import type { DrawingObject } from '@/entities/map/model/map.ts'
 /** 기능의 실제 수행 결과를 다음 추론으로 반환하는 도면 편집 */
 export const executeDrawingTool = async (
   name: string,

@@ -28,6 +28,7 @@ const main = async () => {
   const electron = {
     app: {
       isPackaged: true,
+      getPath: () => path.join(temporary, 'user-data'),
       whenReady: () => ({
         then: (callback) => {
           ready = callback
@@ -78,6 +79,10 @@ const main = async () => {
     mapRef: { name: '20261027_120000.jmapx', geometryKey: 'test' },
     assets: ['rack-A', 'rack-B', 'Unplaced'].map(makeAsset),
     instances: [placed('a', 'rack-A', 0), placed('b', 'rack-B', 3), placed('c', 'rack-A', 5)],
+    floorMarkings: [{
+      id: 'paint', name: 'Yellow triangle', shape: 'triangle', color: '#ffcc00', widthMm: 100, filled: true,
+      points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }],
+    }],
     floors: [{
       id: 'floor', name: 'Showroom', material: 'showroom-epoxy', color: '#cccccc', repeatMm: 4800, rotation: 0,
       points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
@@ -93,6 +98,13 @@ const main = async () => {
       await fs.writeFile(map, 'Ver.25\\n')
       dialogs.push({ canceled: false, filePaths: [map] })
       const opened = await handlers.get('map:open')(event)
+      /** 같은 지도 폴더의 다른 버전과 최근 프로젝트 복원 경로 검증 */
+      const nextMap = path.join(folder, '20261027_120001.jmapx')
+      await fs.writeFile(nextMap, 'Ver.25\\n')
+      dialogs.push({ canceled: false, filePaths: [nextMap] })
+      assert.equal((await handlers.get('map:open')(event)).token, opened.token)
+      const projectState = await fs.readFile(path.join(temporary, 'user-data', 'map-project.json'), 'utf8')
+      assert.equal(JSON.parse(projectState).folder, folder)
       const read = () => handlers.get('scene:read-project')(event, opened.token)
       const save = (content) => handlers.get('scene:save')(event, content, 'Untitled.map3d.json', opened.token)
       assert.equal(await read(), null)
@@ -109,6 +121,7 @@ const main = async () => {
       assert.equal(JSON.parse(saved.content).mapRef, undefined)
       assert.equal(saved.name, 'project.map3d.json')
       assert.deepEqual(v2.instances, document.instances)
+      assert.deepEqual(parseFacilitySceneFile(await read()).floorMarkings, document.floorMarkings)
       assert.deepEqual(v2.assets.map(({ id }) => id), ['rack-A', 'rack-B'])
       assert.deepEqual(v2.assets.map(({ glb }) => glb.hash), [hash, hash])
       assert.equal(v2.assets[0].glb.uri, v2.assets[1].glb.uri)
@@ -175,8 +188,10 @@ const main = async () => {
       assert.throws(() => handlers.get('scene:stage-texture')({ ...event, sender: {} }, imageBuffer), /허용/)
       const custom = parseFacilitySceneFile(changedResult)
       custom.floors[0] = { ...custom.floors[0], material: 'epoxy', texture: imageRef, textureName: '사용자 바닥.webp' }
+      custom.floors[0].finish = { roughness: 0.15, reflectionStrength: 0.8, reflectionBlur: 0.2, clearcoat: 0.9 }
       const customSaved = await save(JSON.stringify(custom))
       assert.equal(parseFacilitySceneFile(customSaved).floors[0].textureName, '사용자 바닥.webp')
+      assert.deepEqual(parseFacilitySceneFile(customSaved).floors[0].finish, custom.floors[0].finish)
       const texturePath = path.join(root, imageRef.uri)
       const textureStat = await fs.stat(texturePath)
       custom.floors[0].rotation = 30
@@ -192,6 +207,7 @@ const main = async () => {
       assert.equal(parseFacilityDocument(output).version, 2)
       assert.equal(JSON.parse(output).editorCatalog, undefined)
       assert.equal(parseFacilityDocument(output).floors[0].textureName, '사용자 바닥.webp')
+      assert.deepEqual(parseFacilityDocument(output).floors[0].finish, custom.floors[0].finish)
       await fs.rename(manifest, manifest + '.inactive')
       assert.equal((await read()).content, output)
     }

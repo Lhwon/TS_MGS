@@ -4,11 +4,13 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { vuetifyColors } from '@/shared/theme/index.ts'
+import { mgsIcons } from '@/shared/ui/mgsIcons.ts'
+import { vuetifyColors } from '@/shared/theme/palette.ts'
 import { createVuetify } from 'vuetify'
 import {
   VApp,
   VBtn,
+  VIcon,
   VSheet,
   VTextField,
   VDialog,
@@ -25,10 +27,11 @@ import { aliases } from 'vuetify/iconsets/mdi-svg'
 
 /** 공통 스타일과 팔레트를 사용하는 Vuetify 기본 구성 정의 */
 export const vuetify = createVuetify({
-  icons: { aliases },
+  icons: { aliases, sets: { mgs: mgsIcons } },
   components: {
     VApp,
     VBtn,
+    VIcon,
     VSheet,
     VTextField,
     VDialog,

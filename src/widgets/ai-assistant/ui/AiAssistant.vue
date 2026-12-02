@@ -17,29 +17,19 @@ import {
   mdiImageEditOutline,
   mdiFileImageOutline,
 } from '@mdi/js'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { useFacilityEditor } from '@/features/facility-editor/index.ts'
-import {
-  checkAssistant,
-  AssistantModelPicker,
-  type AssistantModel,
-  runAgent,
-  AgentQuestionCard,
-  validateAgentAnswer,
-  type AgentQuestion,
-  type AgentAnswer,
-  type AssistantHistory,
-} from '@/features/ai-assistant/index.ts'
-import { emptyFacilityDocument } from '@/entities/facility/index.ts'
-import {
-  prepareDrawing,
-  patchDrawingObjects,
-  drawingFacility,
-  validateDrawingMap,
-  type DrawingAttachment,
-  type DrawingFinding,
-} from '@/features/drawing-import/index.ts'
-import type { DrawingObject, MapDocument } from '@/entities/map/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
+import { checkAssistant, type AssistantModel } from '@/features/ai-assistant/model/transport.ts'
+import AssistantModelPicker from '@/features/ai-assistant/ui/AssistantModelPicker.vue'
+import { runAgent } from '@/features/ai-assistant/model/agent.ts'
+import AgentQuestionCard from '@/features/ai-assistant/ui/AgentQuestionCard.vue'
+import { validateAgentAnswer, type AgentQuestion, type AgentAnswer } from '@/features/ai-assistant/model/questions.ts'
+import { type AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
+import { emptyFacilityDocument } from '@bem/map3d'
+import { prepareDrawing } from '@/features/drawing-import/model/drawing.ts'
+import { patchDrawingObjects, drawingFacility, validateDrawingMap, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
+import { type DrawingAttachment, type CadDrawingSummary } from '@/features/drawing-import/model/types.ts'
+import type { DrawingObject, MapDocument } from '@/entities/map/model/map.ts'
 import DrawingTools from '@/widgets/ai-assistant/ui/DrawingTools.vue'
 import { agentContext, executeAgentTool } from '@/widgets/ai-assistant/model/tools.ts'
 const emit = defineEmits<{ generated: []; focus: [point: { x: number; y: number }] }>()
@@ -51,6 +41,7 @@ const prompt = ref('')
 const showTools = ref(false)
 const attachment = shallowRef<DrawingAttachment>()
 const pendingAttachment = shallowRef<DrawingAttachment>()
+const cadAttachment = shallowRef<CadDrawingSummary>()
 const attaching = ref(false)
 const fileInput = ref<HTMLInputElement>()
 const drawingSettings = ref({
@@ -69,7 +60,7 @@ const sceneSessions = new WeakMap<MapDocument, ReturnType<typeof facility.captur
 
 /**
  * 분석용 도면을 준비하고 오래된 첨부 결과를 제외하는 이미지 읽기
- * @param file 사용자가 첨부한 도면 이미지
+ * @param file 사용자가 첨부한 도면 이미지 또는 CAD 원본
  */
 const attachDrawing = async (file?: File) => {
   if (!file || (sending.value && !awaiting.value)) return
@@ -77,9 +68,20 @@ const attachDrawing = async (file?: File) => {
   attaching.value = true
   error.value = ''
   try {
+    if (/\.dwg$/i.test(file.name)) {
+      if (!window.desktop?.aiReadCad) throw new Error('DWG 첨부는 데스크톱 앱에서 사용할 수 있습니다.')
+      const summary = await window.desktop.aiReadCad(file)
+      if (sequence === attachmentSequence) {
+        cadAttachment.value = summary
+        pendingAttachment.value = undefined
+        attachment.value = undefined
+      }
+      return
+    }
     const drawing = await prepareDrawing(file)
     if (sequence === attachmentSequence) {
       pendingAttachment.value = drawing
+      cadAttachment.value = undefined
       drawingSettings.value.tiles = Math.max(drawing.width, drawing.height) > 8000 ? 32 : 12
     }
   } catch (cause) {
@@ -605,7 +607,7 @@ const runConversationTurn = async (question: string) => {
       model: selectedModel.value || undefined,
       history: history.value,
       signal: request.signal,
-      context: () => agentContext(attachment.value),
+      context: () => agentContext(attachment.value, cadAttachment.value),
       ask: (confirmation, signal) =>
         waitForAnswer(confirmation, signal, reply.id, () => {
           reply = createLoadingReply()
@@ -613,7 +615,7 @@ const runConversationTurn = async (question: string) => {
       execute: async (call) => {
         request.signal.throwIfAborted()
         const result = await executeAgentTool(call, request, {
-          context: () => agentContext(attachment.value),
+          context: () => agentContext(attachment.value, cadAttachment.value),
           drawing: requireDrawing,
           internal: (value) => {
             internalDrawingChange = value
@@ -676,6 +678,7 @@ const newConversation = () => {
   attachmentSequence++
   attachment.value = undefined
   pendingAttachment.value = undefined
+  cadAttachment.value = undefined
   attaching.value = false
 }
 
@@ -883,7 +886,7 @@ onBeforeUnmount(() => cancel())
       <input
         ref="fileInput"
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,.dwg"
         class="d-none"
         data-testid="drawing-file"
         @change="chooseDrawing"
@@ -924,6 +927,30 @@ onBeforeUnmount(() => cancel())
             {{ attachmentType }} · {{ pendingAttachment.width }} × {{ pendingAttachment.height }}
           </span>
         </div>
+      </div>
+      <div
+        v-if="cadAttachment"
+        class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
+        data-testid="cad-attachment"
+      >
+        <VIcon :icon="[mdiAttachment]" size="24" />
+        <div class="flex-grow-1 overflow-hidden">
+          <span class="d-block text-truncate text-caption" :title="cadAttachment.name">
+            {{ cadAttachment.name }}
+          </span>
+          <span class="text-caption text-medium-emphasis">
+            DWG · 객체 {{ cadAttachment.entityCount.toLocaleString() }}개 · 전송 시 도면 요약 포함
+          </span>
+        </div>
+        <v-btn
+          :icon="[mdiClose]"
+          title="DWG 첨부 제거"
+          aria-label="DWG 첨부 제거"
+          :disabled="sending"
+          variant="text"
+          size="small"
+          @click="cadAttachment = undefined"
+        />
       </div>
       <form @submit.prevent="handleSendMessage">
         <textarea

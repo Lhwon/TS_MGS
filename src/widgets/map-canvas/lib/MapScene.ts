@@ -4,22 +4,16 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { createMapLabels, paintMapLabel } from '@/entities/map/index.ts'
-import { createSpacePan } from '@/shared/lib/input/index.ts'
+import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
+import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
 import * as THREE from 'three'
-import type { Layers, MapDocument, PortDisplayType } from '@/entities/map/index.ts'
-import {
-  createMapTopology,
-  MIN_MAP_LABEL_PIXELS,
-  DEFAULT_LAYERS,
-  mgsFit,
-  layoutCorners,
-  cropLayoutImage,
-  mgsTheme,
-  pickMgsNode,
-  viewStep,
-  PORT_DISPLAY_STYLES,
-} from '@/entities/map/index.ts'
+import type { Layers, PortDisplayType } from '@/entities/map/model/view.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
+import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
+import { MIN_MAP_LABEL_PIXELS } from '@/entities/map/lib/createMapLabels.ts'
+import { DEFAULT_LAYERS, mgsTheme, viewStep, PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
+import { mgsFit, layoutCorners, pickMgsNode } from '@/entities/map/model/interaction.ts'
+import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 interface Callbacks {
   click(id: number | null, x: number, y: number): void
   context(

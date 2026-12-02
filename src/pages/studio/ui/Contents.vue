@@ -1,10 +1,8 @@
 <!--
-/**
- * 파일명: StudioPage.vue
- * 설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
- * 작성자: 이희원
- * 작성일자: 2026-11-18
- */
+  ● 파일명: Contents.vue
+  ● 설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
 import {
@@ -17,28 +15,29 @@ import {
   ref,
   watch,
 } from 'vue'
-import { AiAssistant } from '@/widgets/ai-assistant/index.ts'
-import { WorkspaceHeader } from '@/widgets/workspace-header/index.ts'
-import { MgsWorkspace } from '@/widgets/mgs-workspace/index.ts'
-import { NodeInspector, MapObjectEditor } from '@/widgets/node-inspector/index.ts'
-import { MapViewport } from '@/widgets/map-canvas/index.ts'
-import { useEditor, useMapFiles, MapSaveDialog } from '@/features/map-editor/index.ts'
-import type { Tool, NativeSaveOptions } from '@/features/map-editor/index.ts'
-import type { Layers } from '@/entities/map/index.ts'
-import { DEFAULT_LAYERS } from '@/entities/map/index.ts'
-import { registerAppCommands, type AppCommand } from '@/shared/lib/input/index.ts'
-import { AppIcon, TextAction } from '@/shared/ui/index.ts'
-import { useFacilityEditor } from '@/features/facility-editor/index.ts'
-import {
-  parseFacilitySceneFile,
-} from '@/entities/facility/index.ts'
+import AiAssistant from '@/widgets/ai-assistant/ui/AiAssistant.vue'
+import { toggleCurveOption, togglePortMode } from '@/features/map-editor/model/editorTools.ts'
+import MgsWorkspace from '@/widgets/mgs-workspace/ui/MgsWorkspace.vue'
+import NodeInspector from '@/widgets/node-inspector/ui/NodeInspector.vue'
+import MapObjectEditor from '@/widgets/node-inspector/ui/MapObjectEditor.vue'
+import MapViewport from '@/widgets/map-canvas/ui/MapViewport.vue'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useMapFiles } from '@/features/map-editor/model/useMapFiles.ts'
+import MapSaveDialog from '@/features/map-editor/ui/MapSaveDialog.vue'
+import type { Tool } from '@/features/map-editor/model/editor.ts'
+import type { NativeSaveOptions } from '@/features/map-editor/model/useMapFiles.ts'
+import type { Layers } from '@/entities/map/model/view.ts'
+import { DEFAULT_LAYERS } from '@/entities/map/model/view.ts'
+import { defineAppCommand, registerAppCommands, type AppCommand } from '@/shared/lib/input/commands.ts'
+import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
+import { parseFacilitySceneFile } from '@bem/map3d'
 const FacilityStudio = defineAsyncComponent(() =>
-  import('@/widgets/facility-studio/index.ts').then((module) => module.FacilityStudio),
+  import('@/widgets/facility-studio/ui/FacilityStudio.vue'),
 )
 const editor = useEditor()
 const facility = useFacilityEditor()
-const assistantOpen = ref(false)
-const mode = ref<'map' | 'facility'>('map')
+const assistantOpen = defineModel<boolean>('assistantOpen', { required: true })
+const mode = defineModel<'map' | 'facility'>('mode', { required: true })
 /** 실제 도면 축척이 확정된 맵의 설비 배치 화면 전환 */
 const openFacility = () => {
   if (editor.document.units === 'px') {
@@ -75,8 +74,18 @@ watch(
   (dirty) => window.desktop?.setDirty(dirty),
   { immediate: true },
 )
-/** 이차원 지도 교체 중에도 독립 삼차원 설계와 편집 상태 유지 */
-const files = useMapFiles(() => !facility.busy)
+/** 지도 열기의 미저장 설계 보호와 프로젝트 변경 시 편집 상태 초기화 */
+const files = useMapFiles(
+  (opening) =>
+    !facility.busy &&
+    (!opening ||
+      (!facility.dirty && !modelDraftDirty.value) ||
+      window.confirm('다른 프로젝트를 열면 저장하지 않은 3D 변경을 버립니다. 계속하시겠습니까?')),
+  () => {
+    facility.resetForProject()
+    modelDraftDirty.value = false
+  },
+)
 const saveDialogOpen = ref(false),
   saveToNewProject = ref(false),
   saveProjectToken = ref<string>()
@@ -164,6 +173,8 @@ const loadProjectScene = () => {
   return projectSceneLoading
 }
 watch(() => [mode.value, editor.projectToken, editor.mapRevision], loadProjectScene)
+const mapWorkspace = ref<InstanceType<typeof MgsWorkspace>>()
+const facilityWorkspace = ref<InstanceType<typeof FacilityStudio>>()
 const canvas = ref<InstanceType<typeof MapViewport>>()
 const help = ref<HTMLDialogElement>()
 const layers = reactive<Layers>({ ...DEFAULT_LAYERS })
@@ -276,12 +287,9 @@ const keyboard = (event: KeyboardEvent) => {
     return
   }
   if (mod || event.altKey) return
-  if (key === 'f') editor.curveOptions.force = !editor.curveOptions.force
-  if (key === 'r') editor.curveOptions.reverse = !editor.curveOptions.reverse
-  if (key === 'e') {
-    editor.portMode = !editor.portMode
-    editor.vehiclePreviewMode = false
-  }
+  if (key === 'f') toggleCurveOption(editor, 'force')
+  if (key === 'r') toggleCurveOption(editor, 'reverse')
+  if (key === 'e') togglePortMode(editor)
   if (key === 'p' && !mod) editor.openPathPlan()
   if (key === 'escape' && editor.pathPlanOpen) {
     editor.pathPlanOpen = false
@@ -323,30 +331,30 @@ const beforeUnload = (event: BeforeUnloadEvent) => {
 }
 /** 화면 전환과 공통 표시 및 파일 진입점을 기존 사용자 동작에 연결 */
 const unregisterCommands = registerAppCommands((): AppCommand[] => [
-  { id: 'workspace.mode', label: '2D 및 3D 화면 전환', category: 'Workspace', description: '문서를 보존하며 작업 화면 전환. map은 노드 경로 포트 도면 편집. facility는 GLB 설비와 조명 설정 및 벽 바닥 천장 설계. 기본 벽 바닥 천장 생성은 카탈로그 Asset ID 없이 치수로 작성 가능', effect: 'view',
+  defineAppCommand({ id: 'workspace.mode', label: '2D 및 3D 화면 전환', category: 'Workspace', description: '문서를 보존하며 작업 화면 전환. map은 노드 경로 포트 도면 편집. facility는 GLB 설비와 조명 설정 및 벽 바닥 천장 설계. 기본 벽 바닥 천장 생성은 카탈로그 Asset ID 없이 치수로 작성 가능', effect: 'view',
     parameters: { mode: { type: 'string', enum: ['map', 'facility'] } }, required: ['mode'],
     run: async ({ mode: value }) => {
       if (value === 'facility') {
-        await import('@/widgets/facility-studio/index.ts')
+        await import('@/widgets/facility-studio/ui/FacilityStudio.vue')
         openFacility()
         if (mode.value !== 'facility') throw new Error(editor.message)
       } else mode.value = 'map'
       await nextTick()
       if (mode.value === 'facility') await loadProjectScene()
       return { mode: mode.value }
-    } },
-  { id: 'workspace.theme', label: '밝은 테마와 어두운 테마 전환', category: 'Workspace', description: '기존 테마 전환 동작 실행', effect: 'view',
+    } }),
+  defineAppCommand({ id: 'workspace.theme', label: '밝은 테마와 어두운 테마 전환', category: 'Workspace', description: '기존 테마 전환 동작 실행', effect: 'view',
     parameters: { mode: { type: 'string', enum: ['light', 'dark'] } }, required: ['mode'],
-    run: ({ mode: value }) => { if (editor.colorMode !== value) editor.toggleColorMode(); return { mode: editor.colorMode } } },
-  { id: 'workspace.layer', label: '맵 표시 레이어 설정', category: 'Workspace', description: '격자 grid 및 노드 nodes 경로 edges 포트 ports 와 라벨 등 기존 레이어 표시 설정', effect: 'view',
-    parameters: { layer: { type: 'string', enum: Object.keys(DEFAULT_LAYERS) }, visible: { type: 'boolean' } }, required: ['layer', 'visible'],
-    run: ({ layer, visible }) => { layers[layer as keyof Layers] = visible as boolean; return { layer, visible } } },
+    run: ({ mode: value }) => { if (editor.colorMode !== value) editor.toggleColorMode(); return { mode: editor.colorMode } } }),
+  defineAppCommand({ id: 'workspace.layer', label: '맵 표시 레이어 설정', category: 'Workspace', description: '격자 grid 및 노드 nodes 경로 edges 포트 ports 와 라벨 등 기존 레이어 표시 설정', effect: 'view',
+    parameters: { layer: { type: 'string', enum: Object.keys(DEFAULT_LAYERS) as (keyof Layers)[] }, visible: { type: 'boolean' } }, required: ['layer', 'visible'],
+    run: ({ layer, visible }) => { layers[layer] = visible; return { layer, visible } } }),
   { id: 'map.fit', label: '2D 전체 지도 보기', category: '2D/View', description: '현재 이차원 뷰포트의 기존 전체 보기 실행', effect: 'view', available: mode.value === 'map',
     run: () => canvas.value?.fit() },
-  { id: 'map.tool', label: '2D 선택 및 노드 추가와 경로 연결 도구', category: '2D/Drawing', description: '마우스 입력을 받을 편집 도구 활성화이며 도형 생성 완료가 아님', effect: 'interactive',
+  defineAppCommand({ id: 'map.tool', label: '2D 선택 및 노드 추가와 경로 연결 도구', category: '2D/Drawing', description: '마우스 입력을 받을 편집 도구 활성화이며 도형 생성 완료가 아님', effect: 'interactive',
     available: mode.value === 'map' && !editor.readOnly,
     parameters: { tool: { type: 'string', enum: ['select', 'add', 'connect'] } }, required: ['tool'],
-    run: ({ tool }) => { editor.tool = tool as Tool; return { tool } } },
+    run: ({ tool }) => { editor.tool = tool; return { tool } } }),
   { id: 'file.open', label: '지도 열기', category: 'File', description: '기존 확인 및 운영체제 파일 선택 절차 실행', effect: 'dialog', available: !files.busy.value,
     run: () => files.open() },
   { id: 'file.save-options', label: '지도 저장 설정', category: 'File', description: '기존 지도 저장과 저장 옵션 창을 실행하며 실제 저장 여부는 사용자 입력 결과 확인 필요', effect: 'dialog',
@@ -362,145 +370,122 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', keyboard)
   window.removeEventListener('beforeunload', beforeUnload)
 })
+const mapRibbon = computed(() => mapWorkspace.value?.ribbon)
+const facilityRibbon = computed(() => facilityWorkspace.value?.ribbon)
+const fileActions = computed(() => ({
+  busy: files.busy.value || facility.busy,
+  onCreate: () => files.create(),
+  onOpen: files.open,
+  onSave: () => requestSave(),
+  onSaveAs: () => requestSave(true),
+  onFolder: files.openFolder,
+  onHelp: () => help.value?.showModal(),
+}))
+
+defineExpose({ mapRibbon, facilityRibbon, fileActions, openFacility })
 </script>
 <template>
-  <div
-    class="studio-shell d-flex flex-column overflow-hidden"
+  <main class="workspace-main d-flex flex-column">
+    <MgsWorkspace
+      v-if="mode === 'map'"
+      ref="mapWorkspace"
+      :busy="files.busy.value"
+      :layers="layers"
+      :cursor="cursor"
+      :zoom="mapZoom"
+      @open="files.open()"
+      @save="requestSave()"
+      @save-as="requestSave(true)"
+      @save-native="files.save(false, true)"
+      @folder="files.openFolder()"
+      @show-folder="files.showFolder()"
+      @create="files.create()"
+      @focus="canvas?.focus($event)"
+      @capture="canvas?.capture()"
+      @layer="(key, value) => (layers[key] = value)"
+    >
+      <MapViewport
+        ref="canvas"
+        :layers="layers"
+        @cursor="
+          (x, y) => {
+            cursor.x = x
+            cursor.y = y
+          }
+        "
+        @zoom="mapZoom = $event"
+      />
+      <template #node-editor><NodeInspector @focus="canvas?.focus($event)" /></template>
+    </MgsWorkspace>
+    <FacilityStudio
+      v-else
+      ref="facilityWorkspace"
+      :layers="layers"
+      @draft-dirty="modelDraftDirty = $event"
+      @layer="(key, value) => (layers[key] = value)"
+    />
+  </main>
+  <AiAssistant
+    v-model="assistantOpen"
+    :busy="files.busy.value || facility.busy || modelDraftDirty"
+    @generated="showGeneratedMap"
+    @focus="focusDrawingObject"
+  />
+  <MapObjectEditor
+    v-model="objectOpen"
+    :initial-category="editor.objectEditor ?? 'ports'"
+    :target="editor.objectEditorTarget"
+  />
+  <MapSaveDialog
+    v-model="saveDialogOpen"
+    :busy="files.busy.value"
+    :message="editor.message"
+    @save="saveWithOptions"
+  />
+  <dialog
+    ref="help"
+    class="shortcut-dialog pa-7"
+    aria-labelledby="shortcut-title"
+    @click="
+      ($event) => {
+        if ($event.target === $event.currentTarget) {
+          help?.close()
+        }
+      }
+    "
   >
-    <div class="workspace-content d-flex flex-grow-1 overflow-hidden">
-      <main class="workspace-main d-flex flex-column">
-        <MgsWorkspace
-          v-if="mode === 'map'"
-          :busy="files.busy.value"
-          :layers="layers"
-          :cursor="cursor"
-          :zoom="mapZoom"
-          @open="files.open()"
-          @save="requestSave()"
-          @save-as="requestSave(true)"
-          @save-native="files.save(false, true)"
-          @folder="files.openFolder()"
-          @show-folder="files.showFolder()"
-          @create="files.create()"
-          @assistant="assistantOpen = !assistantOpen"
-          @facility="openFacility"
-          @focus="canvas?.focus($event)"
-          @capture="canvas?.capture()"
-          @layer="(key, value) => (layers[key] = value)"
-        >
-          <MapViewport
-            ref="canvas"
-            :layers="layers"
-            @cursor="
-              (x, y) => {
-                cursor.x = x
-                cursor.y = y
-              }
-            "
-            @zoom="mapZoom = $event"
-          />
-          <template #node-editor><NodeInspector @focus="canvas?.focus($event)" /></template>
-        </MgsWorkspace>
-        <FacilityStudio
-          v-else
-          :layers="layers"
-          @draft-dirty="modelDraftDirty = $event"
-          @layer="(key, value) => (layers[key] = value)"
-        >
-          <template #header-actions>
-            <div class="workspace-mode d-flex align-center">
-              <TextAction data-testid="open-ai" :active="assistantOpen" @activate="assistantOpen = !assistantOpen">
-                AI Agent
-              </TextAction>
-              <div class="mode-segments d-flex ga-1" role="group" aria-label="맵 표시 모드">
-                <TextAction data-testid="mode-map" :active="false" @activate="mode = 'map'">2D</TextAction>
-                <TextAction data-testid="mode-facility" active @activate="openFacility">3D</TextAction>
-              </div>
-              <TextAction data-testid="theme-toggle" @activate="editor.toggleColorMode">
-                {{ editor.colorMode === 'dark' ? 'Light' : 'Dark' }}
-              </TextAction>
-            </div>
-          </template>
-          <template #file-actions>
-            <WorkspaceHeader
-              :busy="files.busy.value || facility.busy"
-              @create="files.create()"
-              @open="files.open()"
-              @save="requestSave()"
-              @save-as="requestSave(true)"
-              @folder="files.openFolder"
-              @help="help?.showModal()"
-            />
-          </template>
-        </FacilityStudio>
-      </main>
-      <AiAssistant
-        v-model="assistantOpen"
-        :busy="files.busy.value || facility.busy || modelDraftDirty"
-        @generated="showGeneratedMap"
-        @focus="focusDrawingObject"
+    <div class="dialog-heading popup-drag-handle d-flex align-center">
+      <div class="dialog-glyph">
+        <v-icon
+          icon="mgs:help"
+          :size="24"
+        />
+      </div>
+      <div>
+        <span>QUICK REFERENCE</span>
+        <h2 id="shortcut-title">편집 단축키</h2>
+      </div>
+      <v-btn
+        class="icon-button pa-0 flex-shrink-0"
+        aria-label="도움말 닫기"
+        autofocus
+        @click="help?.close()"
+        icon="mgs:close"
       />
     </div>
-    <MapObjectEditor
-      v-model="objectOpen"
-      :initial-category="editor.objectEditor ?? 'ports'"
-      :target="editor.objectEditorTarget"
-    />
-    <MapSaveDialog
-      v-model="saveDialogOpen"
-      :busy="files.busy.value"
-      :message="editor.message"
-      @save="saveWithOptions"
-    />
-    <dialog
-      ref="help"
-      class="shortcut-dialog pa-7"
-      aria-labelledby="shortcut-title"
-      @click="
-        ($event) => {
-          if ($event.target === $event.currentTarget) {
-            help?.close()
-          }
-        }
-      "
-    >
-      <div class="dialog-heading popup-drag-handle d-flex align-center">
-        <div class="dialog-glyph">
-          <AppIcon
-            name="help"
-            :size="24"
-          />
-        </div>
-        <div>
-          <span>QUICK REFERENCE</span>
-          <h2 id="shortcut-title">편집 단축키</h2>
-        </div>
-        <v-btn
-          class="icon-button pa-0 flex-shrink-0"
-          aria-label="도움말 닫기"
-          autofocus
-          @click="help?.close()"
-        >
-          <AppIcon
-            name="close"
-            :size="20"
-          />
-        </v-btn>
+    <div class="shortcut-list">
+      <div
+        v-for="[key, description] in shortcuts"
+        :key="key"
+      >
+        <span>{{ description }}</span>
+        <kbd>{{ key }}</kbd>
       </div>
-      <div class="shortcut-list">
-        <div
-          v-for="[key, description] in shortcuts"
-          :key="key"
-        >
-          <span>{{ description }}</span>
-          <kbd>{{ key }}</kbd>
-        </div>
-      </div>
-      <p class="dialog-tip text-center">
-        속성을 입력한 뒤 ‘변경 사항 적용’을 누르면 지도에 반영됩니다.
-      </p>
-    </dialog>
-  </div>
+    </div>
+    <p class="dialog-tip text-center">
+      속성을 입력한 뒤 ‘변경 사항 적용’을 누르면 지도에 반영됩니다.
+    </p>
+  </dialog>
 </template>
 
 <style scoped lang="scss">
@@ -528,24 +513,6 @@ kbd {
   width: 5px;
   border-radius: 50%;
   background: currentColor;
-}
-.studio-shell {
-  height: 100dvh;
-  min-width: 0;
-}
-.workspace-mode {
-  gap: 13px;
-}
-.studio-workspace {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 254px minmax(400px, 1fr) 292px;
-  min-height: 0;
-}
-// 채팅 패널과 캔버스의 크기를 독립적으로 계산하는 작업 영역
-.workspace-content {
-  position: relative;
-  min-height: 0;
 }
 .workspace-main {
   flex: 1;
@@ -613,10 +580,5 @@ kbd {
   color: var(--text-secondary);
   font-size: 10px;
   margin-top: 23px;
-}
-@media (max-width: 1330px) {
-  .studio-workspace {
-    grid-template-columns: 225px minmax(400px, 1fr) 260px;
-  }
 }
 </style>

@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import type { MapDocument, MapNode } from '@/entities/map/index.ts'
+import type { MapDocument, MapNode } from '@/entities/map/model/map.ts'
 /** 지정 반경 이하에 다른 노드가 있는 식별자와 가장 가까운 연결을 계산하는 근접 검사 */
 export const findNearbyNodes = (map: MapDocument, radius: number) => {
   if (map.units !== 'mm') throw new Error('근접 노드 검사에는 실제 mm 축척이 필요합니다.')

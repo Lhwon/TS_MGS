@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import type { MapDocument } from '@/entities/map/index.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
 
 /** 연결 노드에 실제로 도달하는 방향별 경로와 제어값 조회 */
 export const inspectPortApproach = (map: MapDocument, portId: string) => {

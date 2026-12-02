@@ -6,15 +6,11 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import {
-  legacyColor,
-  MAX_PORTS,
-  NODE_FLAGS,
-  PATH_CONTROLS,
-  PORT_SETTINGS,
-  PORT_TAIL_FLAGS,
-  repairPortGroups,
-} from '@/entities/map/index.ts'
+import { legacyColor } from '@/entities/map/model/view.ts'
+import { MAX_PORTS } from '@/entities/map/model/map.ts'
+import { NODE_FLAGS, PATH_CONTROLS } from '@/entities/map/model/controls.ts'
+import { PORT_SETTINGS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
+import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 
 type Mode = 'node' | 'path' | 'port'

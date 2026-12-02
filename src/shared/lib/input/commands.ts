@@ -28,6 +28,43 @@ export interface AppCommand {
   run: (args: Record<string, unknown>) => unknown | Promise<unknown>
 }
 
+type ParameterValue<P extends CommandParameter> = P extends { enum: readonly (infer Value)[] }
+  ? Value
+  : P extends { type: 'string' }
+    ? string
+    : P extends { type: 'number' }
+      ? number
+      : P extends { type: 'boolean' }
+        ? boolean
+        : P extends { type: 'array'; items: infer Item extends CommandParameter }
+          ? ParameterValue<Item>[]
+          : unknown
+
+type CommandInputs<
+  Schema extends Record<string, CommandParameter>,
+  Required extends keyof Schema,
+> = { [Key in Required]: ParameterValue<Schema[Key]> } & {
+  [Key in Exclude<keyof Schema, Required>]?: ParameterValue<Schema[Key]>
+}
+
+/** 입력 규격과 필수 항목에서 실행 함수의 입력 타입 추론 */
+export const defineAppCommand = <
+  const Schema extends Record<string, CommandParameter>,
+  const Required extends readonly (keyof Schema & string)[] = [],
+  Result = unknown,
+>(
+  definition: Omit<AppCommand, 'parameters' | 'required' | 'run'> & {
+    parameters: Schema
+    required?: Required
+    run: (args: CommandInputs<NoInfer<Schema>, NoInfer<Required>[number]>) => Result
+  },
+): AppCommand & { run: (args: Record<string, unknown>) => Result } => ({
+  ...definition,
+  required: definition.required && [...definition.required],
+  // 실행 진입점에서 규격과 필수 입력값을 검증한 인자 전달
+  run: (args) => definition.run(args as CommandInputs<Schema, Required[number]>),
+})
+
 /** 화면이 소유한 기능 공급자만 보관하여 별도 문서 상태 생성 방지 */
 const sources = new Map<symbol, () => AppCommand[]>()
 

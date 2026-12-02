@@ -4,16 +4,11 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-19
  */
-import {
-  appendCurve,
-  emptyDocument,
-  MAX_NODES,
-  parseDocument,
-  previewLegacy,
-  serializeLegacy,
-  type MapNode,
-  type MapPoint,
-} from '@/entities/map/index.ts'
+import { appendCurve } from '@/entities/map/model/curve.ts'
+import { emptyDocument, MAX_NODES, parseDocument, type MapNode } from '@/entities/map/model/map.ts'
+import { previewLegacy } from '@/entities/map/model/legacy.ts'
+import { serializeLegacy } from '@/entities/map/model/legacyWriter.ts'
+import { type MapPoint } from '@/entities/map/model/interaction.ts'
 import { createLayout } from '@/features/drawing-import/model/layout.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'
 

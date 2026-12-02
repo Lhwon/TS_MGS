@@ -1,6 +1,7 @@
 import { decodeEmbeddedGlb, embeddedGlbPartCount } from './glbData'
 import { normalizeCargoDocument } from './cargo'
 import { parseFloorAreas, type FloorArea } from './floorAreas'
+import { parseFloorMarkings, type FloorMarking } from './floorMarkings'
 import {
   legacyFacilityLight,
   minLightTemperature,
@@ -15,6 +16,7 @@ import type { SceneResource } from './sceneResources'
 export * from './sceneResources'
 export * from './wallDoors'
 export * from './floorAreas'
+export * from './floorMarkings'
 export * from './facilityLights'
 export { normalizeCargoDocument, standardCargoAsset } from './cargo'
 export { decodeEmbeddedGlb, MAX_GLB_BYTES } from './glbData'
@@ -115,6 +117,7 @@ export interface FacilityDocument {
   assets: FacilityAsset[]
   instances: FacilityInstance[]
   floors?: FloorArea[]
+  floorMarkings?: FloorMarking[]
 }
 export const MAX_SCENE_BYTES = 32 * 1024 * 1024
 export const MAX_PART_INSTANCES = 100000
@@ -370,6 +373,8 @@ const validateFacilityDocument = (
     ? validated.floors
     : parseFloorAreas(data.floors, draft || data.version === 2)
   if (floors?.length) result.floors = floors
+  const floorMarkings = validated ? validated.floorMarkings : parseFloorMarkings(data.floorMarkings)
+  if (floorMarkings?.length) result.floorMarkings = floorMarkings
   result.assets =
     validated?.assets ??
     list(data.assets, 500).map((value) => {
@@ -810,6 +815,7 @@ export interface FacilityLayout {
   }
   instances: FacilityInstance[]
   floors?: FloorArea[]
+  floorMarkings?: FloorMarking[]
 }
 /**
  * 정규화한 설비 모델 목록에서 배치 파일과 대조할 라이브러리 식별값을 생성하는 연결 키 계산
@@ -855,6 +861,7 @@ export const exportFacilityFiles = (
       libraryRef: { fileName: libraryName, key: equipmentLibraryKey(checked.assets) },
       instances: checked.instances,
       ...(checked.floors ? { floors: checked.floors } : {}),
+      ...(checked.floorMarkings ? { floorMarkings: checked.floorMarkings } : {}),
     },
   }
 }
@@ -927,6 +934,7 @@ export const importFacilityFiles = (
       assets: library.assets,
       instances: layout.instances,
       floors: layout.floors,
+      floorMarkings: layout.floorMarkings,
     }),
   )
 }

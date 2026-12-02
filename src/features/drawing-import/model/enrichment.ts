@@ -4,20 +4,9 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import {
-  appendCurve,
-  parseDocument,
-  type DrawingObject,
-  type MapDocument,
-  type MapShape,
-} from '@/entities/map/index.ts'
-import {
-  designRack,
-  mapGeometryKey,
-  validateFacilityDraft,
-  type FacilityAsset,
-  type FacilityDocument,
-} from '@/entities/facility/index.ts'
+import { appendCurve } from '@/entities/map/model/curve.ts'
+import { parseDocument, type DrawingObject, type MapDocument, type MapShape } from '@/entities/map/model/map.ts'
+import { designRack, mapGeometryKey, validateFacilityDraft, type FacilityAsset, type FacilityDocument } from '@bem/map3d'
 
 /** 원본 이미지 경계 상자를 현재 지도 좌표로 변환하는 객체 치수 계산 */
 export const drawingObjectBounds = (map: MapDocument, object: DrawingObject) => {

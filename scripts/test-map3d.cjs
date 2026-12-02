@@ -262,7 +262,36 @@ const floor = {
   repeatMm: 600,
   rotation: 30,
 }
+const paint = {
+  id: 'paint-line', name: 'Paint', shape: 'line', color: '#fbcd26', widthMm: 82.5, filled: false,
+  points: [{ x: 30, y: 50 }, { x: 180, y: 50 }, { x: 180, y: 160 }],
+}
+const paintFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floorMarkings: [paint] })
+assert.deepEqual(
+  contract.importFacilityFiles(JSON.stringify(paintFiles.layout), JSON.stringify(paintFiles.library)).floorMarkings,
+  [paint],
+)
+assert.throws(() => contract.parseFloorMarkings([{ ...paint, points: [paint.points[0], paint.points[0]] }]), /폭과 꼭짓점/)
+assert.throws(() => contract.parseFloorMarkings([{ ...paint, color: 'yellow' }]), /도형과 색상/)
+assert.throws(() => contract.parseFloorMarkings([paint, paint]), /도형과 색상/)
+
 const floorFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floors: [floor] })
+/** 광택과 반사 설정의 저장 왕복 및 파일 경계의 잘못된 값 거부 검증 */
+const finish = { roughness: 0.2, specularIntensity: 0.75, clearcoat: 0.6, clearcoatRoughness: 0.3, envMapIntensity: 1.8, reflectionStrength: 0.35, reflectionBlur: 0.7 }
+const finishedFloor = { ...floor, finish }
+const finishedFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floors: [finishedFloor] })
+assert.deepEqual(contract.importFacilityFiles(JSON.stringify(finishedFiles.layout), JSON.stringify(finishedFiles.library)).floors, [finishedFloor])
+assert.equal(contract.parseFloorAreas([floor])[0].finish, undefined)
+assert.deepEqual(contract.resolveFloorFinish({ material: 'showroom-epoxy' }), {
+  roughness: 0.34, specularIntensity: 0.8, clearcoat: 0.8, clearcoatRoughness: 0.22, envMapIntensity: 1.6, reflectionStrength: 0.42, reflectionBlur: 0.45,
+})
+for (const [key, value] of Object.entries(finish)) {
+  assert.equal(contract.parseFloorAreas([{ ...floor, finish: { [key]: 0 } }])[0].finish[key], 0)
+  for (const bad of [-0.1, key === 'envMapIntensity' ? 3.1 : 1.1, '0.5', null, NaN, Infinity])
+    assert.throws(() => contract.parseFloorAreas([{ ...floor, finish: { [key]: bad } }]), /광택/)
+  assert.equal(contract.parseFloorAreas([finishedFloor])[0].finish[key], value)
+}
+for (const bad of [null, [], 'gloss']) assert.throws(() => contract.parseFloorAreas([{ ...floor, finish: bad }]), /광택/)
 assert.deepEqual(floorFiles.layout.floors, [floor])
 assert.deepEqual(
   contract.importFacilityFiles(JSON.stringify(floorFiles.layout), JSON.stringify(floorFiles.library)).floors,

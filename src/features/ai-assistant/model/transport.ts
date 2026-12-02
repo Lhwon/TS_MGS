@@ -5,7 +5,7 @@
  * 작성일자: 2026-11-17
  */
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
-import type { DrawingVision } from '@/entities/map/index.ts'
+import type { DrawingVision } from '@/entities/map/model/map.ts'
 
 export interface AssistantModel {
   name: string

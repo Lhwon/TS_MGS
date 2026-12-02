@@ -8,9 +8,9 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { mapObjectColor } from '@/entities/map/index.ts'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { downloadJson } from '@/shared/lib/files/index.ts'
+import { mapObjectColor } from '@/entities/map/lib/createMapLabels.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { downloadJson } from '@/shared/lib/files/fileDialogs.ts'
 const emit = defineEmits<{ focus: [id: number] }>()
 const editor = useEditor()
 const miniatureSvg = ref<SVGSVGElement>()

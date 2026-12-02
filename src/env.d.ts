@@ -17,19 +17,20 @@ interface DesktopMapProject {
 interface Window {
   desktop?: {
     apiVersion?: number
-    aiStatus?(): Promise<import('@/features/ai-assistant/index.ts').AssistantStatus>
+    aiStatus?(): Promise<import('@/features/ai-assistant/model/transport.ts').AssistantStatus>
     aiPropose?(payload: {
       id: string
       prompt: string
       model?: string
       context: string
-      history: import('@/features/ai-assistant/index.ts').AssistantHistory[]
+      history: import('@/features/ai-assistant/model/transport.ts').AssistantHistory[]
     }): Promise<unknown>
     aiAnalyzeDrawing?(payload: {
       id: string
       image: string
       task?: 'overview' | 'objects'
-    }): Promise<import('@/features/drawing-import/index.ts').DrawingVision>
+    }): Promise<import('@/entities/map/model/map.ts').DrawingVision>
+    aiReadCad?(file: File): Promise<import('@/features/drawing-import/model/types.ts').CadDrawingSummary>
     cancelAi?(id: string): void
     openMap(): Promise<{
       name: string

@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import type { MapDocument } from '@/entities/map/index.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
 
 /** 분리 플래그와 연결 개수 및 Bay 변경을 기준으로 분할 대상 노드 계산 */
 export const findFeatureBoundaries = (map: MapDocument) => {

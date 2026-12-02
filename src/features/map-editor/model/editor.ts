@@ -6,40 +6,22 @@
  */
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import {
-  demoDocument,
-  calculateCurve,
-  appendCurve,
-  emptyDocument,
-  MAX_NODES,
-  mgsAreaSelection,
-  mgsTheme,
-  parseDocument,
-  previewLegacy,
-  serializeLegacySnapshot,
-  remapLegacySource,
-  parseAreaFiles,
-  expandCurveSelection,
-  repairPortGroups,
-  createMapEdge,
-  createMapNode,
-  createMapPort,
-  createMapShape,
-  editMapObjects,
-  editSelectedNodes,
-  patchMapNode,
-  removeMapNode,
-} from '@/entities/map/index.ts'
-import type {
-  LegacySource,
-  CurveOptions,
-  MapDocument,
-  MapLayout,
-  MapNode,
-  MapPort,
-  PortDisplayType,
-  MapEdge,
-} from '@/entities/map/index.ts'
+import { demoDocument, emptyDocument, MAX_NODES, parseDocument } from '@/entities/map/model/map.ts'
+import { calculateCurve, appendCurve } from '@/entities/map/model/curve.ts'
+import { mgsAreaSelection } from '@/entities/map/model/interaction.ts'
+import { mgsTheme } from '@/entities/map/model/view.ts'
+import { previewLegacy } from '@/entities/map/model/legacy.ts'
+import { serializeLegacySnapshot } from '@/entities/map/model/nativeSnapshot.ts'
+import { remapLegacySource } from '@/entities/map/model/remapLegacy.ts'
+import { parseAreaFiles } from '@/entities/map/model/areas.ts'
+import { expandCurveSelection } from '@/entities/map/model/curveSelection.ts'
+import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
+import { createMapEdge, createMapNode, createMapPort, createMapShape, editMapObjects, patchMapNode, removeMapNode } from '@/entities/map/model/editing.ts'
+import { editSelectedNodes } from '@/entities/map/model/selection.ts'
+import type { LegacySource } from '@/entities/map/model/legacyWriter.ts'
+import type { CurveOptions } from '@/entities/map/model/curve.ts'
+import type { MapDocument, MapLayout, MapNode, MapPort, MapEdge } from '@/entities/map/model/map.ts'
+import type { PortDisplayType } from '@/entities/map/model/view.ts'
 import { renumberMap, subdividePaths } from '@/features/map-editor/model/operations.ts'
 import { inspectPortApproach, setPortApproachReverse } from '@/features/map-editor/model/portApproach.ts'
 export type Tool = 'select' | 'add' | 'connect'

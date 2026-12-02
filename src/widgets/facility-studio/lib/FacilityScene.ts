@@ -4,40 +4,39 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { readSceneResource } from '@/entities/facility/index.ts'
-import { createMapLabels, paintMapLabel } from '@/entities/map/index.ts'
-import { createSpacePan } from '@/shared/lib/input/index.ts'
+import { readSceneResource } from '@/entities/facility/api/sceneResources.ts'
+import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
+import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
 import * as THREE from 'three'
 import { createFacilityLights, facilityEmitterMaterial, GlbModelCache, prepareFacilityEmitter, validateLoadedFacilityBudget, type FacilityEmitter } from '@bem/map3d/glb'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
-import type { FacilityAsset, FacilityDocument, FacilityInstance, FacilityPart, Point3 } from '@/entities/facility/index.ts'
-import { carryAttachedInstance, facilityCutawayRole, facilityModelBounds, resolveFacilityInstance } from '@/entities/facility/index.ts'
-import {
-  createMapTopology,
-  cropLayoutImage,
-  DEFAULT_LAYERS,
-  layoutCorners,
-  type Layers,
-  mgsTheme,
-  MIN_MAP_LABEL_PIXELS,
-} from '@/entities/map/index.ts'
-import type { MapDocument } from '@/entities/map/index.ts'
-import { FACILITY_CYLINDER_SEGMENTS, facilityPartMatrix, facilityScaleLimits } from '@/entities/facility/index.ts'
-import { instanceParts, surfaceForPart, surfaceMaterials, wallBody, wallDoorLimits } from '@/entities/facility/index.ts'
+import { FloorReflection, applyFloorReflection } from './floorReflection'
+import type { FacilityAsset, FacilityDocument, FacilityInstance, FacilityPart, Point3 } from '@bem/map3d'
+import { carryAttachedInstance, facilityCutawayRole, resolveFacilityInstance } from '@bem/map3d'
+import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
+import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
+import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
+import { DEFAULT_LAYERS, type Layers, mgsTheme } from '@/entities/map/model/view.ts'
+import { layoutCorners } from '@/entities/map/model/interaction.ts'
+import { MIN_MAP_LABEL_PIXELS } from '@/entities/map/lib/createMapLabels.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
+import { FACILITY_CYLINDER_SEGMENTS, facilityPartMatrix } from '@/entities/facility/facilityDimensions.ts'
+import { facilityScaleLimits } from '@bem/map3d'
+import { instanceParts, surfaceForPart, surfaceMaterials, wallBody, wallDoorLimits } from '@bem/map3d'
 import { getWallOverlapPass } from '@/widgets/facility-studio/lib/wallOverlapPass.ts'
-import { createFloorSurfaces } from '@bem/map3d/floor-surfaces'
+import { createFloorMarkingMesh, createFloorSurfaces } from '@bem/map3d/floor-surfaces'
 import { drawFacilityRulers } from '@/widgets/facility-studio/lib/facilityRulers.ts'
 import { createMinorGrid } from '@/widgets/facility-studio/lib/createMinorGrid.ts'
 import { snapMeasureHit } from '@/widgets/facility-studio/lib/measureSnap.ts'
 import { createDirectTransform } from '@/widgets/facility-studio/lib/directTransform.ts'
 import { createSelectionOutline } from '@/widgets/facility-studio/lib/selectionOutline.ts'
 import { defaultTransformSnap, snapToStep, type TransformSnapStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
-import type { FloorPoint } from '@/entities/facility/index.ts'
+import { canDrawFloorMarking, floorMarkingPointCount, type FloorMarkingDraft, type FloorPoint } from '@bem/map3d'
 
 type BuildingRole = 'wall' | 'ceiling'
 
-type FacilitySceneTool = 'select' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount'
+type FacilitySceneTool = 'select' | 'paint' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount'
 
 /** 확정 좌표와 동일한 벽 윤곽 및 모델 배치 미리보기 정보 */
 export type WallMountPreview = {
@@ -87,11 +86,12 @@ export const createFacilityScene = (
   const selectionOutline = createSelectionOutline(renderer)
   const room = new RoomEnvironment()
   const environmentGenerator = new THREE.PMREMGenerator(renderer)
-  const reflections = environmentGenerator.fromScene(room, 0.06)
+  const reflections = environmentGenerator.fromScene(room, 0.04)
   room.dispose()
   environmentGenerator.dispose()
   scene.environment = reflections.texture
-  scene.environmentIntensity = 0.55
+  scene.environmentIntensity = 0.5
+  scene.environmentRotation.x = Math.PI / 2
   let siteView: { position: THREE.Vector3; target: THREE.Vector3 } | undefined
   let siteLightingDirty = true
   const siteFloor = new THREE.Mesh(
@@ -103,11 +103,24 @@ export const createFacilityScene = (
   siteFloor.renderOrder = -170
   siteFloor.receiveShadow = true
   siteFloor.visible = false
-  const light = new THREE.DirectionalLight(0xffffff, 2.5)
-  const fill = new THREE.AmbientLight(0xffffff, 1.5)
+  const light = new THREE.DirectionalLight(0xfff5e9, 2.65)
+  const fill = new THREE.AmbientLight(0xfff8ee, 1)
+  /** 관제와 같은 하늘광과 배치 조명 보조광의 편집 좌표계 구성 */
+  const sky = new THREE.HemisphereLight(0xe2ebf1, 0x303437, 0.42)
+  sky.position.set(0, 0, 1)
+  const fixtureShadow = new THREE.DirectionalLight(0xfff6ea, 1.25)
+  fixtureShadow.castShadow = true
+  fixtureShadow.shadow.mapSize.set(2048, 2048)
+  fixtureShadow.shadow.bias = -0.00008
+  fixtureShadow.shadow.radius = 3
+  for (const source of [sky, fixtureShadow]) source.layers.enable(2)
+  scene.add(sky, fixtureShadow, fixtureShadow.target)
   const fixtures = createFacilityLights()
+  const floorReflection = new FloorReflection()
+  light.layers.enable(2)
+  fill.layers.enable(2)
   light.shadow.mapSize.set(2048, 2048)
-  light.shadow.bias = -0.0001
+  light.shadow.bias = -0.00008
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.shadowMap.autoUpdate = false
   let controls: OrbitControls
@@ -152,6 +165,10 @@ export const createFacilityScene = (
   let ground = new THREE.Group()
   let updateMapNodeSize: ((pixelsPerUnit: number) => void) | undefined
   const floorSurfaces = createFloorSurfaces(0.001, reflections.texture, () => requestRender())
+  let paintDraft: FloorMarkingDraft | undefined
+  let paintPointer: PointerEvent | undefined
+  let paintMesh: ReturnType<typeof createFloorMarkingMesh> | undefined
+  let paintPreviewDirty = false
   const floorOutline = new THREE.Line(
     new THREE.BufferGeometry(),
     new THREE.LineBasicMaterial({ color: 0x25cfbb, depthWrite: false }),
@@ -410,14 +427,16 @@ export const createFacilityScene = (
       updateMapNodeSize?.(
         viewportHost.clientHeight * camera.projectionMatrix.elements[5]! / (2 * distance * 1000),
       )
-      if (siteView && siteLightingDirty) fitSiteLighting(siteBounds())
+      if (siteLightingDirty) fitSiteLighting(siteBounds())
       updateBuildingGuide()
       if (toolMode === 'measure' && !siteView) updateMeasurement()
       updateWallPreview()
+      updatePaintPreview()
       if (toolMode === 'mount') updateMountPreview()
       if (selectionGeometryDirty) updateSelectionBounds()
       floorFootprints.visible = models.visible && !siteView && !!floorFootprints.geometry.getAttribute('position') &&
         floorFootprints.geometry.drawRange.count > 0
+      floorReflection.update(renderer, scene, camera)
       wallOverlap.render(scene, camera)
       const activeSelection = selectedId && models.visible && !siteView && !outlinedStructures.has(selectedId)
         ? instanceBindings.get(selectedId) : undefined
@@ -629,6 +648,10 @@ export const createFacilityScene = (
         instanceBindings.set(instance.id, list)
       })
       models.add(mesh)
+      const surfaces = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const glass = surfaces.every((material) => material.transparent && material.opacity < 0.95 ||
+        material instanceof THREE.MeshPhysicalMaterial && material.transmission > 0.5)
+      if (!glass) mesh.layers.enable(2)
       batchMeshes.push(mesh)
     }
     if (source && asset.glb) {
@@ -784,6 +807,14 @@ export const createFacilityScene = (
     facilityDocument = document
     models.visible = true
     floorSurfaces.setAreas(document.floors)
+    floorSurfaces.setMarkings(document.floorMarkings)
+    /** 새 바닥 재질에 저장된 영역별 객체 반사 설정 연결 */
+    for (const floor of floorSurfaces.group.children) {
+      if (!(floor instanceof THREE.Mesh) || floor.material.userData.floorReflectionBound) continue
+      const finish = floor.userData.floorFinish
+      if (finish?.reflectionStrength > 0) applyFloorReflection(floor.material, finish.reflectionStrength, finish.reflectionBlur)
+      floor.material.userData.floorReflectionBound = true
+    }
     for (const { asset, instances, rebuild } of changes) {
       if (rebuild) buildBatch(asset, instances, sources.get(asset.id))
       const batch = batches.get(asset.id)!
@@ -1159,11 +1190,16 @@ export const createFacilityScene = (
       measurement.visible = false
     }
     if (tool !== 'wall') wallPointer = undefined
+    if (tool !== 'paint') {
+      paintPointer = undefined
+      paintDraft = undefined
+      paintPreviewDirty = true
+    }
     if (tool !== 'mount') {
       mountPointer = undefined
       mountGhost.visible = mountOutline.visible = false
     }
-    placing = tool === 'place' || tool === 'port' || tool === 'wall'
+    placing = tool === 'paint' || tool === 'place' || tool === 'port' || tool === 'wall'
     renderer.domElement.style.cursor = spacePan.active()
       ? 'grab'
       : (placing || tool === 'attach' || tool === 'measure' || tool === 'mount') && !siteView
@@ -1175,6 +1211,7 @@ export const createFacilityScene = (
   const siteBounds = () => {
     const bounds = new THREE.Box3().setFromObject(ground)
     bounds.union(new THREE.Box3().setFromObject(floorSurfaces.group))
+    bounds.union(new THREE.Box3().setFromObject(floorSurfaces.markingsGroup))
     for (const instance of instanceBounds.values()) bounds.union(instance)
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-5, -5, 0), new THREE.Vector3(5, 5, 3))
     return bounds
@@ -1185,34 +1222,40 @@ export const createFacilityScene = (
     siteLightingDirty = false
     const size = bounds.getSize(new THREE.Vector3())
     const center = bounds.getCenter(new THREE.Vector3())
-    const extent = Math.max(size.x, size.y, size.z, 5)
+    const extent = Math.max(size.x, size.y, size.z, 30) * 0.8
     siteFloor.position.set(center.x, center.y, -0.005)
     const floorExtent = extent * 2 + 24
     siteFloor.scale.set(floorExtent, floorExtent, 1)
-    if (!light.visible) return
-    light.position.copy(center).add(new THREE.Vector3(-0.45, -0.55, 1.2).multiplyScalar(extent))
+    light.position.copy(center).add(new THREE.Vector3(-1, -0.72, 1.35).multiplyScalar(extent))
     light.target.position.copy(center)
-    light.shadow.normalBias = Math.max(0.004, extent / 1500)
+    light.shadow.normalBias = Math.max(0.002, (extent / 2048) * 0.08)
     Object.assign(light.shadow.camera, {
-      left: -extent, right: extent, top: extent, bottom: -extent, near: 0.1, far: extent * 4,
+      left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: extent * 6,
     })
     light.shadow.camera.updateProjectionMatrix()
+    fixtureShadow.position.copy(center).add(new THREE.Vector3(-0.28, -0.2, 1.6).multiplyScalar(extent))
+    fixtureShadow.target.position.copy(center)
+    fixtureShadow.shadow.normalBias = light.shadow.normalBias
+    Object.assign(fixtureShadow.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: extent * 6 })
+    fixtureShadow.shadow.camera.updateProjectionMatrix()
     renderer.shadowMap.needsUpdate = true
   }
 
-  /** 쇼룸 광원이 있는 장면에서는 기본 방향광과 환경 반사를 실제 조명 기구로 대체 */
+  /** 배치 조명의 확산광을 유지하면서 바닥 광택에 필요한 환경 반사 적용 */
   const updateLightingMode = () => {
     const fixtureLighting = models.visible && fixtures.group.children.length > 0
     fixtures.group.visible = fixtureLighting
     light.visible = !fixtureLighting
-    fill.color.setHex(fixtureLighting ? 0xfff8ee : 0xffffff)
-    fill.intensity = fixtureLighting ? 1.4 : siteView ? 0.42 : 1.5
-    scene.environment = fixtureLighting ? null : reflections.texture
-    scene.environmentIntensity = fixtureLighting ? 0 : siteView ? 0.8 : 0.55
-    floorSurfaces.setEnvironmentEnabled(!fixtureLighting)
-    renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.03
-    renderer.shadowMap.enabled = light.castShadow = !!siteView && !fixtureLighting
+    fill.visible = fixtureShadow.visible = fixtureLighting
+    sky.visible = !fixtureLighting
+    scene.environment = reflections.texture
+    scene.environmentIntensity = fixtureLighting ? 0.22 : 0.5
+    floorSurfaces.setEnvironmentEnabled(true)
+    renderer.toneMapping = THREE.NeutralToneMapping
+    renderer.toneMappingExposure = 1.08
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.shadowMap.enabled = true
+    light.castShadow = !fixtureLighting
   }
 
   /** 편집 시점을 보관하고 눈높이 현장 보기와 편집 화면 사이를 전환 */
@@ -1247,6 +1290,8 @@ export const createFacilityScene = (
     grid.visible = !enabled && visibleLayers.grid
     labels.style.visibility = enabled ? 'hidden' : ''
     firstFloorPoint.style.visibility = enabled ? 'hidden' : ''
+    paintPointer = undefined
+    paintPreviewDirty = true
     floorOutline.visible = !enabled && floorOutline.geometry.getAttribute('position')?.count > 1
     measurement.visible = !enabled && toolMode === 'measure'
     if (enabled) measurementPointer = undefined
@@ -1267,6 +1312,7 @@ export const createFacilityScene = (
     for (const instance of instanceBounds.values()) bounds.union(instance)
     bounds.union(new THREE.Box3().setFromObject(ground))
     bounds.union(new THREE.Box3().setFromObject(floorSurfaces.group))
+    bounds.union(new THREE.Box3().setFromObject(floorSurfaces.markingsGroup))
     if (mapDocument?.layout && (floorPlanVisible ?? mapDocument.layout.visible))
       bounds.union(new THREE.Box3().setFromObject(floorPlan))
     if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-5, -5, 0), new THREE.Vector3(5, 5, 5))
@@ -1451,6 +1497,11 @@ export const createFacilityScene = (
     }
     if (toolMode === 'wall' && wallDraft && !siteView) {
       wallPointer = e.buttons ? undefined : e
+      requestRender()
+    }
+    if (toolMode === 'paint' && paintDraft && !siteView) {
+      paintPointer = e.buttons || spacePan.active() ? undefined : e
+      paintPreviewDirty = true
       requestRender()
     }
     if (toolMode === 'mount' && !siteView) {
@@ -1711,6 +1762,35 @@ export const createFacilityScene = (
     if (measurementLabel.textContent !== label) measurementLabel.textContent = label
   }
 
+  const clearPaintPreview = () => {
+    paintMesh?.removeFromParent()
+    paintMesh?.geometry.dispose()
+    paintMesh?.material.dispose()
+    paintMesh = undefined
+  }
+
+  /** 다음 포인터 위치를 포함한 도료 도형 미리보기 갱신 */
+  const updatePaintPreview = () => {
+    if (!paintPreviewDirty) return
+    paintPreviewDirty = false
+    clearPaintPreview()
+    if (!paintDraft?.points.length || siteView || toolMode !== 'paint') return
+    const points = [...paintDraft.points]
+    if (paintPointer) {
+      setPointerRay(paintPointer)
+      const point = pickFloorPlacement(paintPointer.altKey)
+      const last = points.at(-1)!
+      if (point && (point.x !== last.x || point.y !== last.y) && (paintDraft.shape === 'line' || points.length < floorMarkingPointCount[paintDraft.shape]))
+        points.push(point)
+    }
+    const candidate = { ...paintDraft, points }
+    if (!canDrawFloorMarking(candidate)) return
+    paintMesh = createFloorMarkingMesh(candidate, 0.001)
+    paintMesh.name = 'facility-floor-marking-preview'
+    paintMesh.renderOrder = -153
+    scene.add(paintMesh)
+  }
+
   /** 커서가 캔버스를 벗어나면 가장자리 강조와 미확정 선 제거 */
   const clearMeasurementHover = () => {
     if (!measurementPointer) return
@@ -1720,6 +1800,11 @@ export const createFacilityScene = (
   /** 포인터가 캔버스를 벗어나면 도구별 임시 끝점 제거 */
   const clearDrawingHover = () => {
     clearMeasurementHover()
+    if (paintPointer) {
+      paintPointer = undefined
+      paintPreviewDirty = true
+      requestRender()
+    }
     if (!wallPointer && !mountPointer) return
     wallPointer = undefined
     mountPointer = undefined
@@ -1841,9 +1926,12 @@ export const createFacilityScene = (
     cylinder.dispose()
     clearGround()
     floorSurfaces.dispose()
+    clearPaintPreview()
+    floorReflection.dispose()
     siteFloor.geometry.dispose()
     siteFloor.material.dispose()
     light.shadow.dispose()
+    fixtureShadow.shadow.dispose()
     floorOutline.geometry.dispose()
     floorOutline.material.dispose()
     wallPreview.material.dispose()
@@ -1933,6 +2021,7 @@ export const createFacilityScene = (
     ground,
     siteFloor,
     floorSurfaces.group,
+    floorSurfaces.markingsGroup,
     floorOutline,
     wallPreview,
     mountGhost,
@@ -1968,6 +2057,11 @@ export const createFacilityScene = (
       requestRender()
     },
     commitWallMount: (event: MountPointer) => pickWallMount(event, true),
+    setPaintDraft: (draft?: FloorMarkingDraft) => {
+      paintDraft = draft
+      paintPreviewDirty = true
+      requestRender()
+    },
     /** 지정 중이거나 목록에서 선택한 바닥 경계를 지도 위에 표시 */
     setFloorOutline: (points: FloorPoint[], closed = false, polygonDraft = false) => {
       const outline = closed && points.length ? [...points, points[0]!] : points

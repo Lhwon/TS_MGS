@@ -5,7 +5,8 @@
  * 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
-import { viewStep, type MapDocument } from '@/entities/map/index.ts'
+import { viewStep } from '@/entities/map/model/view.ts'
+import { type MapDocument } from '@/entities/map/model/map.ts'
 
 const rulerSize = 24
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)

@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import type { MapDocument } from '@/entities/map/index.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
 
 /** 컨베이어 기준 좌표와 랙 행 및 열과 단수를 반영하는 LOT 우선순위 계산 */
 export const makeLotDistance = (map: MapDocument) => {

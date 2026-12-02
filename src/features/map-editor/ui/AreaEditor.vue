@@ -6,7 +6,7 @@
 -->
 <script setup lang="ts">
 import { computed, ref, reactive, watch } from 'vue'
-import { emptyAreas, validateAreas, type AreaData } from '@/entities/map/index.ts'
+import { emptyAreas, validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 const editor = useEditor(),
   data = ref<AreaData>(emptyAreas()),

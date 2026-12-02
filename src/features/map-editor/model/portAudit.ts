@@ -4,7 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { PORT_RESERVATIONS, type MapDocument } from '@/entities/map/index.ts'
+import { PORT_RESERVATIONS } from '@/entities/map/model/portSettings.ts'
+import { type MapDocument } from '@/entities/map/model/map.ts'
 
 /** 부모 포트와 대기 노드 및 예약 포트의 누락 참조를 조회하는 진단 */
 export const auditPortReferences = (map: MapDocument, portId?: string) => {

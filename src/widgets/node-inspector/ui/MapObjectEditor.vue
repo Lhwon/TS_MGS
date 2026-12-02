@@ -8,18 +8,11 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import {
-  createMapShape,
-  PORT_SETTINGS,
-  PORT_TAIL_FLAGS,
-  PORT_RESERVATIONS,
-  PATH_CONTROLS,
-  type MapEdge,
-  type MapPort,
-  type MapPortGroup,
-  type MapShape,
-} from '@/entities/map/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { createMapShape } from '@/entities/map/model/editing.ts'
+import { PORT_SETTINGS, PORT_TAIL_FLAGS, PORT_RESERVATIONS } from '@/entities/map/model/portSettings.ts'
+import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'
+import { type MapEdge, type MapPort, type MapPortGroup, type MapShape } from '@/entities/map/model/map.ts'
 
 const props = defineProps<{
   initialCategory: 'ports' | 'edges' | 'shapes' | 'portGroups'

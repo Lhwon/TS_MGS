@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { parseDocument, type MapDocument } from '@/entities/map/index.ts'
+import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 /** 실제 식별자를 순서대로 부여하고 기존 범위 삽입을 지원하는 Real ID 편집 */
 export const assignRealIds = (
   input: MapDocument,

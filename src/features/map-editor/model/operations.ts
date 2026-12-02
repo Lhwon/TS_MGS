@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
-import { parseDocument, MAX_NODES, type MapDocument } from '@/entities/map/index.ts'
+import { parseDocument, MAX_NODES, type MapDocument } from '@/entities/map/model/map.ts'
 /** 원본 UID와 실제 연결을 유지하며 불연속 로컬 식별자를 연속 번호로 바꾸는 재정렬 */
 export const renumberMap = (input: MapDocument) => {
   const map = structuredClone(input),

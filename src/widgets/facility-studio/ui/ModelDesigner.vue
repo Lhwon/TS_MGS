@@ -17,21 +17,9 @@ import {
   shallowRef,
   watch,
 } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import {
-  designConveyor,
-  designRack,
-  createInteriorModel,
-  interiorModels,
-  emptyFacilityDocument,
-  parseFacilityDocument,
-  surfaceForPart,
-  surfaceMaterials,
-  type FacilityAsset,
-  type FacilityPart,
-  type InteriorModel,
-  type SurfaceMaterial,
-} from '@/entities/facility/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { designConveyor, designRack, emptyFacilityDocument, parseFacilityDocument, surfaceForPart, surfaceMaterials, type FacilityAsset, type FacilityPart, type SurfaceMaterial } from '@bem/map3d'
+import { createInteriorModel, interiorModels, type InteriorModel } from '@/entities/facility/interiorModels.ts'
 import { createModelPreview } from '@/widgets/facility-studio/lib/ModelPreview.ts'
 
 const props = defineProps<{ asset: FacilityAsset | null; apply: (asset: FacilityAsset) => void }>()

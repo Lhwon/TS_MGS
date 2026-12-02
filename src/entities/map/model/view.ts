@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import { systemPalette } from '@/shared/theme/index.ts'
+import { systemPalette } from '@/shared/theme/palette.ts'
 import type { MapNode, MapDocument, MapPort } from '@/entities/map/model/map.ts'
 export const PORT_DISPLAY_STYLES = {
   Load: { field: 'b_load_port', fill: 0xff00ff },

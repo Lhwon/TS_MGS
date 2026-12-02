@@ -8,9 +8,8 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { useEditor } from '@/features/map-editor/index.ts'
-import { AppIcon } from '@/shared/ui/index.ts'
-import type { Layers } from '@/entities/map/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import type { Layers } from '@/entities/map/model/view.ts'
 const props = defineProps<{
   layers: Layers
 }>()
@@ -93,8 +92,8 @@ const select = (id: number) => {
     </div>
     <div class="project-card d-flex align-center">
       <div class="project-glyph flex-shrink-0">
-        <AppIcon
-          name="layers"
+        <v-icon
+          icon="mgs:layers"
           :size="23"
         />
       </div>
@@ -117,12 +116,10 @@ const select = (id: number) => {
         aria-controls="object-list"
         :aria-selected="tab === 'nodes'"
         :class="{ active: tab === 'nodes' }"
+        prepend-icon="mgs:node"
         @click="tab = 'nodes'"
       >
-        <AppIcon
-          name="node"
-          :size="15"
-        />노드<span data-testid="node-count">{{ editor.document.nodes.length }}</span></v-btn
+        노드<span data-testid="node-count">{{ editor.document.nodes.length }}</span></v-btn
       ><v-btn
         id="ports-tab"
         role="tab"
@@ -130,17 +127,15 @@ const select = (id: number) => {
         :aria-selected="tab === 'ports'"
         :class="{ active: tab === 'ports' }"
         data-testid="ports-tab"
+        prepend-icon="mgs:port"
         @click="tab = 'ports'"
       >
-        <AppIcon
-          name="port"
-          :size="15"
-        />포트<span>{{ editor.document.ports.length }}</span>
+        포트<span>{{ editor.document.ports.length }}</span>
       </v-btn>
     </div>
     <div class="search-field d-flex align-center">
-      <AppIcon
-        name="search"
+      <v-icon
+        icon="mgs:search"
         :size="17"
       /><input
         v-model="search"
@@ -151,12 +146,9 @@ const select = (id: number) => {
         class="icon-button pa-0 flex-shrink-0"
         aria-label="검색 초기화"
         @click="search = ''"
-      >
-        <AppIcon
-          name="close"
-          :size="13"
+          icon="mgs:close"
+          style="--mgs-icon-size: 13px"
         />
-      </v-btn>
     </div>
     <div class="list-heading d-flex justify-space-between">
       <span>{{ tab === 'nodes' ? '이름 / 좌표' : '포트 / 연결 노드' }}</span
@@ -181,8 +173,8 @@ const select = (id: number) => {
           @click="select(node.id)"
         >
           <span class="object-symbol flex-shrink-0"
-            ><AppIcon
-              name="node"
+            ><v-icon
+              icon="mgs:node"
               :size="16" /></span
           ><span class="object-details d-flex flex-column ga-1"
             ><strong>{{ node.name || `N${node.id}` }}</strong
@@ -192,9 +184,9 @@ const select = (id: number) => {
                 : `R${node.realId} · U${node.uid ?? '—'}`
             }}</small></span
           ><span class="object-id ml-auto">#{{ node.id }}</span
-          ><AppIcon
+          ><v-icon
             v-if="editor.selectedId === node.id"
-            name="chevron"
+            icon="mgs:chevron"
             :size="13"
           />
         </v-btn>
@@ -202,8 +194,8 @@ const select = (id: number) => {
           v-if="!filteredNodes.length"
           class="list-empty d-flex flex-column align-center ga-3 text-center"
         >
-          <AppIcon
-            name="search"
+          <v-icon
+            icon="mgs:search"
             :size="24"
           /><strong>노드를 찾을 수 없습니다</strong
           ><span>검색어를 바꾸거나 노드를 추가하세요.</span>
@@ -225,8 +217,8 @@ const select = (id: number) => {
           @click="select(port.nodeId)"
         >
           <span class="object-symbol flex-shrink-0"
-            ><AppIcon
-              name="port"
+            ><v-icon
+              icon="mgs:port"
               :size="16" /></span
           ><span class="object-details d-flex flex-column ga-1"
             ><strong>{{ port.id }}</strong
@@ -237,8 +229,8 @@ const select = (id: number) => {
           v-if="!filteredPorts.length"
           class="list-empty d-flex flex-column align-center ga-3 text-center"
         >
-          <AppIcon
-            name="port"
+          <v-icon
+            icon="mgs:port"
             :size="24"
           /><strong>표시할 포트가 없습니다</strong><span>포트는 지도 파일에서 불러옵니다.</span>
         </div>
@@ -267,13 +259,13 @@ const select = (id: number) => {
       open
     >
       <summary>
-        <AppIcon
-          name="layers"
+        <v-icon
+          icon="mgs:layers"
           :size="16"
         /><strong>표시 레이어</strong
-        ><AppIcon
+        ><v-icon
           class="details-chevron ml-auto"
-          name="down"
+          icon="mgs:down"
           :size="13"
         />
       </summary>
@@ -283,8 +275,8 @@ const select = (id: number) => {
           :key="layer.id"
           class="layer-option d-flex align-center"
           :class="{ enabled: props.layers[layer.id] }"
-          ><AppIcon
-            :name="layer.icon"
+          ><v-icon
+            :icon="'mgs:' + layer.icon"
             :size="15" /><span>{{ layer.name }}</span
           ><input
             type="checkbox"
@@ -296,13 +288,13 @@ const select = (id: number) => {
     </details>
     <details class="layer-section identity-section flex-shrink-0">
       <summary>
-        <AppIcon
-          name="text"
+        <v-icon
+          icon="mgs:text"
           :size="16"
         /><strong>ID·좌표 표시</strong
-        ><AppIcon
+        ><v-icon
           class="details-chevron ml-auto"
-          name="down"
+          icon="mgs:down"
           :size="13"
         />
       </summary>
@@ -324,15 +316,11 @@ const select = (id: number) => {
     <v-btn
       class="sample-button d-flex justify-start flex-shrink-0"
       @click="$emit('sample')"
-    >
-      <AppIcon
-        name="refresh"
-        :size="15"
-      />샘플 지도 열기<AppIcon
-        name="arrow"
-        :size="14"
-      />
-    </v-btn>
+      prepend-icon="mgs:refresh"
+      append-icon="mgs:arrow"
+      text="샘플 지도 열기"
+      style="--mgs-icon-size: 15px"
+    />
   </v-sheet>
 </template>
 
@@ -463,6 +451,10 @@ strong {
   font-size: 11px;
   gap: 5px;
   border-radius: 5px;
+}
+.object-tabs :deep(.v-btn__prepend) {
+  --mgs-icon-size: 15px;
+  margin: 0;
 }
 .object-tabs button.active {
   color: var(--accent);
@@ -638,7 +630,7 @@ strong {
   font-size: 10px;
   color: var(--text-secondary);
 }
-.sample-button :deep(.v-btn__content) > svg:last-child {
+.sample-button :deep(.v-btn__append) {
   margin-left: auto;
 }
 .legacy-source-info {

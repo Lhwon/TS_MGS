@@ -13,8 +13,10 @@ import { legacyColor, mgsTheme, displayMapPorts } from '@/entities/map/model/vie
 export const MAP_NODE_RADIUS_MM = 25
 // 원형 실제 노드와 곡선 보간점을 구분하는 표시 반경
 const MAP_CURVE_NODE_RADIUS_MM = 17.5
-const MGS_NODE_RADIUS_MM = 50
-const MGS_VIRTUAL_NODE_RADIUS_MM = 30
+/** 편집기 노드 표시 반경과 테두리 및 축소 화면의 크기 보정 배율 정의 */
+const MGS_NODE_DISPLAY_SCALE = 0.85
+const MGS_NODE_RADIUS_MM = 50 * MGS_NODE_DISPLAY_SCALE
+const MGS_VIRTUAL_NODE_RADIUS_MM = 30 * MGS_NODE_DISPLAY_SCALE
 
 /** 원본 편집 화면에서 노드 종류와 방향에 맞는 채움 색상 */
 const mgsNodeFill = (node: MapDocument['nodes'][number], theme: ReturnType<typeof mgsTheme>) =>
@@ -70,7 +72,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   let nodeMesh: THREE.InstancedMesh
   let portMesh: THREE.Mesh
   const baseRadius = mgs2d ? MGS_NODE_RADIUS_MM : MAP_NODE_RADIUS_MM
-  const strokeWidth = mgs2d ? 10 : 5
+  const strokeWidth = mgs2d ? 10 * MGS_NODE_DISPLAY_SCALE : 5
   const borders = new THREE.InstancedMesh(
     new THREE.CircleGeometry(baseRadius, 32),
     new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
@@ -470,6 +472,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     object.position.x += origin.x
     object.position.y += origin.y
   }
+  const minimumNodeRadiusPx = mgs2d ? 2.5 * MGS_NODE_DISPLAY_SCALE : 2.5
   let nodeDisplayScale = 1
   /**
    * 평면과 삼차원에서 동일한 배율 기준으로 원형 노드의 최소 표시 반경 보정
@@ -477,7 +480,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
    */
   const updateNodeDisplaySize = (pixelsPerUnit: number) => {
     if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) return
-    const scale = Math.max(1, 2.5 / (baseRadius * pixelsPerUnit))
+    const scale = Math.max(1, minimumNodeRadiusPx / (baseRadius * pixelsPerUnit))
     if (scale === nodeDisplayScale) return
     const ratio = scale / nodeDisplayScale
     for (const mesh of [nodeMesh, borders]) {

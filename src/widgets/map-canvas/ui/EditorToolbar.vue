@@ -7,9 +7,8 @@
  */
 -->
 <script setup lang="ts">
-import { useEditor } from '@/features/map-editor/index.ts'
-import type { Tool } from '@/features/map-editor/index.ts'
-import { AppIcon } from '@/shared/ui/index.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
+import type { Tool } from '@/features/map-editor/model/editor.ts'
 defineEmits<{ fit: [] }>()
 const editor = useEditor()
 const tools: {
@@ -39,13 +38,11 @@ const tools: {
         :aria-pressed="editor.tool === tool.id"
         :title="`${tool.name} (${tool.key})`"
         :disabled="editor.readOnly && ['add', 'connect'].includes(tool.id)"
+        :prepend-icon="'mgs:' + tool.icon"
         @click="editor.tool = tool.id"
       >
-        <AppIcon
-          :name="tool.icon"
-          :size="18"
-        /><span>{{ tool.name }}</span
-        ><kbd>{{ tool.key }}</kbd>
+        <span>{{ tool.name }}</span>
+        <kbd>{{ tool.key }}</kbd>
       </v-btn>
     </div>
     <span class="toolbar-divider"></span>
@@ -57,33 +54,26 @@ const tools: {
         :disabled="!editor.canUndo"
         data-testid="undo"
         @click="editor.undo"
-      >
-        <AppIcon
-          name="undo"
-          :size="17" /></v-btn
-      ><v-btn
+        icon="mgs:undo"
+        style="--mgs-icon-size: 17px"
+      /><v-btn
         class="icon-button pa-0 flex-shrink-0"
         aria-label="다시 실행"
         title="다시 실행 (Ctrl+Shift+Z)"
         :disabled="!editor.canRedo"
         data-testid="redo"
         @click="editor.redo"
-      >
-        <AppIcon
-          name="redo"
-          :size="17" /></v-btn
-      ><v-btn
+         icon="mgs:redo"
+         style="--mgs-icon-size: 17px"
+       /><v-btn
         class="icon-button delete-tool pa-0 flex-shrink-0"
         aria-label="선택 노드 삭제"
         title="선택 노드 삭제 (Delete)"
         :disabled="editor.selectedId === null || editor.readOnly"
         @click="editor.removeSelected"
-      >
-        <AppIcon
-          name="trash"
-          :size="17"
-        />
-      </v-btn>
+         icon="mgs:trash"
+         style="--mgs-icon-size: 17px"
+       />
     </div>
     <v-btn
       class="ml-auto"
@@ -123,6 +113,10 @@ kbd {
   color: var(--text-secondary);
   gap: 7px;
   font-size: 11px;
+}
+.tool-group :deep(.v-btn__prepend) {
+  --mgs-icon-size: 18px;
+  margin: 0;
 }
 .tool-group button.active {
   font-weight: 600;

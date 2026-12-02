@@ -1,0 +1,108 @@
+import {
+  facilityCutawayRole,
+  facilityLight,
+  type FacilityAsset,
+  type FacilityDocument,
+  type FacilityInstance,
+} from '@bem/map3d'
+
+/** 설계 문서에서 파생된 탐색 항목의 선택과 계층 정보 정의 */
+export type SceneExplorerEntry = {
+  id: string
+  name: string
+  kind: 'group' | 'instance' | 'floor' | 'opening'
+  detail?: string
+  parentId?: string
+  selected?: boolean
+  disabled?: boolean
+  count?: number
+  children?: SceneExplorerEntry[]
+}
+
+// 표시 정밀도를 정리하면서 작은 치수의 유효 숫자를 유지
+export const displaySize = (size: number) => Number(size.toPrecision(12))
+
+/** 구조물과 부착 관계에 따라 모델을 한 위치에 표시하는 탐색 계층 구성 */
+export const createSceneGroups = (
+  document: FacilityDocument,
+  assets: ReadonlyMap<string, FacilityAsset>,
+  structures: ReadonlySet<string>,
+  selectedIds: ReadonlySet<string>,
+  floor: { id: string; locked: boolean },
+  selectedOpening?: { wallId: string; openingId: string },
+) => {
+  const facility: SceneExplorerEntry[] = [],
+    building: SceneExplorerEntry[] = [],
+    lighting: SceneExplorerEntry[] = []
+  const walls: SceneExplorerEntry[] = [],
+    ceilings: SceneExplorerEntry[] = []
+  const mounted = new Map<string, SceneExplorerEntry[]>()
+  const entry = (instance: FacilityInstance): SceneExplorerEntry => ({
+    id: instance.id,
+    name: instance.name,
+    kind: 'instance',
+    detail: assets.get(instance.assetId)?.name ?? instance.assetId,
+    selected: selectedIds.has(instance.id),
+  })
+
+  for (const instance of document.instances) {
+    const host = instance.attachedTo
+    if (!host || !structures.has(host)) continue
+    const children = mounted.get(host) ?? []
+    children.push(entry(instance))
+    mounted.set(host, children)
+  }
+
+  for (const instance of document.instances) {
+    if (instance.attachedTo && structures.has(instance.attachedTo)) continue
+    const asset = assets.get(instance.assetId)
+    const role = facilityCutawayRole(instance, asset)
+    const row = entry(instance)
+    if (role) {
+      const children = mounted.get(instance.id) ?? []
+
+      for (const opening of instance.wallDoors ?? []) {
+        if (opening.modelId) continue
+        children.push({
+          id: opening.id,
+          parentId: instance.id,
+          name: opening.kind === 'window' ? '창문' : '문',
+          kind: 'opening',
+          detail: `${displaySize(opening.width)} × ${displaySize(opening.height)} mm`,
+          selected:
+            selectedOpening?.wallId === instance.id && selectedOpening.openingId === opening.id,
+        })
+      }
+      ;(role === 'wall' ? walls : ceilings).push({ ...row, children })
+    } else if (asset && (asset.catalogCategory === 'lighting' || facilityLight(asset)))
+      lighting.push(row)
+    else if (asset?.catalogCategory === 'interior') building.push(row)
+    else facility.push(row)
+  }
+
+  for (const area of document.floors ?? [])
+    building.push({
+      id: area.id,
+      name: area.name,
+      detail: '바닥 영역',
+      kind: 'floor',
+      selected: floor.id === area.id,
+      disabled: floor.locked,
+    })
+
+  return [
+    { id: 'facility', name: 'Facility', kind: 'group', children: facility },
+    {
+      id: 'building',
+      name: 'Building',
+      kind: 'group',
+      count: building.length + walls.length + ceilings.length,
+      children: [
+        ...building,
+        { id: 'walls', name: '벽', kind: 'group', children: walls },
+        { id: 'ceilings', name: '천장', kind: 'group', children: ceilings },
+      ],
+    },
+    { id: 'lighting', name: 'Lighting', kind: 'group', children: lighting },
+  ] satisfies SceneExplorerEntry[]
+}

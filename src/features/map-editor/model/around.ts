@@ -4,7 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
-import type { MapDocument } from '@/entities/map/index.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
 /** 거리 반경의 공간 구역을 사용하며 원본 주변 노드 파일을 구성하는 주변 조회 */
 export const makeAroundData = (map: MapDocument, radius: number) => {
   if (map.units !== 'mm') throw new Error('주변 거리 데이터에는 실제 mm 축척이 필요합니다.')

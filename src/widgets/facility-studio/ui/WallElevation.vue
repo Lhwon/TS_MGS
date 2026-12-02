@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import type { WallDoor } from '@/entities/facility/index.ts'
+import type { WallDoor } from '@bem/map3d'
 import { snapToStep } from '../lib/transformSnap'
 
 const props = defineProps<{

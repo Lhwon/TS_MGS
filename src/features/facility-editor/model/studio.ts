@@ -6,35 +6,15 @@
  */
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import {
-  defaultModelLabel,
-  emptyFacilityDocument,
-  exportFacilityFiles,
-  facilityModelSize,
-  facilityCeilingAssetId,
-  fillLegacyStainlessPipe,
-  type FacilityPort,
-  parseEquipmentLibrary,
-  parseFacilitySceneFile,
-  validateFacilityDraft,
-  resolveFacilityInstance,
-  validateFacilityPlacements,
-  carryAttachedInstance,
-  wallMountFrame,
-  wallOpeningPose,
-  type WallDoor,
-} from '@/entities/facility/index.ts'
-import type { FacilityAsset, FacilityDocument, FacilityInstance } from '@/entities/facility/index.ts'
-import { downloadJson, pickMapFile } from '@/shared/lib/files/index.ts'
+import { emptyFacilityDocument, facilityCeilingAssetId, type FacilityPort, parseFacilitySceneFile, validateFacilityDraft, resolveFacilityInstance, validateFacilityPlacements, carryAttachedInstance, wallMountFrame, wallOpeningPose, type WallDoor, parseFloorMarkings, type FloorMarking } from '@bem/map3d'
+import { defaultModelLabel } from '@/entities/facility/model/catalog.ts'
+import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
+import { fillLegacyStainlessPipe } from '@/entities/facility/interiorModels.ts'
+import type { FacilityAsset, FacilityDocument, FacilityInstance } from '@bem/map3d'
+import { useFacilityFiles } from '@/features/facility-editor/model/useFacilityFiles.ts'
 
 /** 개별 설비 배치의 변형과 부착 관계를 전달하는 입력 옵션 정의 */
 type PlacementOptions = Partial<Pick<FacilityInstance, 'rotation' | 'scale' | 'attachedTo' | 'cutawayRole'>> & { z?: number }
-
-/** 파일 처리의 완료와 취소 및 다운로드 요청을 구분하는 공통 결과 정의 */
-interface SceneFileResult {
-  status: 'completed' | 'cancelled' | 'download_requested' | 'error'
-  message?: string
-}
 
 /**
  * 설비 모델과 개별 배치 및 독립 저장 이력을 제공하는 설비 편집 저장소 생성
@@ -84,6 +64,16 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     const next = structuredClone(document.value)
     change(next)
     publish(validateFacilityDraft(next))
+  }
+
+  /** 표식만 검증하고 기존 모델과 바닥 및 실행 취소 이력 유지 */
+  const setFloorMarkings = (markings: FloorMarking[], mapRef?: FacilityDocument['mapRef']) => {
+    const floorMarkings = parseFloorMarkings(markings)
+    publish({
+      ...document.value,
+      floorMarkings: floorMarkings?.length ? floorMarkings : undefined,
+      mapRef: document.value.mapRef.geometryKey || !mapRef ? document.value.mapRef : mapRef,
+    })
   }
 
   /** 라이브러리와 도면 자료를 복사하지 않고 개별 배치 갱신 */
@@ -456,15 +446,10 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     selectedAssetId.value = doc.assets[0]?.id ?? null
   }
 
-  /**
-   * 새 기준 맵에 연결한 빈 설계로 문서와 선택 및 이력을 교체하는 맵 전환 초기화
-   * @param mapRef 새로 연 기준 지도의 파일명과 좌표 식별값
-   */
-  const resetForMap = (mapRef: FacilityDocument['mapRef']) => {
-    const next = emptyFacilityDocument()
-    next.mapRef = mapRef
-    loadDocument(next, 'Untitled.map3d.json')
-    message.value = '새 맵에 연결했습니다. 포트에 설비를 배치하세요.'
+  /** 프로젝트 변경에 따른 삼차원 문서와 선택 및 편집 이력 초기화 */
+  const resetForProject = () => {
+    loadDocument(emptyFacilityDocument(), 'Untitled.map3d.json')
+    message.value = ''
   }
 
   /**
@@ -484,158 +469,9 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     message.value = '새 3D 설계를 만들었습니다. 기준 2D 맵은 유지됩니다.'
   }
 
-  /**
-   * 저장하지 않은 설계의 교체 여부를 확인하고 단일 설계 프로젝트를 여는 비동기 파일 작업
-   * @returns 파일 로딩 완료 또는 사용자 취소와 오류 결과
-   */
-  const open = async (): Promise<SceneFileResult> => {
-    if (
-      busy.value ||
-      (dirty.value && !window.confirm('저장하지 않은 3D 설계를 버리고 여시겠습니까?'))
-    )
-      return { status: 'cancelled' }
-    busy.value = true
-    try {
-      const file = window.desktop ? await window.desktop.openScene() : await pickMapFile()
-      if (file) {
-        loadDocument(parseFacilitySceneFile(file), file.name)
-        return { status: 'completed', message: file.name }
-      }
-      return { status: 'cancelled' }
-    } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
-      return { status: 'error', message: message.value }
-    } finally {
-      busy.value = false
-    }
-  }
-
-  /**
-   * 공유 계약을 재검증한 설계 스냅샷을 저장하고 저장 기준을 갱신하는 프로젝트 저장
-   * @returns 실제 저장 완료 또는 다운로드 요청과 취소 및 오류 결과
-   */
-  const save = async (projectToken?: string): Promise<SceneFileResult> => {
-    if (busy.value) return { status: 'cancelled' }
-    busy.value = true
-    const snapshot = document.value
-    try {
-      const checked = validateFacilityDraft(snapshot)
-      const content = JSON.stringify(checked, null, 2)
-      if (window.desktop) {
-        const result = await window.desktop.saveScene(content, filename.value, projectToken)
-        if (result) {
-          const persisted = typeof result === 'string' ? checked : parseFacilitySceneFile(result)
-          const name = typeof result === 'string' ? result : result.name
-          saved.value = persisted
-          if (document.value === snapshot) document.value = persisted
-          filename.value = name
-          message.value = '현재 프로젝트에 저장했습니다. ' + name
-          return { status: 'completed', message: message.value }
-        }
-      } else {
-        /** 이미지 원본 없이 구성 파일만 내려받는 불완전한 저장 방지 */
-        if (checked.version === 2 || checked.assets.some(({ glb }) => glb?.uri) || checked.floors?.some(({ texture }) => texture))
-          throw new Error('외부 리소스가 포함된 설계는 데스크톱 앱에서 저장해 주세요.')
-        downloadJson(content, filename.value)
-        message.value = '호환용 내장 형식의 설계 파일을 다운로드합니다.'
-        return { status: 'download_requested', message: message.value }
-      }
-      return { status: 'cancelled' }
-    } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
-      return { status: 'error', message: message.value }
-    } finally {
-      busy.value = false
-    }
-  }
-
-  /**
-   * 현재 실행 환경에 맞는 모델 리소스와 포트 연결 배치의 운영용 추출
-   * 현재 포트 좌표로 절대 위치 캐시를 갱신하고 기존 연결 메타데이터를 상대 오프셋으로 전환하는 배치 정규화
-   *
-   * @param ports 현재 기준 맵의 포트 식별자와 위치 목록
-   * @returns 실제 추출 완료 또는 다운로드 요청과 취소 및 오류 결과
-   */
-  const exportRuntime = async (ports: FacilityPort[], projectToken?: string): Promise<SceneFileResult> => {
-    if (busy.value) return { status: 'cancelled' }
-    busy.value = true
-    try {
-      const snapshot = structuredClone(document.value)
-      snapshot.instances = snapshot.instances.map((instance) => {
-        // 기존 포트 메타데이터를 현재 절대 위치와 포트 좌표의 차이로 변환하는 실제 포트 연결
-        if (instance.portId && !instance.portOffset) {
-          const port = ports.find((p) => p.id === instance.portId)
-          if (!port) return instance
-          instance.portOffset = {
-            x: instance.position.x - port.x,
-            y: instance.position.y - port.y,
-            z: instance.position.z,
-          }
-        }
-        return resolveFacilityInstance(instance, ports)
-      })
-      if (window.desktop) {
-        const folder = await window.desktop.exportScene(JSON.stringify(validateFacilityDraft(snapshot)), projectToken)
-        if (folder) {
-          message.value = '삼차원 운영 파일을 추출했습니다. ' + folder
-          return { status: 'completed', message: message.value }
-        }
-      } else {
-        /** 외부 바닥 이미지가 누락되는 브라우저 운영 파일 추출 방지 */
-        if (snapshot.version === 2 || snapshot.assets.some(({ glb }) => glb?.uri) || snapshot.floors?.some(({ texture }) => texture))
-          throw new Error('외부 리소스가 포함된 설계는 데스크톱 앱에서 추출해 주세요.')
-        const { library, layout } = exportFacilityFiles(snapshot)
-        const libraryJson = JSON.stringify(library, null, 2)
-        const layoutJson = JSON.stringify(layout, null, 2)
-        downloadJson(libraryJson, 'equipment.json')
-        downloadJson(layoutJson, 'map3d.json')
-        message.value =
-          'equipment.json과 map3d.json 다운로드를 요청했습니다. 두 파일을 함께 보관하세요.'
-        return { status: 'download_requested', message: message.value }
-      }
-      return { status: 'cancelled' }
-    } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
-      return { status: 'error', message: message.value }
-    } finally {
-      busy.value = false
-    }
-  }
-
-  /**
-   * 별도 설비 파일을 검증하고 식별자가 충돌하지 않는 모델을 라이브러리에 병합하는 모델 가져오기
-   *
-   * @param mapRef 기준 지도 파일명과 노드 좌표 식별값
-   */
-  const importModels = async (mapRef: FacilityDocument['mapRef']) => {
-    if (busy.value) return
-    busy.value = true
-    try {
-      const file = window.desktop ? await window.desktop.openScene() : await pickMapFile()
-      if (!file) return
-      const format = JSON.parse(file.content.replace(/^\uFEFF/, '')).format
-      const library = format === 'bem-equipment-library'
-        ? parseEquipmentLibrary(file.content)
-        : parseFacilitySceneFile(file)
-      commit((doc) => {
-        if (!doc.mapRef.geometryKey) doc.mapRef = mapRef
-        for (const asset of library.assets.map(fillLegacyStainlessPipe)) {
-          if (asset.id.startsWith('ceram-mp5-'))
-            asset.name = defaultModelLabel(asset.name) || '기본 모델'
-          const old = doc.assets.find((a) => a.id === asset.id)
-          if (old && JSON.stringify(old) !== JSON.stringify(asset))
-            throw new Error(`같은 ID의 다른 모델이 있습니다: ${asset.name}`)
-          if (!old) doc.assets.push(asset)
-        }
-      })
-      selectedAssetId.value = library.assets[0]?.id ?? null
-      message.value = '설비 모델을 불러왔습니다.'
-    } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
-    } finally {
-      busy.value = false
-    }
-  }
+  const { open, save, exportRuntime, importModels } = useFacilityFiles({
+    document, saved, filename, message, busy, dirty, selectedAssetId, loadDocument, commit,
+  })
 
   /** 지정한 모델의 교체와 여러 모델의 추가를 묶는 단일 편집 이력 구성 */
   const addAssets = (
@@ -707,6 +543,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   }
   return {
     commit,
+    setFloorMarkings,
     document,
     captureSession,
     restoreSession,
@@ -742,7 +579,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     /** 기존 입력 진입점의 설계 문서 검증과 적재 */
     load: (content: string, name: string) => loadDocument(parseFacilitySceneFile({ content, name }), name),
     newScene,
-    resetForMap,
+    resetForProject,
     open,
     save,
     exportRuntime,

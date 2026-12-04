@@ -1,8 +1,8 @@
 /**
- * 파일명: automaticControls.ts
- * 설명: 원본 Control Map Data의 회전과 목표 전송 및 명령 유지 플래그를 계산하는 일괄 설정
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: automaticControls.ts
+  ● 설명: 원본 Control Map Data의 회전과 목표 전송 및 명령 유지 플래그를 계산하는 일괄 설정
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { serializeLegacySnapshot } from '@/entities/map/model/nativeSnapshot.ts'
 import { type LegacySource } from '@/entities/map/model/legacyWriter.ts'

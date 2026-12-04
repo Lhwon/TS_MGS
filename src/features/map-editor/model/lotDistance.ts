@@ -1,8 +1,8 @@
 /**
- * 파일명: lotDistance.ts
- * 설명: 원본 LOT Closer 순위와 탭 구분 저장 형식 생성
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: lotDistance.ts
+  ● 설명: 원본 LOT Closer 순위와 탭 구분 저장 형식 생성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 

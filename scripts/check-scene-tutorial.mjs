@@ -7,10 +7,7 @@ import { createServer } from 'vite'
 import { readFile } from 'node:fs/promises'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
   plugins: [
@@ -56,7 +53,7 @@ try {
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
   await page.getByTestId('mode-facility').click()
   await page.waitForFunction(() => !!window.__tutorialScene)
-  const glb = (await readFile('public/models/ceram-mp5/crate.glb')).toString('base64')
+  const glb = (await readFile('public/models/default-equipment/crate.glb')).toString('base64')
   await page.evaluate(async (data) => {
     const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
     studio.setAsset(

@@ -1,8 +1,8 @@
 /**
- * 파일명: check-mgs-migration.mjs
- * 설명: 노드 간격과 참조 재정렬 및 원본 제어값의 저장 복원을 검증하는 이관 회귀 점검
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: check-mgs-migration.mjs
+  ● 설명: 노드 간격과 참조 재정렬 및 원본 제어값의 저장 복원을 검증하는 이관 회귀 점검
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -12,7 +12,7 @@ import fs from 'node:fs/promises'
 const require = createRequire(import.meta.url),
   {
     chromium,
-  } = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+  } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..'),
   server = await createServer({
     root,
@@ -444,13 +444,13 @@ try {
   await selectedEditor.getByRole('button', { name: 'Node Shift' }).click()
   await selectedEditor.getByLabel('Y Offset mm', { exact: true }).fill('150')
   await selectedEditor.getByRole('button', { name: 'Run' }).click()
-  await selectedEditor.getByRole('button', { name: '닫기' }).click()
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
   await page.getByRole('button', { name: 'Selected Path Edit', exact: true }).click()
   await selectedEditor.getByRole('button', { name: 'OPPOSITE', exact: true }).click()
   const speed = selectedEditor.locator('[data-field="controlSpeed"]')
   await speed.getByLabel('Speed m/min', { exact: true }).fill('15')
   await speed.getByRole('button', { name: 'Set' }).click()
-  await selectedEditor.getByRole('button', { name: '닫기' }).click()
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
   await page.getByRole('button', { name: 'Selected Port Edit', exact: true }).click()
   await selectedEditor.getByRole('button', { name: 'Shape', exact: true }).click()
   const offset = selectedEditor.locator('[data-field="offsetY"]')
@@ -523,7 +523,7 @@ try {
   })
   assert.equal(appearance.outline, 'none')
   assert.equal(appearance.color, appearance.accent)
-  await selectedEditor.getByRole('button', { name: '닫기' }).click()
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const { emptyDocument, serializeLegacy } = await import('/src/entities/map/index.ts')
@@ -601,7 +601,7 @@ try {
   const routeFile = await routeDownload
   assert.equal(routeFile.suggestedFilename(), 'conn_path_setting.data')
   assert.match(await fs.readFile(await routeFile.path(), 'utf8'), /^1\t\d+\t\d+\t\d+\t2\t7\t8\t/)
-  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -617,7 +617,7 @@ try {
   const scheduleFile = await scheduleDownload
   assert.equal(scheduleFile.suggestedFilename(), 'scmd_group.dat')
   assert.match(await fs.readFile(await scheduleFile.path(), 'utf8'), /\t1\tFUNC\t100\t1\t/)
-  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await rightClick(0, 1600)
   await context.getByRole('menuitem', { name: '포트 그룹 추가' }).click()
@@ -628,7 +628,7 @@ try {
   })
   assert.equal(group.nodeId, 1)
   assert.deepEqual(group.portIds, ['P1'])
-  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')

@@ -1,8 +1,8 @@
 /**
- * 파일명: tools.ts
- * 설명: 에이전트의 조회와 배경 및 지도와 설비 편집 도구 실행
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: tools.ts
+  ● 설명: 에이전트의 조회와 배경 및 지도와 설비 편집 도구 실행
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import type { Ref } from 'vue'
 import { listAppCommands, getAppCommandContracts, executeAppCommand } from '@/shared/lib/input/commands.ts'

@@ -1,8 +1,8 @@
 /**
- * 파일명: fileDialogs.ts
- * 설명: 공통 화면 자원과 파일 작업을 외부 슬라이스에 제공하는 공개 진입점
- * 작성자: 이희원
- * 작성일자: 2026-10-23
+ ● 파일명: fileDialogs.ts
+  ● 설명: 공통 화면 자원과 파일 작업을 외부 슬라이스에 제공하는 공개 진입점
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-23
  */
 // 브라우저 파일 작업과 데스크톱 브리지 파일 작업을 연결하는 환경별 어댑터
 /**
@@ -61,11 +61,17 @@ export const pickMapFile = (): Promise<{
  * @param name 파일 또는 모델을 구분하는 표시 이름
  */
 export const downloadJson = (content: string, name: string): void => {
-  const url = URL.createObjectURL(
+  downloadFile(
     new Blob([content], {
       type: name.toLowerCase().endsWith('.json') ? 'application/json' : 'text/plain;charset=utf-8',
     }),
+    name,
   )
+}
+
+/** 이진 파일을 브라우저 다운로드로 전달 */
+export const downloadFile = (content: Blob, name: string): void => {
+  const url = URL.createObjectURL(content)
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = name

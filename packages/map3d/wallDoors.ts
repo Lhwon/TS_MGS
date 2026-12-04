@@ -1,8 +1,8 @@
 /**
- * 파일명: wallDoors.ts
- * 설명: 벽에 부착되는 문과 창문의 치수 검증 및 개구부 형상 구성
- * 작성자: 이희원
- * 작성일자: 2026-11-20
+ ● 파일명: wallDoors.ts
+  ● 설명: 벽에 부착되는 문과 창문의 치수 검증 및 개구부 형상 구성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-20
  */
 import type { FacilityAsset, FacilityInstance, FacilityPart, Point3 } from './index'
 
@@ -11,8 +11,10 @@ export interface WallDoor {
   offset: number
   width: number
   height: number
-  kind?: 'window'
+  kind?: 'door' | 'window'
   sill?: number
+  /** 내장 여닫이문의 문짝을 90도 열린 위치에 표시할지 여부 */
+  open?: boolean
   /** 벽을 비우고 기존 채움 형상 대신 표시할 배치 식별자 */
   modelId?: string
 }
@@ -123,7 +125,7 @@ export const parseWallDoors = (
   const ids = new Set<string>()
   const doors = input
     .map((item: WallDoor) => {
-      const sill = item?.kind === 'window' ? item.sill : 0
+      const sill = item?.kind === 'window' ? item.sill : item?.modelId ? (item.sill ?? 0) : 0
       if (
         !item ||
         typeof item.id !== 'string' ||
@@ -135,7 +137,8 @@ export const parseWallDoors = (
         !Number.isFinite(item.offset) ||
         !Number.isFinite(item.width) ||
         !Number.isFinite(item.height) ||
-        (item.kind !== undefined && item.kind !== 'window') ||
+        (item.kind !== undefined && item.kind !== 'door' && item.kind !== 'window') ||
+        (item.open !== undefined && typeof item.open !== 'boolean') ||
         typeof sill !== 'number' ||
         !Number.isFinite(sill) ||
         sill < 0 ||
@@ -151,8 +154,10 @@ export const parseWallDoors = (
         offset: item.offset,
         width: item.width,
         height: item.height,
-        ...(item.kind === 'window' ? { kind: item.kind, sill } : {}),
+        ...(item.kind ? { kind: item.kind } : {}),
+        ...(item.kind === 'window' || sill > 0 ? { sill } : {}),
         ...(item.modelId ? { modelId: item.modelId } : {}),
+        ...(item.open && item.kind !== 'window' && !item.modelId ? { open: true } : {}),
       }
     })
     .sort((a, b) => a.offset - a.width / 2 - (b.offset - b.width / 2))
@@ -176,7 +181,20 @@ export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance):
   const bottom = body.position.z - body.size.z / 2
   const top = bottom + body.size.z
   const parts: FacilityPart[] = []
-  /** 벽과 개구부 부품의 외곽 좌표를 박스 중심과 크기로 변환 */
+  /**
+   * 벽과 개구부 부품의 외곽 좌표를 박스 중심과 크기로 변환
+   *
+   * @param name 렌더링 부품의 표시 이름
+   * @param x1 회전 전 가로 시작 좌표
+   * @param x2 회전 전 가로 끝 좌표
+   * @param z1 높이 시작 좌표
+   * @param z2 높이 끝 좌표
+   * @param color 부품 표시 색상
+   * @param wall 원본 벽체의 마감과 투명도 상속 여부
+   * @param depth 박스의 깊이
+   * @param finish 개별 부품의 재질과 투명도
+   * @param pose 벽 중심면을 벗어나는 부품의 깊이 방향 중심과 회전
+   */
   const box = (
     name: string,
     x1: number,
@@ -187,15 +205,16 @@ export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance):
     wall = false,
     depth = body.size.y,
     finish: Pick<FacilityPart, 'opacity' | 'surface'> = {},
+    pose?: { y: number; rotation: number },
   ) => {
     if (x2 - x1 < 0.000001 || z2 - z1 < 0.000001) return
     parts.push({
       id: 'opening-part-' + parts.length,
       name,
       shape: 'box',
-      position: { x: (x1 + x2) / 2, y: body.position.y, z: (z1 + z2) / 2 },
+      position: { x: (x1 + x2) / 2, y: pose?.y ?? body.position.y, z: (z1 + z2) / 2 },
       size: { x: x2 - x1, y: depth, z: z2 - z1 },
-      rotation: 0,
+      rotation: pose?.rotation ?? 0,
       color,
       ...(wall ? { wall: true, opacity: body.opacity, surface: body.surface } : finish),
     })
@@ -212,13 +231,11 @@ export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance):
     const trim = '#48525b'
     box('측면 벽체', previous, x1, bottom, top, body.color, true)
     box('상부 벽체', x1, x2, z, top, body.color, true)
-    if (window) {
-      box('하부 벽체', x1, x2, bottom, base, body.color, true)
-      if (!door.modelId)
-        box('하부 창틀', x1 + jamb, x2 - jamb, base, base + header, trim, false, body.size.y, {
-          surface: 'paintedSteel',
-        })
-    }
+    box('하부 벽체', x1, x2, bottom, base, body.color, true)
+    if (window && !door.modelId)
+      box('하부 창틀', x1 + jamb, x2 - jamb, base, base + header, trim, false, body.size.y, {
+        surface: 'paintedSteel',
+      })
     if (door.modelId) {
       previous = x2
       continue
@@ -228,6 +245,26 @@ export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance):
     box(frame, x1, x1 + jamb, base, z, trim, false, body.size.y, finish)
     box(frame, x2 - jamb, x2, base, z, trim, false, body.size.y, finish)
     box(`상부 ${frame}`, x1 + jamb, x2 - jamb, z - header, z, trim, false, body.size.y, finish)
+    if (!window && door.open) {
+      // 벽의 가로와 깊이 배율이 달라도 실측 문짝 크기를 유지하는 회전 배치
+      const leafWidth = ((x2 - x1 - 2 * jamb) * sx - 6) / sy
+      const thickness = Math.min(45, body.size.y * sy)
+      const hinge = x1 + jamb + (3 + thickness / 2) / sx
+      box(
+        '문짝',
+        hinge - leafWidth / 2,
+        hinge + leafWidth / 2,
+        base + 12 / sz,
+        z - header - 3 / sz,
+        '#a17a58',
+        false,
+        thickness / sx,
+        {},
+        { y: body.position.y - leafWidth / 2, rotation: -90 },
+      )
+      previous = x2
+      continue
+    }
     box(
       window ? '유리' : '문짝',
       x1 + jamb + 3 / sx,

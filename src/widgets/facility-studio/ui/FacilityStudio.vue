@@ -1,15 +1,18 @@
 <!--
   ● 파일명: FacilityStudio.vue
-  ● 설명: 설비 모델 제작과 포트 배치 및 실행 데이터 추출을 제공하는 설비 편집 화면
-  ● 작성자: 이희원
+   ● 설명: 설비 모델 제작과 포트 배치 및 실행 데이터 추출을 제공하는 설비 편집 화면
+   ● 작성자: 이희원
   ● 작성일자: 2026-11-04
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { registerFacilityCommands } from '@/widgets/facility-studio/model/registerFacilityCommands.ts'
 import { applyFloorBoundary as writeFloorBoundary, moveFloorArea, removeFloorArea, updateFloorArea } from '@/features/facility-editor/model/floorEditing.ts'
-import { ceilingPlacement, wallMountPlacement, wallPlacement, type WallMountKind } from '@/entities/facility/model/buildingPlacement.ts'
+import { ceilingPlacement, defaultWallMountKind, wallMountPlacement, wallPlacement, type WallMountKind } from '@/entities/facility/model/buildingPlacement.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
+import { selectionResizeTargets } from '@/features/facility-editor/model/selectionResize.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { quickSceneCommands, type FacilityMenu } from '@/features/facility-editor/model/facilityMenu.ts'
 import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
@@ -140,8 +143,17 @@ const registeredCatalogIds = computed(() => new Set(
 ))
 
 const placedCatalogIds = computed(() => new Set(studio.document.instances.map((instance) => instance.assetId)))
-const doorEditor = ref<HTMLElement>()
+// 선택한 내장 문을 만들 때 적용할 문짝 열림 상태
+const openDoorOnPlacement = ref(false)
+
+// 화면 전환과 독립적으로 현재 선택한 개구부의 식별자
 const focusedOpening = ref('')
+
+// 선택한 벽에서 포커스와 일치하는 개구부 조회
+const selectedOpening = computed(() =>
+  studio.selected?.wallDoors?.find((opening) => opening.id === focusedOpening.value),
+)
+
 const selectedWall = computed(() => wallBody(selectedModel.value))
 const wallStart = shallowRef<FloorPoint>()
 const wallPreset = createInteriorModel('wall')
@@ -190,9 +202,20 @@ const selectFloor = (id: string) => {
 
 const selectedIds = computed(() => new Set(studio.selectedIds))
 const multiSelected = computed(() => studio.selectedIds.length > 1)
+// 선택한 부착물의 기준 구조물이 포함되어 일괄 크기 조절이 가능한 상태
+const canResizeSelection = computed(() => !!selectionResizeTargets(
+  studio.document.instances,
+  studio.document.assets,
+  studio.selectedIds,
+))
 const batchOffset = reactive({ x: 0, y: 0 })
 
-/** 작업 화면을 유지하며 클릭과 드래그 선택을 반영하고 단일 객체에서만 핸들 활성화 */
+/**
+ * 작업 화면을 유지하며 클릭과 드래그로 선택한 객체 반영
+ *
+ * @param ids 새로 선택하거나 기존 선택에 추가할 객체 식별자
+ * @param operation 교체, 추가 또는 개별 선택 전환 방식
+ */
 const selectInstances = (ids: string[], operation: 'replace' | 'add' | 'toggle' = 'replace') => {
   if (operation !== 'replace' && !ids.length) return
   const next = new Set(operation === 'replace' ? [] : studio.selectedIds)
@@ -200,6 +223,8 @@ const selectInstances = (ids: string[], operation: 'replace' | 'add' | 'toggle' 
     if (operation === 'toggle' && next.has(id)) next.delete(id)
     else next.add(id)
   }
+  // 일반 객체 선택 시 이전 개구부의 빠른 편집 상태 해제
+  focusedOpening.value = ''
   studio.selectedIds = [...next]
   tool.value = 'select'
 }
@@ -267,7 +292,13 @@ const startSiteTool = (mode: 'door' | 'window' | 'measure') => {
   })
 }
 
-/** 벽에서 찍은 점을 로컬 치수로 환산하고 일치하는 높이에 개구부를 부착 */
+/**
+ * 3D에서 선택한 벽에 문 또는 창문을 추가하고 현재 화면의 선택 유지
+ *
+ * @param id 포인터에 닿은 벽의 배치 식별자
+ * @param point 실제 지도 단위로 환산한 클릭 위치
+ * @param free 격자 스냅을 해제할지 여부
+ */
 const attachOpening = (id: string | undefined, point: Point3, free: boolean) => {
   const window = tool.value === 'window'
   const instance = studio.document.instances.find((item) => item.id === id)
@@ -297,17 +328,14 @@ const attachOpening = (id: string | undefined, point: Point3, free: boolean) => 
       height: openingHeight,
       ...(window
         ? { kind: 'window', sill: Math.max(0, Math.min(height - openingHeight, free ? sill : snapToStep(sill, snapStep.value))) }
-        : {}),
+        : openDoorOnPlacement.value ? { open: true } : {}),
     }
     studio.updateInstance(instance.id, { wallDoors: [...(instance.wallDoors ?? []), opening] })
-    studio.selectedId = instance.id
-    if (workspace.value === 'building') switchBuildingView('wall')
-    focusedOpening.value = opening.id
+    selectWallOpening(instance.id, opening.id)
     studio.message = window ? '창문을 붙였습니다.' : '문을 붙였습니다.'
   })
   if (!applied) return
   tool.value = 'select'
-  void nextTick(() => doorEditor.value?.scrollIntoView({ block: 'nearest' }))
 }
 
 /** 처음 두 점으로 치수를 읽고 다음 클릭에서 새 측정 시작 */
@@ -573,20 +601,24 @@ const wallMounts = computed(() => {
 
     const placed = resolveFacilityInstance(instance, map.document.ports)
     const bounds = facilityModelBounds(asset)
+    if (bounds.isEmpty()) return []
+
     const sx = placed.scale?.x ?? 1
     const sy = placed.scale?.y ?? 1
     const sz = placed.scale?.z ?? 1
+    const rotation = placed.rotation - frame.instance.rotation
     const assetCenter = transformPlanPoint({
       x: (bounds.min.x + bounds.max.x) * sx / 2, y: (bounds.min.y + bounds.max.y) * sy / 2,
-    }, placed.rotation - frame.instance.rotation)
-
-    const point = transformPlanPoint({
-      x: placed.position.x - frame.instance.position.x, y: placed.position.y - frame.instance.position.y,
-    }, -frame.instance.rotation)
+    }, rotation)
+    const axis = transformPlanPoint({ x: 1, y: 0 }, rotation)
+    const point = wallLocalPoint(frame.instance, placed.position)
 
     return [{
       id: placed.id, name: placed.name, x: point.x - frame.center.x + assetCenter.x,
-      y: placed.position.z - frame.instance.position.z - frame.center.z + (bounds.min.z + bounds.max.z) * sz / 2,
+      y: point.z - frame.center.z + (bounds.min.z + bounds.max.z) * sz / 2,
+      width: Math.abs(axis.x) * (bounds.max.x - bounds.min.x) * sx +
+        Math.abs(axis.y) * (bounds.max.y - bounds.min.y) * sy,
+      height: (bounds.max.z - bounds.min.z) * sz,
     }]
   })
 })
@@ -597,8 +629,8 @@ const selectedStructureRole = computed(() => studio.selected && facilityCutawayR
 const sceneGroups = computed(() => createSceneGroups(
   studio.document, assetById.value, structureIds.value, selectedIds.value,
   { id: floorId.value, locked: studio.busy || !!floorDraft.value },
-  workspace.value === 'building' && buildingView.value === 'wall'
-    ? { wallId: wallHostId.value, openingId: focusedOpening.value } : undefined,
+  studio.selectedId && selectedOpening.value
+    ? { wallId: studio.selectedId, openingId: selectedOpening.value.id } : undefined,
 ))
 const explorer = ref<HTMLElement>()
 /** 뷰포트와 편집기에서 선택한 객체의 접힌 상위 경로 펼치기 */
@@ -617,27 +649,92 @@ const selectExplorerItem = (item: SceneExplorerEntry, toggle: boolean) => {
   if (tutorial.value && item.kind === 'instance' && item.id === tutorialInstance.value?.id)
     tutorialExplorerSelected.value = true
   if (item.kind === 'floor') selectFloor(item.id)
-  else if (item.kind === 'opening' && item.parentId) showOpeningEditor(item.parentId, item.id)
+  else if (item.kind === 'opening' && item.parentId) selectWallOpening(item.parentId, item.id)
   else if (item.kind === 'instance') selectInstances([item.id], toggle ? 'toggle' : 'replace')
 }
 
-/** 연결된 개구부의 벽 정면과 편집 손잡이 활성화 */
-const showOpeningEditor = (wallId: string, openingId: string) => {
+/** 선택한 벽의 정면 편집 활성화 */
+const showWallEditor = (wallId: string) => {
   switchWorkspace('building')
   menu.value = 'Building'
   if (buildingView.value !== 'wall') switchBuildingView('wall')
   openWall(wallId)
+}
+
+/**
+ * 사용자가 정면 편집을 누른 경우에 해당 벽과 개구부의 상세 편집 활성화
+ *
+ * @param wallId 상세 편집을 열 벽의 배치 식별자
+ * @param openingId 편집할 개구부 식별자
+ */
+const showOpeningEditor = (wallId: string, openingId: string) => {
+  showWallEditor(wallId)
   focusWallOpening(openingId)
 }
 
+const attachedWall = computed(() => wallTargets.value.find(({ instance }) => instance.id === studio.selected?.attachedTo)?.instance)
+
 /** 선택된 모델과 함께 편집할 벽 개구부 조회 */
 const linkedWallOpening = computed(() => {
-  const host = studio.selected?.attachedTo
-  if (!host) return
-  const wall = wallTargets.value.find(({ instance }) => instance.id === host)?.instance
+  const wall = attachedWall.value
   const opening = wall?.wallDoors?.find(({ modelId }) => modelId === studio.selected?.id)
-  if (opening) return { wallId: host, openingId: opening.id }
+  if (wall && opening) return { wallId: wall.id, openingId: opening.id, kind: opening.kind ?? 'door' }
 })
+
+// 뷰포트에서 경첩 구조를 확인한 GLB 모델 식별자 목록
+const doorSwingAssets = shallowRef<ReadonlySet<string>>(new Set())
+
+// 벽에 연결된 문 개구부와 모델의 실제 경첩 구조를 모두 확인한 경우에만 조작 허용
+const canSwingLinkedDoor = computed(() =>
+  linkedWallOpening.value?.kind === 'door' && !!studio.selected &&
+  doorSwingAssets.value.has(studio.selected.assetId),
+)
+
+/** 연결된 GLB 문짝만 회전하고 배치와 벽 개구부의 위치 및 치수 유지 */
+const toggleLinkedDoor = () => {
+  const instance = studio.selected
+  if (!instance || !canSwingLinkedDoor.value || buildingLocked.value || sitePreview.value) return
+
+  attempt(() => studio.updateInstance(instance.id, { doorOpen: !instance.doorOpen }))
+}
+
+/** 선택한 부착 객체를 유지하며 벽 정면의 이동 화면 열기 */
+const showWallObjectEditor = () => {
+  const id = studio.selectedId
+  const wall = attachedWall.value
+  if (!id || !wall || buildingLocked.value) return
+  showWallEditor(wall.id)
+  selectWallObject(id)
+}
+
+const chosenOpeningWall = ref<string>()
+const openingWallTargets = computed(() => {
+  if (!selectedModel.value?.glb || selectedStructureRole.value || linkedWallOpening.value) return
+  const straightWalls = new Set(wallTargets.value.map(({ instance }) => instance.id))
+  return attachmentTargets.value.filter(({ value }) => straightWalls.has(value))
+})
+const openingWall = computed(() => {
+  const targets = openingWallTargets.value ?? []
+  return targets.find(({ value }) => value === chosenOpeningWall.value)?.value ??
+    targets.find(({ value }) => value === studio.selected?.attachedTo)?.value ??
+    (targets.length === 1 ? targets[0]?.value : undefined)
+})
+
+/** 선택한 벽에 GLB와 개구부를 연결하고 기존 3D 화면에서 연결 결과 유지 */
+const createMountedOpening = () => {
+  const selection = studio.selected
+  const wallId = openingWall.value
+  if (!selection || !wallId || studio.busy) return
+  attempt(() => {
+    const { openingId } = studio.createMountedWallOpening(selection.id, wallId, map.document.ports)
+
+    // 이미 열려 있는 정면에서는 새 개구부의 벽을 표시하고 3D 화면에서는 모델 선택 유지
+    if (workspace.value === 'building' && buildingView.value === 'wall') {
+      selectWallOpening(wallId, openingId)
+    }
+    studio.message = '벽에 문 개구부를 만들었습니다.'
+  })
+}
 
 const placementLight = computed(() => studio.asset && facilityLight(studio.asset))
 const wallFrame = computed(() => {
@@ -733,9 +830,12 @@ const switchBuildingView = (view: typeof buildingView.value) => {
     if (workspace.value === 'building') void nextTick(() => scene.value?.fit(true))
   } else if (view === 'wall') {
     const preferred = selectedStructureRole.value === 'wall' ? studio.selectedId : studio.selected?.attachedTo
+    const openingId = selectedOpening.value?.id ?? linkedWallOpening.value?.openingId
     openWall(wallTargets.value.find(({ instance }) => instance.id === preferred)?.instance.id ||
       wallTargets.value.find(({ instance }) => instance.id === wallHostId.value)?.instance.id ||
       wallTargets.value[0]?.instance.id || '')
+    if (wallFrame.value?.instance.wallDoors?.some((opening) => opening.id === openingId))
+      focusedOpening.value = openingId ?? ''
   } else {
     const preferred = selectedStructureRole.value === 'ceiling' ? studio.selectedId : studio.selected?.attachedTo
     openCeiling(ceilingTargets.value.find(({ instance }) => instance.id === preferred)?.instance.id ||
@@ -821,7 +921,9 @@ const addOpeningToWall = (kind: 'door' | 'window') => {
     const offset = Math.max(best.left + openingWidth / 2, Math.min(best.left + best.width - openingWidth / 2, center))
     const opening: WallDoor = {
       id: crypto.randomUUID(), offset, width: openingWidth, height: openingHeight,
-      ...(window ? { kind: 'window', sill: Math.min(900, height - openingHeight) } : {}),
+      ...(window
+        ? { kind: 'window', sill: Math.min(900, height - openingHeight) }
+        : openDoorOnPlacement.value ? { open: true } : {}),
     }
     studio.updateInstance(frame.instance.id, { wallDoors: [...doors, opening] })
     focusWallOpening(opening.id)
@@ -830,8 +932,38 @@ const addOpeningToWall = (kind: 'door' | 'window') => {
 
 const focusWallOpening = (id: string) => {
   if (!wallFrame.value) return
-  studio.selectedId = wallFrame.value.instance.id
-  focusedOpening.value = id
+  selectWallOpening(wallFrame.value.instance.id, id)
+}
+
+/**
+ * 현재 화면의 모드를 유지하며 벽과 개구부 선택 반영
+ *
+ * @param wallId 개구부가 있는 벽의 배치 식별자
+ * @param openingId 현재 표시할 개구부 식별자
+ */
+const selectWallOpening = (wallId: string, openingId: string) => {
+  if (workspace.value === 'building' && buildingView.value === 'wall' && wallHostId.value !== wallId) {
+    openWall(wallId)
+  }
+  studio.selectedId = wallId
+  focusedOpening.value = openingId
+}
+
+/** 현재 선택한 내장 문짝의 열림 상태만 변경하고 벽 개구부 유지 */
+const toggleSelectedDoor = () => {
+  const wall = studio.selected
+  const opening = selectedOpening.value
+  if (!wall || !opening || opening.kind === 'window' || opening.modelId || buildingLocked.value) return
+
+  attempt(() => studio.updateInstance(wall.id, {
+    wallDoors: wall.wallDoors?.map((door) => door.id === opening.id
+      ? { ...door, open: !door.open }
+      : door),
+  }))
+}
+const selectWallObject = (id: string) => {
+  focusedOpening.value = ''
+  studio.selectedId = id
 }
 
 /** 벽면 도구의 대기 모델과 화면 상태 초기화 */
@@ -840,15 +972,22 @@ const cancelWallMount = () => {
   if (tool.value === 'mount') tool.value = 'select'
 }
 
+/** 모델을 바꿀 때 기본 부착 방식을 적용하고 같은 모델의 사용자 선택은 유지 */
+const selectWallMountAsset = (asset: FacilityAsset) => {
+  if (mountAsset.value?.id !== asset.id) mountKind.value = defaultWallMountKind(asset)
+  mountAsset.value = asset
+}
+
 /** 현재 모델을 선택한 벽면에 붙이는 도구 실행 */
 const startWallMount = () => {
   if (tool.value === 'mount') return cancelWallMount()
   runBuildingTool(() => {
     if (buildingView.value === 'ceiling') switchBuildingView('structure')
     mountKind.value = 'surface'
+    mountAsset.value = undefined
     tool.value = 'mount'
     if (studio.asset && studio.asset.id !== wallPreset.id && studio.asset.id !== ceilingPreset.id) {
-      mountAsset.value = studio.asset
+      selectWallMountAsset(studio.asset)
       catalogOpen.value = false
     } else void openCatalog()
   })
@@ -942,6 +1081,18 @@ const dropMountedAsset = (event: DragEvent, point: FloorPoint) => {
   placeMountedAsset(asset, point, event.altKey)
 }
 
+/** 벽에서 떨어진 거리를 유지하며 벽면 좌표를 따라 연결 객체 이동 */
+const moveWallObject = (id: string, delta: FloorPoint) => {
+  const frame = wallFrame.value
+  const instance = studio.document.instances.find((item) => item.id === id)
+  if (!frame || !instance || instance.attachedTo !== frame.instance.id || buildingLocked.value) return
+
+  const ports = map.document.ports
+  const local = wallLocalPoint(frame.instance, resolveFacilityInstance(instance, ports).position)
+  const position = wallWorldPoint(frame.instance, { x: local.x + delta.x, y: local.y, z: local.z + delta.y })
+  attempt(() => studio.applyPlacementPose(id, { position }, ports))
+}
+
 const moveCeilingFixture = (fixture: Pick<FacilityInstance, 'id' | 'rotation'> & FloorPoint) => {
   const frame = ceilingFrame.value
   const instance = studio.document.instances.find(({ id }) => id === fixture.id)
@@ -988,8 +1139,8 @@ const validateCatalogPlacement = (asset: FacilityAsset) => {
 /** 카탈로그에서 모델을 선택하고 벽 그리기 또는 바닥 배치로 전환 */
 const chooseCatalogModel = (asset: FacilityAsset) => {
   if (mounting.value || tool.value === 'mount') {
-    if (!asset.glb) mountKind.value = 'surface'
-    mountAsset.value = asset
+    if (buildingView.value === 'ceiling') mountAsset.value = asset
+    else selectWallMountAsset(asset)
     catalogOpen.value = false
     return
   }
@@ -1019,10 +1170,8 @@ const endCatalogDrag = () => {
 const startCatalogDrag = (event: DragEvent, asset: FacilityAsset) => {
   if (!event.dataTransfer) return
   draggingModelId.value = asset.id
-  if (tool.value === 'mount' && showScene.value) {
-    if (!asset.glb) mountKind.value = 'surface'
-    mountAsset.value = asset
-  }
+  if (tool.value === 'mount' || (mounting.value && buildingView.value === 'wall'))
+    selectWallMountAsset(asset)
   event.dataTransfer.effectAllowed = 'copy'
   event.dataTransfer.setData(catalogDragType, asset.id)
 }
@@ -1135,6 +1284,7 @@ const ribbonActions = computed(() => {
     ...quickCommandState.value,
     'scene.tutorial': { disabled: studio.busy || tutorialRestoring.value || !!floorDraft.value || !!paintPoints.value.length || !!wallStart.value || !!ceilingStart.value, run: () => { tutorialChooser.value = true } },
     'scene.project-open': { disabled: studio.busy, run: openScene },
+    'scene.project-open-folder': { visible: !window.desktop, disabled: studio.busy, run: studio.openFolder },
     'scene.project-save': { disabled: studio.busy || (!hasSceneContent.value && !studio.dirty), run: saveScene },
     'scene.export': { disabled: studio.busy || !hasSceneContent.value, run: exportScene },
     'scene.preview': { active: inPreview, label: inPreview ? '편집으로 돌아가기' : undefined, run: toggleSitePreview },
@@ -1343,6 +1493,11 @@ const { scene, resetViewport } = useFacilityViewport({
     measurePoint: addMeasurePoint,
     moveSelection: (x, y) =>
       attempt(() => studio.moveSelectionXY(x, y, map.document.ports)),
+    resizeSelection: (anchor, factor) =>
+      attempt(() => studio.resizeSelection(anchor, factor, map.document.ports)),
+    doorSwingAssets: (ids) => {
+      doorSwingAssets.value = new Set(ids)
+    },
     move: (id, position, rotation, scale) =>
       attempt(() => studio.applyPlacementPose(id, { position, rotation, scale }, map.document.ports)),
   },
@@ -1350,6 +1505,7 @@ const { scene, resetViewport } = useFacilityViewport({
 })
 
 watch(() => studio.selectedIds, (ids) => {
+  chosenOpeningWall.value = undefined
   if (ids.length) floorId.value = ''
   Object.assign(batchOffset, { x: 0, y: 0 })
 })
@@ -1501,10 +1657,22 @@ onBeforeUnmount(() => {
           </p>
 
           <template v-else>
-            <label v-if="menu === 'Facility' || menu === 'Building' || menu === 'Lighting'" class="facility-snap-setting d-flex align-center ga-2 mb-2 text-caption">
-              스냅 간격
-              <select v-model="snapStep" data-testid="facility-snap-step">
-                <option v-for="step in transformSnapSteps" :key="step" :value="step">{{ step }} mm</option>
+            <label
+              v-if="menu === 'Facility' || menu === 'Building' || menu === 'Lighting'"
+              class="app-form-field facility-snap-setting ga-2 mb-2 text-caption"
+            >
+              <span class="app-form-field-label">스냅 간격</span>
+              <select
+                v-model="snapStep"
+                data-testid="facility-snap-step"
+              >
+                <option
+                  v-for="step in transformSnapSteps"
+                  :key="step"
+                  :value="step"
+                >
+                  {{ step }} mm
+                </option>
               </select>
             </label>
             <FloorMarkingEditor
@@ -1526,10 +1694,26 @@ onBeforeUnmount(() => {
               <p class="text-caption facility-muted mb-2">{{ studio.asset?.name ?? '카탈로그에서 배치할 모델을 선택하세요.' }}</p>
               <p class="text-caption mb-2">도구 · {{ tool === 'place' ? '바닥 배치' : tool === 'port' ? '포트 클릭 배치' : '객체 선택' }}</p>
               <div v-if="workspace === 'equipment'" class="d-flex flex-column ga-2 mb-3">
-                <select v-model="placementPort" aria-label="배치할 포트" data-testid="placement-port">
-                  <option value="">Port ID 선택</option>
-                  <option v-for="port in map.document.ports" :key="port.id" :value="port.id">{{ port.id }}</option>
-                </select>
+                <FormField
+                  label="배치할 포트"
+                  v-slot="{ id: fieldId }"
+                >
+                  <select
+                    :id="fieldId"
+                    v-model="placementPort"
+                    aria-label="배치할 포트"
+                    data-testid="placement-port"
+                  >
+                    <option value="">Port ID 선택</option>
+                    <option
+                      v-for="port in map.document.ports"
+                      :key="port.id"
+                      :value="port.id"
+                    >
+                      {{ port.id }}
+                    </option>
+                  </select>
+                </FormField>
                 <v-btn data-testid="place-port" :disabled="!studio.asset || !placementPort" @click="placeAtPort(placementPort)">
                   선택 포트에 1개 배치
                 </v-btn>
@@ -1554,9 +1738,9 @@ onBeforeUnmount(() => {
 
               <label
                 v-if="workspace === 'building' && buildingView === 'structure' && independentInstances.length"
-                class="d-block text-caption mb-3"
+                class="app-form-field text-caption mb-3"
               >
-                기존 객체 선택
+                <span class="app-form-field-label">기존 객체 선택</span>
                 <select
                   data-testid="building-existing-object"
                   :value="studio.selectedId ?? ''"
@@ -1575,9 +1759,9 @@ onBeforeUnmount(() => {
 
               <label
                 v-if="mounting && buildingView === 'wall'"
-                class="d-block text-caption mb-3"
+                class="app-form-field text-caption mb-3"
               >
-                편집할 벽
+                <span class="app-form-field-label">편집할 벽</span>
                 <select
                   data-testid="building-wall-select"
                   :value="wallHostId"
@@ -1596,9 +1780,9 @@ onBeforeUnmount(() => {
 
               <label
                 v-if="mounting && buildingView === 'ceiling'"
-                class="d-block text-caption mb-3"
+                class="app-form-field text-caption mb-3"
               >
-                부착할 천장
+                <span class="app-form-field-label">부착할 천장</span>
                 <select
                   data-testid="building-ceiling-select"
                   :value="ceilingHostId"
@@ -1626,16 +1810,33 @@ onBeforeUnmount(() => {
               v-if="tool === 'mount' || (mounting && buildingView === 'wall' && mountAsset)"
               class="d-flex flex-column ga-2 mb-3"
             >
-              <label class="text-caption">
-                벽 부착 방식
-                <select v-model="mountKind" data-testid="wall-mount-kind">
+              <label class="app-form-field text-caption">
+                <span class="app-form-field-label">벽 부착 방식</span>
+                <select
+                  v-model="mountKind"
+                  data-testid="wall-mount-kind"
+                >
                   <option value="surface">벽 표면에 밀착</option>
-                  <option value="door" :disabled="!mountAsset?.glb">문 개구부와 GLB</option>
-                  <option value="window" :disabled="!mountAsset?.glb">창 개구부와 GLB</option>
+                  <option
+                    value="door"
+                    :disabled="!mountAsset?.glb"
+                  >
+                    문 개구부와 GLB
+                  </option>
+                  <option
+                    value="window"
+                    :disabled="!mountAsset?.glb"
+                  >
+                    창 개구부와 GLB
+                  </option>
                 </select>
               </label>
 
-              <p class="text-caption">{{ mountAsset ? mountAsset.name + ' · 벽에 놓을 위치를 클릭하세요.' : '카탈로그에서 부착할 모델을 선택하세요.' }}</p>
+              <p class="text-caption">
+                {{ mountAsset
+                  ? mountAsset.name + (mountKind === 'surface' ? ' · 벽에 놓을 위치를 클릭하세요.' : ' · 개구부를 만들 위치를 클릭하세요.')
+                  : '카탈로그에서 부착할 모델을 선택하세요.' }}
+              </p>
 
               <v-btn
                 v-if="mountAsset"
@@ -1651,14 +1852,14 @@ onBeforeUnmount(() => {
               <label
                 v-for="[key, label] in mapVisibility"
                 :key="key"
-                class="d-flex align-center ga-2"
+                class="app-form-field ga-2"
               >
+                <span class="app-form-field-label">{{ label }} 표시</span>
                 <input
                   type="checkbox"
                   :checked="props.layers?.[key] ?? DEFAULT_LAYERS[key]"
                   @change="emit('layer', key, ($event.target as HTMLInputElement).checked)"
                 />
-                {{ label }} 표시
               </label>
 
               <v-btn
@@ -1682,8 +1883,8 @@ onBeforeUnmount(() => {
 
             <div v-if="tool === 'wall'" class="d-flex flex-column ga-2 mb-3 text-caption">
               <div class="d-flex ga-2">
-                <label class="w-50">
-                  두께 mm
+                <label class="app-form-field w-50">
+                  <span class="app-form-field-label">두께 mm</span>
                   <input
                     v-model.number="wallSize.thickness"
                     data-testid="wall-thickness"
@@ -1691,8 +1892,8 @@ onBeforeUnmount(() => {
                     min="1"
                   />
                 </label>
-                <label class="w-50">
-                  높이 mm
+                <label class="app-form-field w-50">
+                  <span class="app-form-field-label">높이 mm</span>
                   <input
                     v-model.number="wallSize.height"
                     data-testid="wall-height"
@@ -1702,11 +1903,14 @@ onBeforeUnmount(() => {
                 </label>
               </div>
               <p role="status">{{ wallStart ? '벽의 끝점을 클릭하세요.' : '벽의 시작점을 클릭하세요.' }}</p>
-              <span>Shift 직각 맞춤 · Esc 취소</span>
+              <span>가까운 벽 끝 자동 맞춤 · Shift 직각 맞춤 · Alt 자유 배치 · Esc 취소</span>
             </div>
 
-            <label v-if="tool === 'ceiling'" class="text-caption">
-              천장 아랫면 높이 (mm)
+            <label
+              v-if="tool === 'ceiling'"
+              class="app-form-field text-caption"
+            >
+              <span class="app-form-field-label">천장 아랫면 높이 (mm)</span>
               <input
                 v-model.number="ceilingHeight"
                 data-testid="building-ceiling-height"
@@ -1722,6 +1926,18 @@ onBeforeUnmount(() => {
             <p v-if="tool === 'door' || tool === 'window'" class="text-caption mb-3" role="status">
               벽에서 {{ tool === 'door' ? '문' : '창문' }}이 들어갈 위치를 클릭하세요. Esc 취소
             </p>
+            <FormField
+              v-if="tool === 'door'"
+              label="문을 열린 상태로 배치"
+              v-slot="{ id: fieldId }"
+            >
+              <v-checkbox
+                :id="fieldId"
+                v-model="openDoorOnPlacement"
+                data-testid="place-door-open"
+                hide-details
+              />
+            </FormField>
 
             <div
               v-if="tool === 'measure'"
@@ -1748,16 +1964,26 @@ onBeforeUnmount(() => {
                 {{ floorGuide }}
                 <strong v-if="floorDraft.shape === 'polygon'">{{ floorDraft.points.length }}점</strong>
               </span>
-              <select
+              <FormField
                 v-if="!floorDraft.replaceId"
-                v-model="floorMaterial"
-                aria-label="새 바닥 재질"
-                data-testid="floor-draft-material"
+                label="새 바닥 재질"
+                v-slot="{ id: fieldId }"
               >
-                <option v-for="(preset, type) in floorMaterials" :key="type" :value="type">
-                  {{ preset.label }}
-                </option>
-              </select>
+                <select
+                  :id="fieldId"
+                  v-model="floorMaterial"
+                  aria-label="새 바닥 재질"
+                  data-testid="floor-draft-material"
+                >
+                  <option
+                    v-for="(preset, type) in floorMaterials"
+                    :key="type"
+                    :value="type"
+                  >
+                    {{ preset.label }}
+                  </option>
+                </select>
+              </FormField>
               <v-btn
                 v-if="floorDraft.shape === 'polygon'"
                 :disabled="floorDraft.points.length < 3"
@@ -1800,12 +2026,14 @@ onBeforeUnmount(() => {
             :snap="snapStep"
             :disabled="buildingLocked"
             :mounted-objects="wallMounts"
+            :selected-object="studio.selectedId"
             :pending="mountAsset?.name ?? ''"
             :mount-dimensions="wallMountDimensions"
             :mount-kind="mountKind"
             @focus="focusWallOpening"
             @apply="applyWallDoors"
-            @select="studio.selectedId = $event"
+            @select="selectWallObject"
+            @move-object="moveWallObject"
             @place="placePendingMount"
             @cancel-mount="cancelWallMount"
             @drag-over="allowCatalogDrop"
@@ -1843,7 +2071,9 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="showScene && !sitePreview" class="facility-hint position-absolute text-center">
           {{ studio.selected
-            ? '객체 드래그: 이동 · 모서리와 X·Y·Z: 크기 · ↻: 회전'
+            ? selectedStructureRole === 'wall' && wallBody(selectedModel)
+              ? '벽 드래그로 이동 · X 핸들로 길이 조절 · 가까운 끝 자동 맞춤 · Alt 자유 조절'
+              : '객체 드래그: 이동 · 모서리와 X·Y·Z: 크기 · ↻: 회전'
             : '빈 곳 드래그: 영역 선택 · Shift + 클릭: 추가 또는 해제 · Space + 왼쪽 드래그 또는 휠 버튼 드래그: 화면 이동' }}
         </div>
       </div>
@@ -1883,6 +2113,78 @@ onBeforeUnmount(() => {
           @pointerdown.prevent="startPanelResize('explorer', $event)" @pointermove="movePanelResize" @lostpointercapture="finishPanelResize" @keydown="resizePanelByKey('explorer', $event)" />
         <v-sheet v-show="!catalogOpen" tag="section" class="facility-inspector overflow-auto" aria-label="Inspector">
           <h2>Inspector</h2>
+          <div
+            v-if="showScene && !sitePreview && selectedOpening && studio.selectedId"
+            class="d-flex flex-wrap ga-2 mb-3"
+          >
+            <v-btn
+              v-if="selectedOpening.kind !== 'window' && !selectedOpening.modelId"
+              :text="selectedOpening.open ? '문 닫기' : '문 열기'"
+              :disabled="buildingLocked"
+              data-testid="toggle-door-open"
+              @click="toggleSelectedDoor"
+            />
+            <v-btn
+              text="벽 정면에서 편집"
+              :disabled="buildingLocked"
+              data-testid="edit-wall-opening"
+              @click="showOpeningEditor(studio.selectedId, selectedOpening.id)"
+            />
+          </div>
+          <div v-if="openingWallTargets" class="d-flex flex-column ga-2 mb-3">
+            <FormField
+              v-if="openingWallTargets.length"
+              label="개구부를 만들 벽"
+              v-slot="{ id: fieldId }"
+            >
+              <v-select
+                :id="fieldId"
+                :model-value="openingWall"
+                @update:model-value="chosenOpeningWall = $event"
+                :items="openingWallTargets"
+                :disabled="studio.busy"
+                placeholder="직선 벽 선택"
+                data-testid="opening-wall-target"
+                hide-details
+              />
+            </FormField>
+            <p v-else class="text-caption ma-0">
+              Building → 벽 그리기에서 개구부를 만들 직선 벽을 먼저 추가하세요.
+            </p>
+            <v-btn
+              type="button"
+              text="이 위치에 문 개구부 만들기"
+              data-testid="create-mounted-opening"
+              :disabled="studio.busy || !openingWall"
+              @click="createMountedOpening"
+            />
+          </div>
+          <v-btn
+            v-if="canSwingLinkedDoor && !sitePreview"
+            :text="studio.selected?.doorOpen ? '문 닫기' : '문 열기'"
+            class="mb-3 mr-2"
+            data-testid="toggle-linked-door"
+            :disabled="studio.busy"
+            @click="toggleLinkedDoor"
+          />
+          <v-btn
+            v-if="linkedWallOpening"
+            type="button"
+            text="벽 정면에서 편집"
+            class="mb-3"
+            data-testid="edit-linked-opening"
+            :disabled="studio.busy"
+            @click="showOpeningEditor(linkedWallOpening.wallId, linkedWallOpening.openingId)"
+          />
+          <v-btn
+            v-if="attachedWall && !linkedWallOpening && (workspace !== 'building' || buildingView !== 'wall' || wallHostId !== attachedWall.id)"
+            type="button"
+            text="벽 정면에서 이동"
+            class="mb-3"
+            data-testid="edit-wall-mounted-object"
+            :disabled="studio.busy || sitePreview"
+            @click="showWallObjectEditor"
+          />
           <FloorAreaEditor
             v-if="selectedFloor || (workspace === 'building' && buildingView === 'structure')"
             :areas="floorAreas"
@@ -1903,16 +2205,21 @@ onBeforeUnmount(() => {
               :disabled="buildingLocked"
               @click="markAsWall"
             />
-            <v-select
+            <FormField
               label="선택 객체 부착"
-              placeholder="구조물 선택"
-              data-testid="building-attach-selection"
-              :items="attachmentTargets"
-              :model-value="studio.selected?.attachedTo"
-              :disabled="buildingLocked || attachmentTargets.length <= 1"
-              hide-details
-              @update:model-value="attachSelected"
-            />
+              v-slot="{ id: fieldId }"
+            >
+              <v-select
+                :id="fieldId"
+                placeholder="구조물 선택"
+                data-testid="building-attach-selection"
+                :items="attachmentTargets"
+                :model-value="studio.selected?.attachedTo"
+                :disabled="buildingLocked || attachmentTargets.length <= 1"
+                hide-details
+                @update:model-value="attachSelected"
+              />
+            </FormField>
           </div>
           <form
             v-if="multiSelected"
@@ -1920,10 +2227,20 @@ onBeforeUnmount(() => {
             data-testid="facility-batch-move"
             @submit.prevent="applyBatchOffset"
           >
-            <h2>{{ studio.selectedIds.length }}개 객체 이동</h2>
+            <h2>{{ studio.selectedIds.length }}개 객체 선택</h2>
+            <p class="text-caption ma-0">
+              Ctrl+C 복사 · Ctrl+V 붙여넣기
+            </p>
+            <p class="text-caption ma-0">
+              {{ canResizeSelection ? '선택한 객체를 끌어 이동하고 모서리 핸들로 크기를 조절하세요.' : '부착물의 크기를 함께 조절하려면 부착 대상도 선택하세요.' }}
+            </p>
             <div class="d-flex ga-2">
-              <label v-for="axis in ['x', 'y'] as const" :key="axis" class="flex-1-1">
-                {{ axis.toUpperCase() }} 이동량 (mm)
+              <label
+                v-for="axis in ['x', 'y'] as const"
+                :key="axis"
+                class="app-form-field flex-1-1"
+              >
+                <span class="app-form-field-label">{{ axis.toUpperCase() }} 이동량 (mm)</span>
                 <v-text-field
                   v-model.number="batchOffset[axis]"
                   type="number"
@@ -1947,7 +2264,6 @@ onBeforeUnmount(() => {
             :ports="map.document.ports"
             :busy="studio.busy"
             @edit-light="openLightSettings"
-            @edit-opening="showOpeningEditor"
             @detach="attachSelected('')"
             @focus="focusSelection"
             @duplicate="studio.duplicate()"
@@ -1959,7 +2275,7 @@ onBeforeUnmount(() => {
           >
             뷰포트 또는 Scene Explorer에서 객체를 선택하세요.
           </p>
-          <div v-if="workspace === 'building' && buildingView === 'wall' && studio.selected?.id === wallHostId && selectedWall" ref="doorEditor">
+          <div v-if="workspace === 'building' && buildingView === 'wall' && studio.selected?.id === wallHostId && selectedWall">
             <WallDoorEditor
               :key="studio.selected.id"
               :doors="studio.selected.wallDoors ?? []"
@@ -1987,19 +2303,23 @@ onBeforeUnmount(() => {
       @remove="attempt(() => map.setLayout())"
     />
     <!-- 원래 설계 보존 범위와 시나리오별 실습 내용 안내 -->
-    <v-dialog v-model="tutorialChooser" max-width="620">
-      <v-card title="3D 사용법 튜토리얼" data-testid="tutorial-chooser" class="tutorial-chooser">
-        <v-card-text class="tutorial-chooser-content">
-          <p class="tutorial-chooser-intro">연습할 시나리오를 선택하세요. 강조된 위치를 클릭하고 직접 배치하며 사용법을 익힐 수 있습니다.</p>
-          <v-alert class="tutorial-chooser-notice" type="info" variant="tonal" density="compact">별도의 연습 장면에서 진행합니다. 종료하면 미저장 변경과 실행 취소 이력, 선택 상태 및 카메라를 복원하며 실제 프로젝트 파일은 변경하지 않습니다.</v-alert>
-          <v-btn v-for="scenario in sceneTutorials" :key="scenario.id" :data-testid="`tutorial-start-${scenario.id}`" class="tutorial-scenario" :disabled="tutorialStarting" @click="startTutorial(scenario)">
-            <span class="tutorial-scenario-copy"><strong>{{ scenario.title }}</strong><span>{{ scenario.description }}</span></span>
-            <span class="tutorial-scenario-meta"><span>{{ scenario.steps.length }}단계</span><v-icon icon="mgs:arrow" :size="18" /></span>
-          </v-btn>
-        </v-card-text>
-        <v-card-actions><v-spacer /><v-btn text="닫기" @click="tutorialChooser = false" /></v-card-actions>
-      </v-card>
-    </v-dialog>
+    <AppDialog
+      v-model="tutorialChooser"
+      title="3D 사용법 튜토리얼"
+      max-width="620"
+      card-test-id="tutorial-chooser"
+      cancel-label="닫기"
+      :show-apply="false"
+    >
+      <div class="tutorial-chooser-content">
+        <p class="tutorial-chooser-intro">연습할 시나리오를 선택하세요. 강조된 위치를 클릭하고 직접 배치하며 사용법을 익힐 수 있습니다.</p>
+        <v-alert class="tutorial-chooser-notice" type="info" variant="tonal" density="compact">별도의 연습 장면에서 진행합니다. 종료하면 미저장 변경과 실행 취소 이력, 선택 상태 및 카메라를 복원하며 실제 프로젝트 파일은 변경하지 않습니다.</v-alert>
+        <v-btn v-for="scenario in sceneTutorials" :key="scenario.id" :data-testid="`tutorial-start-${scenario.id}`" class="tutorial-scenario" :disabled="tutorialStarting" @click="startTutorial(scenario)">
+          <span class="tutorial-scenario-copy"><strong>{{ scenario.title }}</strong><span>{{ scenario.description }}</span></span>
+          <span class="tutorial-scenario-meta"><span>{{ scenario.steps.length }}단계</span><v-icon icon="mgs:arrow" :size="18" /></span>
+        </v-btn>
+      </div>
+    </AppDialog>
     <SceneTutorial v-if="tutorial && !tutorialStarting" :scenario="tutorial" :state="tutorialState" @close="finishTutorial()" @complete="finishTutorial()" />
     <FacilityModelDialogs :model="modelImport" :busy="studio.busy" :catalog-loading="catalogLoading" />
     <ModelDesigner
@@ -2051,9 +2371,7 @@ strong {
   background: var(--surface);
 }
 /** 튜토리얼 선택 창의 공통 시작선과 시나리오 설명 간격 구성 */
-.tutorial-chooser :deep(.v-card-item) { padding: 22px 24px 14px; }
-.tutorial-chooser :deep(.v-card-title) { padding: 0; font-size: 18px; font-weight: 600; }
-.tutorial-chooser-content { display: flex; flex-direction: column; gap: 14px; padding: 0 24px 24px; }
+.tutorial-chooser-content { display: flex; flex-direction: column; gap: 14px; }
 .tutorial-chooser-intro { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.65; }
 .tutorial-chooser-notice { font-size: 12px; line-height: 1.65; }
 .tutorial-chooser-notice :deep(.v-alert__prepend) { align-self: start; padding-block-start: 2px; }
@@ -2064,8 +2382,6 @@ strong {
 .tutorial-scenario-copy > span { color: var(--text-secondary); font-size: 12px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 .tutorial-scenario-meta { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; white-space: nowrap; }
 @media (max-width: 600px) {
-  .tutorial-chooser :deep(.v-card-item) { padding: 18px 16px 12px; }
-  .tutorial-chooser-content { padding: 0 16px 16px; }
   .tutorial-scenario { padding: 12px; }
   .tutorial-scenario :deep(.v-btn__content) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }

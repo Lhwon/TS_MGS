@@ -1,8 +1,8 @@
 /**
- * 파일명: editing.ts
- * 설명: 지도 객체 생성과 연결 참조 변경 및 일괄 편집 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: editing.ts
+  ● 설명: 지도 객체 생성과 연결 참조 변경 및 일괄 편집 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
 import {

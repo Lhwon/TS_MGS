@@ -1,8 +1,8 @@
 /**
- * 파일명: portApproach.ts
- * 설명: 원본 계획 경로의 방향별 포트 진입 설정과 변경 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: portApproach.ts
+  ● 설명: 원본 계획 경로의 방향별 포트 진입 설정과 변경 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 

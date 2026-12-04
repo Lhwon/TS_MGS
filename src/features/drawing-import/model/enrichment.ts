@@ -1,8 +1,8 @@
 /**
- * 파일명: enrichment.ts
- * 설명: 도면 객체의 포트 연결과 편집 모델 생성 및 경로 곡선과 간섭 검사
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: enrichment.ts
+  ● 설명: 도면 객체의 포트 연결과 편집 모델 생성 및 경로 곡선과 간섭 검사
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import { appendCurve } from '@/entities/map/model/curve.ts'
 import { parseDocument, type DrawingObject, type MapDocument, type MapShape } from '@/entities/map/model/map.ts'

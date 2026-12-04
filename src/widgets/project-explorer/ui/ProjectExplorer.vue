@@ -1,12 +1,13 @@
 <!--
 /**
- * 파일명: ProjectExplorer.vue
- * 설명: 지도 노드와 포트 검색 및 표시 레이어를 관리하는 탐색 패널
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: ProjectExplorer.vue
+  ● 설명: 지도 노드와 포트 검색 및 표시 레이어를 관리하는 탐색 패널
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
@@ -137,11 +138,17 @@ const select = (id: number) => {
       <v-icon
         icon="mgs:search"
         :size="17"
-      /><input
-        v-model="search"
-        :aria-label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
-        :placeholder="tab === 'nodes' ? '노드 이름 또는 ID 검색' : '포트 이름 또는 ID 검색'"
-      /><v-btn
+      /><FormField
+          :label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
+          v-slot="{ id: fieldId }"
+        >
+          <input
+            :id="fieldId"
+            v-model="search"
+            :aria-label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
+            :placeholder="tab === 'nodes' ? '노드 이름 또는 ID 검색' : '포트 이름 또는 ID 검색'"
+          />
+        </FormField><v-btn
         v-if="search"
         class="icon-button pa-0 flex-shrink-0"
         aria-label="검색 초기화"

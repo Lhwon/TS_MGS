@@ -1,8 +1,8 @@
 /**
- * 파일명: map-files.cjs
- * 설명: 지도 확장자와 파일 크기 및 날짜 기반 최신 파일 선택 처리
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: map-files.cjs
+  ● 설명: 지도 확장자와 파일 크기 및 날짜 기반 최신 파일 선택 처리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const fs = require('node:fs/promises')
 const path = require('node:path')

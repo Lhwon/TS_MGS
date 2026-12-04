@@ -1,8 +1,8 @@
 /**
- * 파일명: save-map.cjs
- * 설명: 원본 시간 기반 파일명과 MAP 및 DATA 폴더를 사용하는 지도 묶음 저장
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: save-map.cjs
+  ● 설명: 원본 시간 기반 파일명과 MAP 및 DATA 폴더를 사용하는 지도 묶음 저장
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const fs = require('node:fs/promises')
 const path = require('node:path')

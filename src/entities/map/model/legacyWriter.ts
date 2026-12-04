@@ -1,8 +1,8 @@
 /**
- * 파일명: legacyWriter.ts
- * 설명: 원본 제어 레코드 보존과 직선 및 커브 경로의 JMAPX 저장 동기화
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: legacyWriter.ts
+  ● 설명: 원본 제어 레코드 보존과 직선 및 커브 경로의 JMAPX 저장 동기화
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
 import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'
@@ -117,7 +117,7 @@ const geometry = (from: MapNode, to: MapNode) => {
  * 원본 역방향 각도 함수와 절삭 규칙으로 차량 유지각을 구하는 직선 제어각 계산
  * @param from 도면의 시작 노드
  * @param to 도면의 연결 노드
- * @returns 천분의 도 단위 차량 유지각
+ * @returns 단위 차량 유지각
  */
 const vehicleDegree = (from: MapNode, to: MapNode) => {
   let degree = (Math.atan2(from.y - to.y, from.x - to.x || 1e-11) * 180) / Math.PI

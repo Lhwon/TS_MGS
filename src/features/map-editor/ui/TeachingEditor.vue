@@ -1,10 +1,12 @@
 <!--
- * 파일명: TeachingEditor.vue
- * 설명: 원본 Teaching 시트의 검증 결과와 선택 행을 지도에 적용하는 가져오기 창
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: TeachingEditor.vue
+  ● 설명: 원본 Teaching 시트의 검증 결과와 선택 행을 지도에 적용하는 가져오기 창
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { ref, computed, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
@@ -78,108 +80,104 @@ const selectRow = (index: number, checked: boolean) => {
 }
 </script>
 <template>
-  <v-dialog
+  <AppDialog
     v-model="editor.teachingOpen"
+    title="Apply Teaching"
     max-width="1100"
-    scrollable
+    card-test-id="teaching-editor"
+    :apply-label="'선택 행 적용 ' + selectedRows.length + '개'"
+    :apply-disabled="loading || editor.readOnly || !selectedRows.length"
+    apply-test-id="teaching-apply"
+    @apply="apply"
   >
-    <v-card
-      class="pa-4"
-      data-testid="teaching-editor"
-    >
-      <div class="popup-drag-handle d-flex justify-space-between align-center">
-        <strong>Apply Teaching</strong>
-        <v-btn @click="editor.teachingOpen = false">닫기</v-btn>
-      </div>
-      <div class="d-flex ga-3 my-3 align-center">
-        <v-btn
-          :loading="loading"
-          @click="fileInput?.click()"
-        >
-          XLSX / CSV 열기
-        </v-btn>
-        <input
-          ref="fileInput"
-          type="file"
-          accept=".xlsx,.csv,.tsv"
-          class="d-none"
-          data-testid="teaching-file"
-          @change="load"
-        />
+    <div class="d-flex ga-3 my-3 align-center">
+      <v-btn
+        :loading="loading"
+        @click="fileInput?.click()"
+      >
+        XLSX / CSV 열기
+      </v-btn>
+      <input
+        ref="fileInput"
+        type="file"
+        accept=".xlsx,.csv,.tsv"
+        class="d-none"
+        data-testid="teaching-file"
+        @change="load"
+      />
+      <FormField
+        v-if="sheets.length"
+        label="시트"
+        v-slot="{ id: fieldId }"
+      >
         <v-select
-          v-if="sheets.length"
+          :id="fieldId"
           v-model="selected"
           :items="sheets.map((sheet, index) => ({ title: sheet.name, value: index }))"
-          label="시트"
         />
-      </div>
-      <p class="text-caption mb-3">
-        Node / To Node는 Real ID 기준 · X/Y와 Offset은 mm · ODS는 슬래시로 구분한 여덟 값 · 빈 값과
-        대시는 기존 값 유지
-      </p>
-      <v-card-text class="pa-0">
-        <div class="teaching-table">
-          <table>
-            <thead>
-              <tr>
-                <th>적용</th>
-                <th>행</th>
-                <th>결과</th>
-                <th
-                  v-for="header in sheets[selected]?.headers ?? []"
-                  :key="header"
-                >
-                  {{ header }}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="check in checks"
-                :key="check.index"
+      </FormField>
+    </div>
+    <p class="text-caption mb-3">
+      Node / To Node는 Real ID 기준 · X/Y와 Offset은 mm · ODS는 슬래시로 구분한 여덟 값 · 빈 값과
+      대시는 기존 값 유지
+    </p>
+    <section class="pa-0">
+      <div class="teaching-table">
+        <table>
+          <thead>
+            <tr>
+              <th>적용</th>
+              <th>행</th>
+              <th>결과</th>
+              <th
+                v-for="header in sheets[selected]?.headers ?? []"
+                :key="header"
               >
-                <td>
+                {{ header }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="check in checks"
+              :key="check.index"
+            >
+              <td>
+                <FormField
+                  :label="`${check.index + 2}행 적용`"
+                  v-slot="{ id: fieldId }"
+                >
                   <input
+                    :id="fieldId"
                     type="checkbox"
                     :checked="selectedRows.includes(check.index)"
                     :disabled="!check.valid"
                     :aria-label="`${check.index + 2}행 적용`"
                     @change="selectRow(check.index, ($event.target as HTMLInputElement).checked)"
                   />
-                </td>
-                <td>{{ check.index + 2 }}</td>
-                <td :class="{ 'text-error': !check.valid }">{{ check.message }}</td>
-                <td
-                  v-for="header in sheets[selected]?.headers ?? []"
-                  :key="header"
-                >
-                  {{ rows[check.index][header] }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p
-          v-if="error"
-          class="text-error mt-3"
-          role="alert"
-        >
-          {{ error }}
-        </p>
-      </v-card-text>
-      <v-card-actions class="mt-3">
-        <v-btn
-          color="primary"
-          variant="flat"
-          :disabled="loading || editor.readOnly || !selectedRows.length"
-          data-testid="teaching-apply"
-          @click="apply"
-        >
-          선택 행 적용 {{ selectedRows.length }}개
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+                </FormField>
+              </td>
+              <td>{{ check.index + 2 }}</td>
+              <td :class="{ 'text-error': !check.valid }">{{ check.message }}</td>
+              <td
+                v-for="header in sheets[selected]?.headers ?? []"
+                :key="header"
+              >
+                {{ rows[check.index][header] }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p
+        v-if="error"
+        class="text-error mt-3"
+        role="alert"
+      >
+        {{ error }}
+      </p>
+    </section>
+  </AppDialog>
 </template>
 <style scoped lang="scss">
 .teaching-table {

@@ -1,0 +1,173 @@
+<!--
+ ● 파일명: AppDialog.vue
+  ● 설명: 팝업 제목, 콘텐츠 및 취소·적용 버튼을 제공하는 공통 대화상자
+  ● 작성자: 이희원
+  ● 작성일자: 2026-12-04
+-->
+<script setup lang="ts">
+import { useId, type Component } from 'vue'
+
+interface AppDialogProps {
+  // 팝업 제목 및 버튼 표시 문구
+  title: string
+  closeLabel?: string
+  cancelLabel?: string
+  applyLabel?: string
+
+  // 버튼 표시 여부 및 실행 상태
+  closeDisabled?: boolean
+  applyDisabled?: boolean
+  applyLoading?: boolean
+  showApply?: boolean
+
+  // 적용 버튼과 연결할 외부 폼 식별자
+  applyForm?: string
+
+  // 자동화 테스트용 요소 식별자
+  applyTestId?: string
+  cancelTestId?: string
+  cardTestId?: string
+
+  // 동적 콘텐츠 컴포넌트 설정
+  bodyComponent?: Component
+  bodyProps?: Record<string, unknown>
+}
+
+// 외부 속성을 내부 v-dialog에 명시적으로 전달
+defineOptions({
+  inheritAttrs: false,
+})
+
+// 부모 컴포넌트와 공유하는 팝업 표시 상태
+const open = defineModel<boolean>({ required: true })
+
+const props = withDefaults(defineProps<AppDialogProps>(), {
+  closeLabel: '팝업 닫기',
+  cancelLabel: '취소',
+  applyLabel: '적용',
+  showApply: true,
+})
+
+const emit = defineEmits<{
+  apply: []
+}>()
+
+// 팝업 제목과 대화상자의 접근성 연결
+const titleId = useId()
+
+/**
+ * 닫기 및 취소 버튼과 Escape 입력에 대한 공통 종료 처리
+ * 닫기가 제한된 상태에서는 팝업 유지
+ */
+const close = () => {
+  if (props.closeDisabled) return
+
+  open.value = false
+}
+
+/**
+ * 외부 폼이 연결되지 않은 경우 부모 컴포넌트에 적용 이벤트 전달
+ * 외부 폼이 연결된 경우 기본 submit 동작 유지
+ */
+const apply = () => {
+  if (props.applyForm) return
+
+  emit('apply')
+}
+</script>
+
+<template>
+  <v-dialog
+    v-bind="$attrs"
+    :model-value="open"
+    :aria-labelledby="titleId"
+    :scrim="false"
+    persistent
+    no-click-animation
+    scrollable
+    @keydown.esc.stop.prevent="close"
+  >
+    <v-card
+      class="pa-0"
+      :data-testid="cardTestId"
+    >
+      <!-- 팝업 제목 및 닫기 버튼 -->
+      <v-card-item class="popup-drag-handle px-4 py-2">
+        <v-card-title
+          :id="titleId"
+          :title="title"
+          class="app-dialog-title text-overline font-weight-bold"
+        >
+          {{ title }}
+        </v-card-title>
+
+        <template #append>
+          <v-btn
+            type="button"
+            icon="mgs:close"
+            variant="plain"
+            size="small"
+            density="compact"
+            :ripple="false"
+            :title="closeLabel"
+            :aria-label="closeLabel"
+            :disabled="closeDisabled"
+            @click="close"
+          />
+        </template>
+      </v-card-item>
+
+      <v-divider />
+
+      <!-- 동적 컴포넌트 또는 기본 슬롯 콘텐츠 -->
+      <v-card-text class="pa-2">
+        <component
+          :is="bodyComponent"
+          v-if="bodyComponent"
+          v-bind="bodyProps"
+        />
+
+        <slot v-else />
+      </v-card-text>
+
+      <v-divider class="mt-2"/>
+
+      <!-- 공통 하단 버튼 및 추가 사용자 정의 액션 -->
+      <v-card-actions class="flex-shrink-0 flex-wrap justify-end ga-2 pa-2">
+        <v-spacer />
+
+        <slot name="actions" />
+
+        <v-btn
+          type="button"
+          variant="text"
+          :text="cancelLabel"
+          :disabled="closeDisabled"
+          :data-testid="cancelTestId"
+          @click="close"
+        />
+
+        <v-btn
+          v-if="showApply"
+          :type="applyForm ? 'submit' : 'button'"
+          :form="applyForm"
+          :text="applyLabel"
+          :disabled="applyDisabled || applyLoading"
+          :loading="applyLoading"
+          :data-testid="applyTestId"
+          color="primary"
+          variant="flat"
+          @click="apply"
+        />
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>
+
+<style scoped>
+.app-dialog-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+</style>

@@ -4,10 +4,28 @@ import {
   wallWorldPoint,
   type FacilityAsset,
   type FloorPoint,
+  type Point3,
   type WallDoor,
   type wallMountFrame,
 } from '@bem/map3d'
+import { quickShutterState } from '@bem/map3d/project-files'
 import { facilityModelBounds, facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
+
+/**
+ * 벽 두께의 가운데를 기준으로 양쪽 끝면의 지도 좌표 계산
+ *
+ * @param frame 실제 길이와 로컬 중심이 포함된 직선 벽 정보
+ * @returns 로컬 X 음의 방향과 양의 방향 끝점
+ */
+export const wallEndPoints = (
+  frame: NonNullable<ReturnType<typeof wallMountFrame>>,
+): [Point3, Point3] => {
+  const { instance, width, center } = frame
+  return [
+    wallWorldPoint(instance, { ...center, x: center.x - width / 2 }),
+    wallWorldPoint(instance, { ...center, x: center.x + width / 2 }),
+  ]
+}
 
 /** 기준점과 실측 치수에 따른 벽체 변형 계산 */
 export const wallPlacement = (
@@ -59,6 +77,10 @@ export const ceilingPlacement = (
 
 export type WallMountKind = 'surface' | 'door' | 'window'
 
+/** 기본 퀵셔터의 벽 부착 방식 선택 */
+export const defaultWallMountKind = (asset: FacilityAsset): WallMountKind =>
+  quickShutterState(asset) ? 'door' : 'surface'
+
 /** 부착 영역과 개구부 간격 검증 및 렌더링과 배치에 공유하는 변형 계산 */
 export const wallMountPlacement = (
   asset: FacilityAsset,
@@ -104,7 +126,8 @@ export const wallMountPlacement = (
       width,
       height,
       offset,
-      ...(kind === 'window' ? { kind: 'window', sill } : {}),
+      kind,
+      ...(kind === 'window' ? { sill } : {}),
     }
   }
   const pose =

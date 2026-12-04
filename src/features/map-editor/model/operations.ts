@@ -1,8 +1,8 @@
 /**
- * 파일명: operations.ts
- * 설명: 원본 연결과 포트 참조를 유지하는 경로 분할과 식별자 재정렬 및 좌표 변환
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: operations.ts
+  ● 설명: 원본 연결과 포트 참조를 유지하는 경로 분할과 식별자 재정렬 및 좌표 변환
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import { parseDocument, MAX_NODES, type MapDocument } from '@/entities/map/model/map.ts'
 /** 원본 UID와 실제 연결을 유지하며 불연속 로컬 식별자를 연속 번호로 바꾸는 재정렬 */

@@ -13,11 +13,11 @@ const main = async () => {
   const folder = path.join(directory, '3D')
   const catalog = contract.parseEquipmentLibrary(
     await fs.readFile(
-      path.resolve(__dirname, '../src/entities/facility/ceram-mp5.equipment.json'),
+      path.resolve(__dirname, '../src/entities/facility/default-equipment.json'),
       'utf8',
     ),
   )
-  const rack = catalog.assets.find((asset) => asset.id === 'ceram-mp5-storage-rack')
+  const rack = catalog.assets.find((asset) => asset.id === 'builtin-storage-rack')
   if (!rack?.glb) throw new Error('랙 원본 GLB가 없습니다.')
   const originals = new Map()
   const documents = new Map()
@@ -33,13 +33,13 @@ const main = async () => {
   if (!documents.size) throw new Error('프로젝트의 3D 설계 파일이 없습니다.')
   const files = new Map()
   for (const [name, document] of documents) {
-    const asset = document.assets?.find((item) => item.id === rack.id)
+    const asset = document.assets?.find((item) => item.kind === 'rack' && item.glb?.sourceName === rack.glb.sourceName)
     if (!asset?.glb) continue
     asset.glb.data = rack.glb.data
     files.set(name, JSON.stringify(document, null, 2))
     const before = JSON.parse(originals.get(name).replace(/^\uFEFF/, ''))
     const expected = structuredClone(before)
-    expected.assets.find((item) => item.id === rack.id).glb.data = rack.glb.data
+    expected.assets.find((item) => item.kind === 'rack' && item.glb?.sourceName === rack.glb.sourceName).glb.data = rack.glb.data
     assert.deepEqual(document, expected)
     assert.deepEqual(document.instances, before.instances)
   }
@@ -55,7 +55,7 @@ const main = async () => {
   }
   if (files.has('project.map3d.json'))
     contract.parseFacilityDocument(files.get('project.map3d.json'))
-  if (!files.size) throw new Error('교체할 Ceram MP5 GLB 랙이 없습니다.')
+  if (!files.size) throw new Error('교체할 GLB 랙이 없습니다.')
   const backup = path.resolve(__dirname, '../artifacts', `rack-appearance-backup-${randomUUID()}`)
   await fs.mkdir(backup, { recursive: true })
   for (const [name] of files) {

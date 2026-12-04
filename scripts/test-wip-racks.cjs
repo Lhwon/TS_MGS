@@ -5,7 +5,7 @@ const { loadSource } = require('./load-source.cjs')
 const { buildWipRacks, wipRackKey } = loadSource('src/entities/facility/wipRacks.ts')
 const contract = loadSource('packages/map3d/index.ts')
 const asset = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, '../src/entities/facility/ceram-mp5.equipment.json')),
+  fs.readFileSync(path.resolve(__dirname, '../src/entities/facility/default-equipment.json')),
 ).assets[0]
 const ports = [
   { id: 'a', name: 'WIP1_01_01_1F_1T', nodeId: 1, x: 0, y: 0, width: 2000, height: 500 },

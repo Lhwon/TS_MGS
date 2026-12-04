@@ -62,9 +62,11 @@ const parseSource = async (bytes: ArrayBuffer) => {
   let vertices = 0
   let deformable = false
   let nestedInstances = false
+  let doorSwing = false
   const filteredTextures = new Set<THREE.Texture>()
   source.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return
+    if (!doorSwing) doorSwing = !!findDoorHinge(child)
     /** 공유 표면 맵을 한 번만 보정하여 비스듬한 시점의 질감 선명도 적용 */
     for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
       if (!(material instanceof THREE.MeshStandardMaterial)) continue
@@ -109,6 +111,7 @@ const parseSource = async (bytes: ArrayBuffer) => {
   root.add(normalized)
   root.userData.nativeSize = { x: size.x, y: size.z, z: size.y } satisfies Point3
   root.userData.partCount = partCount
+  root.userData.doorSwing = doorSwing
   return root
 }
 
@@ -139,6 +142,69 @@ export const glbModelSize = (model: THREE.Group, units: 'm' | 'mm' = 'm'): Point
     y: Math.max(1, size.y * factor),
     z: Math.max(1, size.z * factor),
   }
+}
+
+// 경첩 기준 좌표계의 로컬 피벗 위치와 Y축 개방 각도
+type DoorHinge = { node: THREE.Object3D; x: number; z: number; angle: number }
+
+/**
+ * GLB 노드 메타데이터에서 문짝 회전 기준을 조회하고 기존 도어의 구조를 호환
+ *
+ * @param part 문짝 또는 고정 구조에 포함된 GLB 메시
+ * @returns 움직이는 부품에 적용할 경첩 좌표계와 개방 각도
+ */
+const findDoorHinge = (part: THREE.Mesh): DoorHinge | undefined => {
+  // 제작 도구에서 경첩 노드의 extras에 각도를 기록하고 회전할 문짝만 하위에 배치
+  let node: THREE.Object3D | null = part
+  while (node) {
+    const value: unknown = node.userData.doorSwingDegrees ?? node.userData.bemDoorSwingDegrees
+    if (value !== undefined)
+      return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) > 0 && Math.abs(value) <= 180
+        ? { node, x: 0, z: 0, angle: THREE.MathUtils.degToRad(value) }
+        : undefined
+    node = node.parent
+  }
+
+  // 메타데이터 작성 이전에 저장된 모델은 문짝과 경첩 부품의 계층으로 호환
+  const leaf = part.parent
+  if (!leaf) return
+
+  const pushBarDoor = /^(?:Left|Right)_hinge_painted_fire_door_leaf/i.test(leaf.name)
+  if (!pushBarDoor && !/^(?:Flush_walnut_door_leaf|(?:Left|Right)_hinge_glazed_leaf)/i.test(leaf.name))
+    return
+
+  if (/^(Jamb_hinge_plate|Heavy-duty_steel_hinge_knuckle|Hinge_pin_cap)/i.test(part.name))
+    return
+  const pin = leaf.children.find(({ name }) => /^Heavy-duty_steel_hinge_knuckle/i.test(name))
+  if (!pin) return
+
+  // 경첩 반대편 철판에 체결된 고정 나사는 문틀에 유지
+  const side = Math.sign(pin.position.x)
+  if (/^(Countersunk_fixing|Fastener_drive_recess)/i.test(part.name) &&
+      (part.position.x - pin.position.x) * side > 0) return
+
+  const { x, z } = pin.position
+  return { node: leaf, x, z, angle: (pushBarDoor ? -side : side) * Math.PI / 2 }
+}
+
+/**
+ * 원본 모델의 정규화와 문틀 위치를 유지하며 문짝의 열린 행렬 계산
+ *
+ * @param part 배치 버퍼로 반영할 원본 GLB 메시
+ * @returns 경첩 주변으로 회전한 문짝 행렬 또는 고정 부품의 기존 행렬
+ */
+export const glbDoorOpenMatrix = (part: THREE.Mesh): THREE.Matrix4 => {
+  const hinge = findDoorHinge(part)
+  if (!hinge) return part.matrixWorld
+
+  // 경첩 아래에 중간 그룹이 있어도 기존 상대 변환을 유지
+  const { node, x, z, angle } = hinge
+  return node.matrixWorld.clone()
+    .multiply(new THREE.Matrix4().makeTranslation(x, 0, z))
+    .multiply(new THREE.Matrix4().makeRotationY(angle))
+    .multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z))
+    .multiply(node.matrixWorld.clone().invert())
+    .multiply(part.matrixWorld)
 }
 
 /** 같은 GLB의 형상과 재질을 재사용하는 모델 캐시 */

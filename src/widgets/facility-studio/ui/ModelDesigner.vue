@@ -1,17 +1,18 @@
 <!--
 /**
- * 파일명: ModelDesigner.vue
- * 설명: 자유 부품 조합과 실시간 제작 화면 및 독립 이력을 제공하는 사용자 모델 편집기
- * 작성자: 이희원
- * 작성일자: 2026-11-04
+ ● 파일명: ModelDesigner.vue
+  ● 설명: 자유 부품 조합과 실시간 제작 화면 및 독립 이력을 제공하는 사용자 모델 편집기
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-04
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import {
   computed,
   nextTick,
   onBeforeUnmount,
-  onMounted,
   reactive,
   ref,
   shallowRef,
@@ -25,7 +26,6 @@ import { createModelPreview } from '@/widgets/facility-studio/lib/ModelPreview.t
 const props = defineProps<{ asset: FacilityAsset | null; apply: (asset: FacilityAsset) => void }>()
 const emit = defineEmits<{ close: []; dirty: [value: boolean] }>()
 const map = useEditor()
-const dialog = ref<HTMLDialogElement>()
 const host = ref<HTMLElement>()
 const draft = reactive({
   name: props.asset?.name ?? '새 모델',
@@ -451,10 +451,10 @@ watch(
   () => map.theme,
   (theme) => preview?.setTheme(theme),
 )
-onMounted(() => {
-  dialog.value?.showModal()
+watch(host, (element) => {
+  if (!element || preview) return
   try {
-    preview = createModelPreview(host.value!, {
+    preview = createModelPreview(element, {
       select,
       change: patchPart,
       gesture: (active) => {
@@ -470,7 +470,7 @@ onMounted(() => {
   } catch (cause) {
     error.value = `제작 화면 초기화 실패: ${cause instanceof Error ? cause.message : String(cause)}`
   }
-})
+}, { flush: 'post' })
 onBeforeUnmount(() => {
   preview?.dispose()
   emit('dirty', false)
@@ -478,462 +478,456 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="model-designer pa-0"
-    aria-labelledby="model-designer-title"
-    data-testid="model-designer"
-    @cancel.prevent="close"
+  <AppDialog
+    :model-value="true"
+    title="사용자 모델 디자인"
+    width="1480"
+    height="min(920px, calc(100dvh - 48px))"
+    card-test-id="model-designer"
+    cancel-test-id="designer-close"
+    apply-test-id="model-apply"
+    :apply-label="asset ? '모델 수정 적용' : '모델 만들기'"
+    @update:model-value="close"
+    @apply="apply()"
     @keydown.stop="keyboard"
     @focusout="historyKey = ''"
   >
-    <header class="popup-drag-handle d-flex align-center ga-3 px-5 py-3 border-b">
-      <div class="mr-auto">
-        <h2
-          id="model-designer-title"
-          class="text-subtitle-1 font-weight-bold"
-        >
-          사용자 모델 디자인
-        </h2>
-        <p class="ma-0 text-caption">
+    <div class="d-flex flex-column h-100">
+      <div class="designer-tools d-flex flex-wrap align-center ga-2 px-4 py-2 border-b">
+        <p class="ma-0 mr-auto text-caption text-medium-emphasis">
           부품을 조합해 원하는 시설과 설비 제작 · 원점은 포트 배치 기준
         </p>
+        <v-btn
+          data-testid="designer-undo"
+          :disabled="!past.length"
+          @click="undo"
+          >실행 취소</v-btn
+        >
+        <v-btn
+          data-testid="designer-redo"
+          :disabled="!future.length"
+          @click="redo"
+          >다시 실행</v-btn
+        >
       </div>
-      <v-btn
-        data-testid="designer-undo"
-        :disabled="!past.length"
-        @click="undo"
-        >실행 취소</v-btn
+      <div class="designer-layout">
+        <aside class="designer-parts pa-4 overflow-auto">
+          <label class="app-form-field text-caption">
+            <span class="app-form-field-label">모델 이름</span>
+            <v-text-field
+              :model-value="draft.name"
+              maxlength="300"
+              data-testid="model-name"
+              @update:model-value="textValue('model', $event)"
+            />
+          </label>
+          <div class="d-flex ga-2 my-3">
+            <v-btn
+              variant="outlined"
+              data-testid="part-box"
+              @click="addPart('box')"
+              >박스 추가</v-btn
+            ><v-btn
+              variant="outlined"
+              data-testid="part-cylinder"
+              @click="addPart('cylinder')"
+              >원통 추가</v-btn
+            >
+          </div>
+          <div
+            v-if="!draft.parts.length"
+            class="designer-starters pa-3 mb-3"
+          >
+            <strong class="text-caption">빈 모델에서 시작하거나 시작 도면 사용</strong>
+            <p class="text-caption my-2">시작 도면의 모든 부품도 자유롭게 수정 가능</p>
+            <div class="d-flex flex-wrap ga-1">
+              <v-btn
+                data-testid="starter-rack"
+                @click="starter('rack')"
+                >랙</v-btn
+              ><v-btn
+                data-testid="starter-shelf"
+                @click="starter('shelf')"
+                >선반</v-btn
+              ><v-btn
+                data-testid="starter-conveyor"
+                @click="starter('conveyor')"
+                >컨베이어</v-btn
+              >
+              <v-btn
+                v-for="(label, type) in interiorModels"
+                :key="type"
+                :text="label"
+                :data-testid="`starter-${type}`"
+                @click="starter(type)"
+              />
+            </div>
+          </div>
+          <h3 class="text-subtitle-2 mb-2">
+            부품 <span data-testid="designer-part-count">{{ draft.parts.length }}</span>
+          </h3>
+          <FormField
+            label="제작 부품 검색"
+            v-slot="{ id: fieldId }"
+          >
+            <v-text-field
+              :id="fieldId"
+              v-model="search"
+              placeholder="부품 검색"
+              aria-label="제작 부품 검색"
+            />
+          </FormField>
+          <div class="d-flex flex-wrap ga-1 my-2">
+            <v-btn
+              data-testid="batch-select-all"
+              :disabled="!filtered.length"
+              @click="selectFiltered"
+              >{{ search ? '검색 결과 선택' : '전체 선택' }}</v-btn
+            >
+            <v-btn
+              data-testid="batch-clear"
+              :disabled="!batchIds.length"
+              @click="batchIds = []"
+              >선택 해제</v-btn
+            >
+          </div>
+          <p class="text-caption ma-0">
+            체크한 부품은 3D 화면에서 강조됩니다. Ctrl+A로 검색 결과를 선택할 수 있습니다.
+          </p>
+          <div class="d-flex flex-column ga-1 mt-2">
+            <div
+              v-for="part in filtered"
+              :key="part.id"
+              class="designer-part-row d-flex align-center ga-2"
+            >
+              <v-btn
+                :data-part-id="part.id"
+                class="designer-part flex-grow-1 text-start justify-start"
+                :class="{ 'designer-part-selected': selectedId === part.id }"
+                :aria-pressed="selectedId === part.id"
+                @click="select(part.id)"
+                ><span
+                  class="part-swatch"
+                  :style="{ background: part.color }"
+                ></span
+                ><span class="text-truncate">{{ part.name || '이름 없는 부품' }}</span></v-btn
+              >
+              <input
+                type="checkbox"
+                :checked="batchSelection.has(part.id)"
+                :data-batch-id="part.id"
+                :aria-label="`${part.name || '이름 없는 부품'} 일괄 편집 선택`"
+                @change="toggleBatch(part.id)"
+              />
+            </div>
+          </div>
+        </aside>
+        <section class="designer-stage d-flex flex-column">
+          <div class="d-flex flex-wrap align-center ga-1 px-3 py-2 border-b">
+            <v-btn
+              v-for="[value, label] in [
+                ['translate', '이동'],
+                ['rotate', '회전'],
+                ['scale', '크기'],
+              ] as const"
+              :key="value"
+              :data-testid="`part-tool-${value}`"
+              :color="mode === value ? 'primary' : undefined"
+              :aria-pressed="mode === value"
+              @click="mode = value"
+              >{{ label }}</v-btn
+            >
+            <v-btn
+              class="ml-auto"
+              data-testid="designer-fit"
+              @click="preview?.fit()"
+              >전체 보기</v-btn
+            >
+          </div>
+          <div
+            ref="host"
+            class="designer-preview position-relative"
+            data-testid="designer-preview"
+          >
+            <p
+              v-if="!draft.parts.length"
+              class="designer-empty ma-0"
+            >
+              박스·원통을 추가하거나 시작 도면을 선택하세요.
+            </p>
+          </div>
+          <p class="text-caption ma-0 px-3 py-2 border-t">
+            클릭: 부품 선택 · 핸들: 이동/회전/크기 · 오른쪽 드래그: 시점 회전 · Space + 왼쪽 드래그:
+            이동
+          </p>
+        </section>
+        <aside class="designer-properties pa-4 overflow-auto">
+          <section
+            class="batch-position pa-3 mb-4"
+            aria-label="좌표 일괄 편집"
+          >
+            <h3 class="text-subtitle-2">
+              좌표 일괄 편집 <span data-testid="batch-count">{{ batchParts.length }}</span
+              >개
+            </h3>
+            <p class="text-caption my-2">부품 목록에서 대상을 체크하고 변경할 축만 선택하세요.</p>
+            <v-btn
+              class="w-100 mb-2"
+              data-testid="batch-select-current"
+              :disabled="!selectedId"
+              @click="selectCurrent"
+              >현재 부품 추가 선택</v-btn
+            >
+            <div class="d-flex ga-1 mb-2">
+              <v-btn
+                data-testid="batch-offset-mode"
+                :color="batch.mode === 'offset' ? 'primary' : undefined"
+                :aria-pressed="batch.mode === 'offset'"
+                @click="batch.mode = 'offset'"
+                >상대 이동</v-btn
+              >
+              <v-btn
+                data-testid="batch-set-mode"
+                :color="batch.mode === 'set' ? 'primary' : undefined"
+                :aria-pressed="batch.mode === 'set'"
+                @click="batch.mode = 'set'"
+                >값 지정</v-btn
+              >
+            </div>
+            <p class="text-caption my-2">
+              {{
+                batch.mode === 'offset'
+                  ? '현재 좌표에서 입력한 거리만큼 이동하며 부품 간 간격을 유지합니다.'
+                  : '선택한 축을 입력한 동일 좌표로 맞춥니다. 나머지 축은 유지합니다.'
+              }}
+            </p>
+            <div class="d-flex flex-column ga-2">
+              <FormField
+                v-for="axis in ['x', 'y', 'z'] as const"
+                :key="axis"
+                :label="`${axis.toUpperCase()} mm`"
+                v-slot="{ id }"
+              >
+                <div class="d-flex align-center ga-2">
+                  <input
+                    v-model="batch.enabled[axis]"
+                    type="checkbox"
+                    :data-testid="`batch-axis-${axis}`"
+                    :aria-label="`${axis.toUpperCase()} 축 변경`"
+                  />
+                  <v-text-field
+                    :id="id"
+                    v-model="batch.values[axis]"
+                    type="number"
+                    :disabled="!batch.enabled[axis]"
+                    :data-testid="`batch-value-${axis}`"
+                  />
+                </div>
+              </FormField>
+            </div>
+            <v-btn
+              class="w-100 mt-3"
+              variant="outlined"
+              data-testid="batch-position-apply"
+              :disabled="!batchParts.length || !Object.values(batch.enabled).some(Boolean)"
+              @click="applyBatchPosition"
+              >선택 부품에 좌표 적용</v-btn
+            >
+            <p
+              v-if="batchResult"
+              class="text-caption mt-2 mb-0"
+              role="status"
+              data-testid="batch-result"
+            >
+              {{ batchResult }}
+            </p>
+          </section>
+
+          <template v-if="selected">
+            <h3 class="text-subtitle-2 mb-3">개별 부품 편집</h3>
+            <label class="app-form-field text-caption">
+              <span class="app-form-field-label">부품 이름</span>
+              <v-text-field
+                :model-value="selected.name"
+                maxlength="300"
+                data-testid="part-name"
+                @update:model-value="textValue('part', $event)"
+              />
+            </label>
+            <div
+              v-for="[group, label] in [
+                ['position', '위치 mm'],
+                ['size', '치수 mm'],
+                ['angles', '회전 °'],
+              ] as const"
+              :key="group"
+              class="my-3"
+            >
+              <strong class="text-caption">{{ label }}</strong>
+              <div class="designer-numbers mt-1">
+                <label
+                  v-for="axis in ['x', 'y', 'z'] as const"
+                  :key="axis"
+                  class="app-form-field text-caption"
+                >
+                  <span class="app-form-field-label">
+                    {{ axis.toUpperCase() }}
+                  </span>
+                  <v-text-field
+                    :model-value="
+                      group === 'angles'
+                        ? (selected[axis === 'x' ? 'tiltX' : axis === 'y' ? 'tiltY' : 'rotation'] ?? 0)
+                        : selected[group][axis]
+                    "
+                    type="number"
+                    :min="group === 'size' ? 1 : undefined"
+                    :max="group === 'size' ? 100000 : undefined"
+                    :data-testid="`part-${group}-${axis}`"
+                    @update:model-value="numberPart(group, axis, $event)"
+                  />
+                </label>
+              </div>
+            </div>
+            <label class="app-form-field text-caption my-3">
+              <span class="app-form-field-label">부품 색상</span>
+              <input
+                type="color"
+                :value="selected.color"
+                data-testid="part-color"
+                @input="textValue('color', ($event.target as HTMLInputElement).value)"
+              />
+            </label>
+            <FormField
+              label="부품 재질"
+              v-slot="{ id: fieldId }"
+            >
+              <v-select
+                :id="fieldId"
+                :model-value="selected.surface ?? ''"
+                :items="surfaceOptions"
+                :hint="selected.surface ? undefined : surfaceMaterials[surfaceForPart(selected)].label"
+                persistent-hint
+                data-testid="part-surface"
+                @update:model-value="setPartSurface"
+              />
+            </FormField>
+            <label class="app-form-field text-caption ga-1">
+              <span class="app-form-field-label">
+                부품 투명도 {{ Math.round(100 * (1 - (selected.opacity ?? 1))) }} %
+              </span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                data-testid="part-transparency"
+                :value="Math.round(100 * (1 - (selected.opacity ?? 1)))"
+                @input="setPartTransparency"
+                @change="historyKey = ''"
+              />
+            </label>
+            <FormField
+              label="벽체 부품"
+              v-slot="{ id: fieldId }"
+            >
+              <v-checkbox
+                :id="fieldId"
+                :model-value="selected.wall === true"
+                hide-details
+                density="compact"
+                @update:model-value="setWallPart"
+              />
+            </FormField>
+            <v-btn
+              class="w-100 mb-2"
+              variant="outlined"
+              data-testid="part-ground"
+              @click="groundPart"
+              >바닥에 맞춤</v-btn
+            >
+            <div class="d-flex ga-2 mb-4">
+              <v-btn
+                data-testid="part-duplicate"
+                @click="duplicate()"
+                >부품 복제</v-btn
+              ><v-btn
+                color="error"
+                data-testid="part-remove"
+                @click="removePart"
+                >부품 삭제</v-btn
+              >
+            </div>
+            <h3 class="text-subtitle-2">반복 배치</h3>
+            <p class="text-caption my-2">선택 부품에서 지정 간격으로 복사본 추가</p>
+            <label class="app-form-field text-caption">
+              <span class="app-form-field-label">추가 개수</span>
+              <v-text-field
+                v-model.number="array.count"
+                type="number"
+                min="1"
+                max="100"
+                data-testid="part-array-count"
+              />
+            </label>
+            <div class="designer-numbers mt-2">
+              <label
+                v-for="axis in ['x', 'y', 'z'] as const"
+                :key="axis"
+                class="app-form-field text-caption"
+              >
+                <span class="app-form-field-label">{{ axis.toUpperCase() }} 간격 mm</span>
+                <v-text-field
+                  v-model.number="array[axis]"
+                  type="number"
+                  :data-testid="`part-array-${axis}`"
+                />
+              </label>
+            </div>
+            <v-btn
+              class="w-100 mt-3"
+              variant="outlined"
+              data-testid="part-array"
+              @click="duplicate(Number(array.count))"
+              >반복 배치 적용</v-btn
+            >
+          </template>
+          <p
+            v-else
+            class="text-caption"
+          >
+            목록이나 3D 화면에서 부품을 선택하면 이름·위치·치수·회전·색상을 편집할 수 있습니다.
+          </p>
+        </aside>
+      </div>
+      <footer
+        class="px-4 py-2 border-t text-caption"
+        :class="{ 'designer-error': error }"
+        role="status"
+        data-testid="designer-status"
       >
-      <v-btn
-        data-testid="designer-redo"
-        :disabled="!future.length"
-        @click="redo"
-        >다시 실행</v-btn
-      >
+        {{
+          error ||
+          (dirty
+            ? '적용하지 않은 변경이 있습니다. 모델 만들기 또는 모델 수정 적용으로 라이브러리에 반영하세요.'
+            : '모델 원점은 X 0 · Y 0 · 바닥 Z 0이며 좌표와 치수의 단위는 mm입니다.')
+        }}
+      </footer>
+    </div>
+    <template #actions>
       <v-btn
         v-if="asset"
         data-testid="model-save-copy"
         @click="apply(true)"
         >새 모델로 저장</v-btn
       >
-      <v-btn
-        color="primary"
-        variant="flat"
-        data-testid="model-apply"
-        @click="apply()"
-        >{{ asset ? '모델 수정 적용' : '모델 만들기' }}</v-btn
-      >
-      <v-btn
-        data-testid="designer-close"
-        @click="close"
-        >닫기</v-btn
-      >
-    </header>
-    <div class="designer-layout">
-      <aside class="designer-parts pa-4 overflow-auto">
-        <label class="text-caption"
-          >모델 이름<v-text-field
-            :model-value="draft.name"
-            maxlength="300"
-            data-testid="model-name"
-            @update:model-value="textValue('model', $event)"
-        /></label>
-        <div class="d-flex ga-2 my-3">
-          <v-btn
-            variant="outlined"
-            data-testid="part-box"
-            @click="addPart('box')"
-            >박스 추가</v-btn
-          ><v-btn
-            variant="outlined"
-            data-testid="part-cylinder"
-            @click="addPart('cylinder')"
-            >원통 추가</v-btn
-          >
-        </div>
-        <div
-          v-if="!draft.parts.length"
-          class="designer-starters pa-3 mb-3"
-        >
-          <strong class="text-caption">빈 모델에서 시작하거나 시작 도면 사용</strong>
-          <p class="text-caption my-2">시작 도면의 모든 부품도 자유롭게 수정 가능</p>
-          <div class="d-flex flex-wrap ga-1">
-            <v-btn
-              data-testid="starter-rack"
-              @click="starter('rack')"
-              >랙</v-btn
-            ><v-btn
-              data-testid="starter-shelf"
-              @click="starter('shelf')"
-              >선반</v-btn
-            ><v-btn
-              data-testid="starter-conveyor"
-              @click="starter('conveyor')"
-              >컨베이어</v-btn
-            >
-            <v-btn
-              v-for="(label, type) in interiorModels"
-              :key="type"
-              :text="label"
-              :data-testid="`starter-${type}`"
-              @click="starter(type)"
-            />
-          </div>
-        </div>
-        <h3 class="text-subtitle-2 mb-2">
-          부품 <span data-testid="designer-part-count">{{ draft.parts.length }}</span>
-        </h3>
-        <v-text-field
-          v-model="search"
-          placeholder="부품 검색"
-          aria-label="제작 부품 검색"
-        />
-        <div class="d-flex flex-wrap ga-1 my-2">
-          <v-btn
-            data-testid="batch-select-all"
-            :disabled="!filtered.length"
-            @click="selectFiltered"
-            >{{ search ? '검색 결과 선택' : '전체 선택' }}</v-btn
-          >
-          <v-btn
-            data-testid="batch-clear"
-            :disabled="!batchIds.length"
-            @click="batchIds = []"
-            >선택 해제</v-btn
-          >
-        </div>
-        <p class="text-caption ma-0">
-          체크한 부품은 3D 화면에서 강조됩니다. Ctrl+A로 검색 결과를 선택할 수 있습니다.
-        </p>
-        <div class="d-flex flex-column ga-1 mt-2">
-          <div
-            v-for="part in filtered"
-            :key="part.id"
-            class="designer-part-row d-flex align-center ga-2"
-          >
-            <input
-              type="checkbox"
-              :checked="batchSelection.has(part.id)"
-              :data-batch-id="part.id"
-              :aria-label="`${part.name || '이름 없는 부품'} 일괄 편집 선택`"
-              @change="toggleBatch(part.id)"
-            />
-            <v-btn
-              :data-part-id="part.id"
-              class="designer-part flex-grow-1 text-start justify-start"
-              :class="{ 'designer-part-selected': selectedId === part.id }"
-              :aria-pressed="selectedId === part.id"
-              @click="select(part.id)"
-              ><span
-                class="part-swatch"
-                :style="{ background: part.color }"
-              ></span
-              ><span class="text-truncate">{{ part.name || '이름 없는 부품' }}</span></v-btn
-            >
-          </div>
-        </div>
-      </aside>
-      <section class="designer-stage d-flex flex-column">
-        <div class="d-flex flex-wrap align-center ga-1 px-3 py-2 border-b">
-          <v-btn
-            v-for="[value, label] in [
-              ['translate', '이동'],
-              ['rotate', '회전'],
-              ['scale', '크기'],
-            ] as const"
-            :key="value"
-            :data-testid="`part-tool-${value}`"
-            :color="mode === value ? 'primary' : undefined"
-            :aria-pressed="mode === value"
-            @click="mode = value"
-            >{{ label }}</v-btn
-          >
-          <v-btn
-            class="ml-auto"
-            data-testid="designer-fit"
-            @click="preview?.fit()"
-            >전체 보기</v-btn
-          >
-        </div>
-        <div
-          ref="host"
-          class="designer-preview position-relative"
-          data-testid="designer-preview"
-        >
-          <p
-            v-if="!draft.parts.length"
-            class="designer-empty ma-0"
-          >
-            박스·원통을 추가하거나 시작 도면을 선택하세요.
-          </p>
-        </div>
-        <p class="text-caption ma-0 px-3 py-2 border-t">
-          클릭: 부품 선택 · 핸들: 이동/회전/크기 · 오른쪽 드래그: 시점 회전 · Space + 왼쪽 드래그:
-          이동
-        </p>
-      </section>
-      <aside class="designer-properties pa-4 overflow-auto">
-        <section
-          class="batch-position pa-3 mb-4"
-          aria-label="좌표 일괄 편집"
-        >
-          <h3 class="text-subtitle-2">
-            좌표 일괄 편집 <span data-testid="batch-count">{{ batchParts.length }}</span
-            >개
-          </h3>
-          <p class="text-caption my-2">부품 목록에서 대상을 체크하고 변경할 축만 선택하세요.</p>
-          <v-btn
-            class="w-100 mb-2"
-            data-testid="batch-select-current"
-            :disabled="!selectedId"
-            @click="selectCurrent"
-            >현재 부품 추가 선택</v-btn
-          >
-          <div class="d-flex ga-1 mb-2">
-            <v-btn
-              data-testid="batch-offset-mode"
-              :color="batch.mode === 'offset' ? 'primary' : undefined"
-              :aria-pressed="batch.mode === 'offset'"
-              @click="batch.mode = 'offset'"
-              >상대 이동</v-btn
-            >
-            <v-btn
-              data-testid="batch-set-mode"
-              :color="batch.mode === 'set' ? 'primary' : undefined"
-              :aria-pressed="batch.mode === 'set'"
-              @click="batch.mode = 'set'"
-              >값 지정</v-btn
-            >
-          </div>
-          <p class="text-caption my-2">
-            {{
-              batch.mode === 'offset'
-                ? '현재 좌표에서 입력한 거리만큼 이동하며 부품 간 간격을 유지합니다.'
-                : '선택한 축을 입력한 동일 좌표로 맞춥니다. 나머지 축은 유지합니다.'
-            }}
-          </p>
-          <div class="designer-numbers">
-            <label
-              v-for="axis in ['x', 'y', 'z'] as const"
-              :key="axis"
-              class="text-caption"
-            >
-              <span class="d-flex align-center ga-1"
-                ><input
-                  v-model="batch.enabled[axis]"
-                  type="checkbox"
-                  :data-testid="`batch-axis-${axis}`"
-                  :aria-label="`${axis.toUpperCase()} 축 변경`"
-                />{{ axis.toUpperCase() }} mm</span
-              >
-              <v-text-field
-                v-model="batch.values[axis]"
-                type="number"
-                :disabled="!batch.enabled[axis]"
-                :data-testid="`batch-value-${axis}`"
-              />
-            </label>
-          </div>
-          <v-btn
-            class="w-100 mt-3"
-            variant="outlined"
-            data-testid="batch-position-apply"
-            :disabled="!batchParts.length || !Object.values(batch.enabled).some(Boolean)"
-            @click="applyBatchPosition"
-            >선택 부품에 좌표 적용</v-btn
-          >
-          <p
-            v-if="batchResult"
-            class="text-caption mt-2 mb-0"
-            role="status"
-            data-testid="batch-result"
-          >
-            {{ batchResult }}
-          </p>
-        </section>
-
-        <template v-if="selected">
-          <h3 class="text-subtitle-2 mb-3">개별 부품 편집</h3>
-          <label class="text-caption"
-            >부품 이름<v-text-field
-              :model-value="selected.name"
-              maxlength="300"
-              data-testid="part-name"
-              @update:model-value="textValue('part', $event)"
-          /></label>
-          <div
-            v-for="[group, label] in [
-              ['position', '위치 mm'],
-              ['size', '치수 mm'],
-              ['angles', '회전 °'],
-            ] as const"
-            :key="group"
-            class="my-3"
-          >
-            <strong class="text-caption">{{ label }}</strong>
-            <div class="designer-numbers mt-1">
-              <label
-                v-for="axis in ['x', 'y', 'z'] as const"
-                :key="axis"
-                class="text-caption"
-                >{{ axis.toUpperCase()
-                }}<v-text-field
-                  :model-value="
-                    group === 'angles'
-                      ? (selected[axis === 'x' ? 'tiltX' : axis === 'y' ? 'tiltY' : 'rotation'] ??
-                        0)
-                      : selected[group][axis]
-                  "
-                  type="number"
-                  :min="group === 'size' ? 1 : undefined"
-                  :max="group === 'size' ? 100000 : undefined"
-                  :data-testid="`part-${group}-${axis}`"
-                  @update:model-value="numberPart(group, axis, $event)"
-              /></label>
-            </div>
-          </div>
-          <label class="d-flex align-center justify-space-between text-caption my-3"
-            >부품 색상<input
-              type="color"
-              :value="selected.color"
-              data-testid="part-color"
-              @input="textValue('color', ($event.target as HTMLInputElement).value)"
-          /></label>
-          <v-select
-            label="부품 재질"
-            :model-value="selected.surface ?? ''"
-            :items="surfaceOptions"
-            :menu-props="{ attach: dialog }"
-            :hint="selected.surface ? undefined : surfaceMaterials[surfaceForPart(selected)].label"
-            persistent-hint
-            data-testid="part-surface"
-            @update:model-value="setPartSurface"
-          />
-          <label class="d-flex flex-column text-caption ga-1">
-            부품 투명도 {{ Math.round(100 * (1 - (selected.opacity ?? 1))) }}%
-            <input
-              type="range"
-              min="0"
-              max="100"
-              data-testid="part-transparency"
-              :value="Math.round(100 * (1 - (selected.opacity ?? 1)))"
-              @input="setPartTransparency"
-              @change="historyKey = ''"
-            />
-          </label>
-          <v-checkbox
-            label="벽체 부품"
-            :model-value="selected.wall === true"
-            hide-details
-            density="compact"
-            @update:model-value="setWallPart"
-          />
-          <v-btn
-            class="w-100 mb-2"
-            variant="outlined"
-            data-testid="part-ground"
-            @click="groundPart"
-            >바닥에 맞춤</v-btn
-          >
-          <div class="d-flex ga-2 mb-4">
-            <v-btn
-              data-testid="part-duplicate"
-              @click="duplicate()"
-              >부품 복제</v-btn
-            ><v-btn
-              color="error"
-              data-testid="part-remove"
-              @click="removePart"
-              >부품 삭제</v-btn
-            >
-          </div>
-          <h3 class="text-subtitle-2">반복 배치</h3>
-          <p class="text-caption my-2">선택 부품에서 지정 간격으로 복사본 추가</p>
-          <label class="text-caption"
-            >추가 개수<v-text-field
-              v-model.number="array.count"
-              type="number"
-              min="1"
-              max="100"
-              data-testid="part-array-count"
-          /></label>
-          <div class="designer-numbers mt-2">
-            <label
-              v-for="axis in ['x', 'y', 'z'] as const"
-              :key="axis"
-              class="text-caption"
-              >{{ axis.toUpperCase() }} 간격 mm<v-text-field
-                v-model.number="array[axis]"
-                type="number"
-                :data-testid="`part-array-${axis}`"
-            /></label>
-          </div>
-          <v-btn
-            class="w-100 mt-3"
-            variant="outlined"
-            data-testid="part-array"
-            @click="duplicate(Number(array.count))"
-            >반복 배치 적용</v-btn
-          >
-        </template>
-        <p
-          v-else
-          class="text-caption"
-        >
-          목록이나 3D 화면에서 부품을 선택하면 이름·위치·치수·회전·색상을 편집할 수 있습니다.
-        </p>
-      </aside>
-    </div>
-    <footer
-      class="px-4 py-2 border-t text-caption"
-      :class="{ 'designer-error': error }"
-      role="status"
-      data-testid="designer-status"
-    >
-      {{
-        error ||
-        (dirty
-          ? '적용하지 않은 변경이 있습니다. 모델 만들기 또는 모델 수정 적용으로 라이브러리에 반영하세요.'
-          : '모델 원점은 X 0 · Y 0 · 바닥 Z 0이며 좌표와 치수의 단위는 mm입니다.')
-      }}
-    </footer>
-  </dialog>
+    </template>
+  </AppDialog>
 </template>
 
 <style scoped lang="scss">
-/** 좁은 패널에서도 문장 단위의 줄바꿈과 상단 실행 버튼 폭 유지 */
-.model-designer p,
-.model-designer small {
+.designer-tools p,
+.designer-layout :is(p, small) {
   word-break: keep-all;
   overflow-wrap: anywhere;
-}
-.model-designer header > div { min-width: 0; }
-.model-designer header > .v-btn { flex-shrink: 0; }
-
-.model-designer {
-  width: min(1480px, calc(100vw - 40px));
-  height: min(920px, calc(100vh - 40px));
-  max-width: none;
-  max-height: none;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  color: var(--text);
-  background: var(--surface);
-  overflow: hidden;
-  &[open] {
-    display: flex;
-    flex-direction: column;
-  }
-  &::backdrop {
-    background: #081923a6;
-  }
-  header p {
-    color: var(--text-secondary);
-  }
-  footer {
-    min-height: 36px;
-  }
 }
 .designer-layout {
   display: grid;
@@ -1019,10 +1013,6 @@ input[type='color'] {
 @media (max-width: 1100px) {
   .designer-layout {
     grid-template-columns: 190px minmax(220px, 1fr) 250px;
-  }
-  .model-designer {
-    width: calc(100vw - 16px);
-    height: calc(100vh - 16px);
   }
 }
 </style>

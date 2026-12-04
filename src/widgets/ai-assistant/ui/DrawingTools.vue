@@ -1,10 +1,11 @@
 <!--
- * 파일명: DrawingTools.vue
- * 설명: 도면 분석 설정과 인식 객체 수정 및 경로 검토 결과 패널
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: DrawingTools.vue
+  ● 설명: 도면 분석 설정과 인식 객체 수정 및 경로 검토 결과 패널
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref, watch } from 'vue'
 import type { DrawingObject, MapDocument } from '@/entities/map/model/map.ts'
 import { drawingObjectBounds, drawingObjectPixelBox, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
@@ -115,26 +116,26 @@ const exportReport = () => {
     </summary>
     <div class="tools-body pa-3">
       <div class="d-flex flex-wrap ga-3 mb-3">
-        <label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">설비·포트·문자 인식</span>
           <input
             v-model="settings.recognize"
             type="checkbox"
             :disabled="disabled"
           />
-          설비·포트·문자 인식
         </label>
-        <label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">모서리 자동 곡선</span>
           <input
             v-model="settings.curves"
             type="checkbox"
             :disabled="disabled"
           />
-          모서리 자동 곡선
         </label>
       </div>
       <div class="options-grid">
-        <label>
-          분석 정밀도
+        <label class="app-form-field">
+          <span class="app-form-field-label">분석 정밀도</span>
           <select
             v-model.number="settings.tiles"
             :disabled="disabled"
@@ -144,8 +145,8 @@ const exportReport = () => {
             <option :value="32">상세 · 32구역</option>
           </select>
         </label>
-        <label>
-          요청 곡선 반경 mm
+        <label class="app-form-field">
+          <span class="app-form-field-label">요청 곡선 반경 mm</span>
           <input
             v-model.number="settings.radius"
             type="number"
@@ -154,8 +155,8 @@ const exportReport = () => {
             :disabled="disabled"
           />
         </label>
-        <label>
-          차량 폭 mm
+        <label class="app-form-field">
+          <span class="app-form-field-label">차량 폭 mm</span>
           <input
             v-model.number="settings.vehicleWidth"
             type="number"
@@ -164,8 +165,8 @@ const exportReport = () => {
             :disabled="disabled"
           />
         </label>
-        <label>
-          한쪽 여유 mm
+        <label class="app-form-field">
+          <span class="app-form-field-label">한쪽 여유 mm</span>
           <input
             v-model.number="settings.clearance"
             type="number"
@@ -208,12 +209,18 @@ const exportReport = () => {
         </v-btn>
       </div>
       <template v-if="map.drawing?.objects?.length">
-        <input
-          v-model="filter"
-          aria-label="인식 객체 검색"
-          placeholder="객체 ID · 이름 · 종류 검색"
+        <FormField
+          label="인식 객체 검색"
           class="mb-2"
-        />
+          v-slot="{ id: fieldId }"
+        >
+          <input
+            :id="fieldId"
+            v-model="filter"
+            aria-label="인식 객체 검색"
+            placeholder="객체 ID · 이름 · 종류 검색"
+          />
+        </FormField>
         <div
           class="object-list"
           data-testid="recognized-objects"
@@ -246,15 +253,15 @@ const exportReport = () => {
           class="mt-3"
           @submit.prevent="apply"
         >
-          <label>
-            표시 이름
+          <label class="app-form-field">
+            <span class="app-form-field-label">표시 이름</span>
             <input
               v-model="draft.label"
               maxlength="200"
             />
           </label>
-          <label class="mt-2">
-            연결 포트 ID
+          <label class="app-form-field mt-2">
+            <span class="app-form-field-label">연결 포트 ID</span>
             <select v-model="draft.portId">
               <option value="">자동 연결</option>
               <option
@@ -267,8 +274,8 @@ const exportReport = () => {
             </select>
           </label>
           <div class="options-grid mt-2">
-            <label>
-              종류
+            <label class="app-form-field">
+              <span class="app-form-field-label">종류</span>
               <select v-model="draft.kind">
                 <option value="rack">랙</option>
                 <option value="shelf">선반</option>
@@ -279,8 +286,8 @@ const exportReport = () => {
                 <option value="text">문자</option>
               </select>
             </label>
-            <label>
-              검토 상태
+            <label class="app-form-field">
+              <span class="app-form-field-label">검토 상태</span>
               <select v-model="draft.status">
                 <option value="accepted">반영</option>
                 <option value="review">검토 필요</option>
@@ -290,17 +297,20 @@ const exportReport = () => {
             <label
               v-for="key in ['x', 'y', 'width', 'height', 'rotation', 'heightMm'] as const"
               :key="key"
+              class="app-form-field"
             >
-              {{
-                {
-                  x: `중심 X ${map.units}`,
-                  y: `중심 Y ${map.units}`,
-                  width: `폭 ${map.units}`,
-                  height: `깊이 ${map.units}`,
-                  rotation: '회전 °',
-                  heightMm: '실제 높이 mm',
-                }[key]
-              }}
+              <span class="app-form-field-label">
+                {{
+                  {
+                    x: `중심 X ${map.units}`,
+                    y: `중심 Y ${map.units}`,
+                    width: `폭 ${map.units}`,
+                    height: `깊이 ${map.units}`,
+                    rotation: '회전 °',
+                    heightMm: '실제 높이 mm',
+                  }[key]
+                }}
+              </span>
               <input
                 v-model.number="draft[key]"
                 type="number"

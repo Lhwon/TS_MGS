@@ -1,8 +1,8 @@
 /**
- * 파일명: contextFiles.ts
- * 설명: 연결 경로 설정과 SCMD 그룹의 원본 부가 파일 형식을 읽고 갱신하는 모듈
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: contextFiles.ts
+  ● 설명: 연결 경로 설정과 SCMD 그룹의 원본 부가 파일 형식을 읽고 갱신하는 모듈
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 export type RouteSettingKey = [type: number, previous: number, current: number, next: number]
 type ScheduleGroups = Map<number, string[][]>[]

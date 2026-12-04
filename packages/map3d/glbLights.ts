@@ -1,8 +1,8 @@
 /**
- * 파일명: glbLights.ts
- * 설명: 조명 모델 기능 정의
- * 작성자: 이희원
- * 작성일자: 2026-11-25
+ ● 파일명: glbLights.ts
+  ● 설명: 조명 모델 기능 정의
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-25
  */
 import * as THREE from 'three'
 import { facilityLight, type FacilityAsset, type FacilityLight } from './index'

@@ -1,8 +1,8 @@
 /**
- * 파일명: facilityRulers.ts
- * 설명: 카메라 투영을 기준으로 3D 지도 상단과 좌측에 좌표 눈금 표시
- * 작성자: 이희원
- * 작성일자: 2026-11-24
+ ● 파일명: facilityRulers.ts
+  ● 설명: 카메라 투영을 기준으로 3D 지도 상단과 좌측에 좌표 눈금 표시
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
 import { viewStep } from '@/entities/map/model/view.ts'

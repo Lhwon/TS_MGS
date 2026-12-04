@@ -1,8 +1,8 @@
 /**
- * 파일명: editor.ts
- * 설명: 지도 문서와 선택 및 원본 저장 상태와 편집 이력 관리
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: editor.ts
+  ● 설명: 지도 문서와 선택 및 원본 저장 상태와 편집 이력 관리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
@@ -521,7 +521,7 @@ export const useEditor = defineStore('editor', () => {
   const newMap = (sample = false) => {
     replace(
       sample ? demoDocument() : emptyDocument(),
-      sample ? 'BEM_DEMO.tsmgs.json' : 'Untitled.jmapx',
+      sample ? 'Demo.tsmgs.json' : 'Untitled.jmapx',
     )
     message.value = sample
       ? '샘플 지도를 열었습니다.'

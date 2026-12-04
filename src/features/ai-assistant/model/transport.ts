@@ -1,8 +1,8 @@
 /**
- * 파일명: transport.ts
- * 설명: 데스크톱과 웹 개발 환경의 AI 요청 및 취소를 통합하는 통신
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: transport.ts
+  ● 설명: 데스크톱과 웹 개발 환경의 AI 요청 및 취소를 통합하는 통신
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
 import type { DrawingVision } from '@/entities/map/model/map.ts'

@@ -1,8 +1,8 @@
 /**
- * 파일명: ModelPreview.ts
- * 설명: 사용자 모델의 부품 선택과 변형 및 원점 확인을 제공하는 독립 제작 화면
- * 작성자: 이희원
- * 작성일자: 2026-10-21
+ ● 파일명: ModelPreview.ts
+  ● 설명: 사용자 모델의 부품 선택과 변형 및 원점 확인을 제공하는 독립 제작 화면
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-21
  */
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'

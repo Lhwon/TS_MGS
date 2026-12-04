@@ -1,12 +1,13 @@
 <!--
 /**
- * 파일명: MgsSummary.vue
- * 설명: 원본 Summary의 미니맵과 프로젝트 정보 및 노드와 포트 검색 화면
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: MgsSummary.vue
+  ● 설명: 원본 Summary의 미니맵과 프로젝트 정보 및 노드와 포트 검색 화면
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref, watch } from 'vue'
 import { mapObjectColor } from '@/entities/map/lib/createMapLabels.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
@@ -21,6 +22,37 @@ const bay = ref<number>()
 const selectedBay = ref<number>()
 const pendingBays = ref<number[]>([])
 const savingBays = ref(false)
+// 노드 검색 시 사용할 원본 식별자 종류
+const nodeSearchTypes = [
+  { value: 'id', title: 'Node ID' },
+  { value: 'realId', title: 'Real ID' },
+  { value: 'uid', title: 'UID' },
+] as const
+
+// 좁은 사이드 패널에 적용할 입력 컨트롤 공통 스타일
+const inputDefaults = {
+  density: 'compact',
+  variant: 'outlined',
+  hideDetails: true,
+} as const
+
+const formDefaults = {
+  VTextField: inputDefaults,
+  VSelect: inputDefaults,
+}
+
+// 현재 프로젝트의 주요 정보와 검색 선택 항목
+const projectInformation = computed(() => [
+  { label: 'Project Name', value: editor.document.name },
+  { label: 'AGV Type', value: '—' },
+  { label: 'ACS Name', value: '—' },
+  { label: 'Map Name', value: editor.sourceName },
+  { label: 'Map Version', value: editor.document.legacy?.version ?? 25 },
+])
+
+const portOptions = computed(() => editor.document.ports.map((port) => port.id))
+const bayOptions = computed(() => editor.availableBays.filter((value) => value > 0))
+
 const viewTransform = computed(() => `rotate(${editor.viewTurns * 90} 130 135)`)
 const bounds = computed(() => {
   const nodes = editor.document.nodes
@@ -176,10 +208,19 @@ defineExpose({ capture })
     class="mgs-summary d-flex flex-column overflow-y-auto"
     data-testid="mgs-summary"
   >
-    <div class="summary-tab px-3 d-flex align-center flex-shrink-0">Summary</div>
-    <div class="mini-map ma-2 flex-shrink-0">
+    <!-- 사이드 패널 제목 -->
+    <v-sheet
+      height="30"
+      class="summary-tab d-flex align-center px-3 flex-shrink-0"
+    >
+      <span class="text-caption font-weight-bold">Summary</span>
+    </v-sheet>
+
+    <!-- 전체 지도 미니맵 및 클릭 위치 탐색 -->
+    <v-sheet class="mini-map ma-2 flex-shrink-0 overflow-hidden" rounded="lg">
       <svg
         ref="miniatureSvg"
+        class="d-block w-100 h-100"
         viewBox="0 0 260 270"
         role="img"
         aria-label="전체 지도 미니맵"
@@ -210,191 +251,362 @@ defineExpose({ capture })
           />
         </g>
       </svg>
-    </div>
-    <div class="pa-2 flex-shrink-0">
-      <dl class="project-information pa-2">
-        <dt>Project Name</dt>
-        <dd>{{ editor.document.name }}</dd>
-        <dt>AGV Type</dt>
-        <dd>—</dd>
-        <dt>ACS Name</dt>
-        <dd>—</dd>
-        <dt>Map Name</dt>
-        <dd>{{ editor.sourceName }}</dd>
-        <dt>Map Version</dt>
-        <dd>{{ editor.document.legacy?.version ?? 25 }}</dd>
-      </dl>
-      <form
-        class="mt-3"
-        @submit.prevent="findNode"
-      >
-        <div class="d-flex flex-wrap ga-2 px-1 mb-2">
-          <label
-            v-for="(label, key) in { id: 'Node ID', realId: 'Real ID', uid: 'UID' }"
-            :key="key"
-            class="d-flex ga-1 align-center"
-          >
-            <input
-              v-model="findBy"
-              type="radio"
-              :value="key"
-            />
-            {{ label }}
-          </label>
-        </div>
-        <div class="d-flex ga-2">
-          <input
-            v-model.number="findId"
-            type="number"
-            min="1"
-            class="find-input"
-            aria-label="노드 식별자 검색"
-          />
-          <v-btn
-            type="submit"
-            size="small"
-            data-testid="mgs-find-node"
-          >
-            Find
-          </v-btn>
-        </div>
-      </form>
-      <form
-        class="mt-4"
-        @submit.prevent="findPort"
-      >
-        <label for="mgs-port-id">Port ID</label>
-        <div class="d-flex ga-2 mt-2">
-          <input
-            id="mgs-port-id"
-            v-model="portId"
-            list="mgs-port-list"
-            class="find-input"
-          />
-          <datalist id="mgs-port-list">
-            <option
-              v-for="port in editor.document.ports"
-              :key="port.id"
-              :value="port.id"
-            />
-          </datalist>
-          <v-btn
-            type="submit"
-            size="small"
-          >
-            Find
-          </v-btn>
-        </div>
-      </form>
-      <div class="bay-panel mt-4">
-        <h3>Bay Filter</h3>
-        <div class="bay-controls">
-          <select v-model="selectedBay" size="3" aria-label="선택한 Bay 목록" class="find-input bay-list" @dblclick="removeBay">
-            <option v-for="id in pendingBays" :key="id" :value="id">{{ id }}</option>
-          </select>
-          <div class="bay-buttons">
-            <select v-model="bay" aria-label="추가할 Bay" class="find-input">
-              <option :value="undefined" disabled>Bay</option>
-              <option v-for="id in editor.availableBays.filter((value) => value > 0)" :key="id" :value="id">{{ id }}</option>
-            </select>
-            <v-btn size="x-small" :disabled="bay === undefined" @click="addBay">Add</v-btn>
-            <v-btn size="x-small" :disabled="selectedBay === undefined" @click="removeBay">Remove</v-btn>
-            <v-btn size="x-small" :disabled="!pendingBays.length" @click="editor.bayFilter = [...pendingBays]">Apply</v-btn>
-            <v-btn size="x-small" :disabled="!editor.bayFilter.length" @click="editor.bayFilter = []">Reset</v-btn>
-            <v-btn size="x-small" class="bay-save" :loading="savingBays" @click="saveBays">Save to File</v-btn>
-          </div>
-        </div>
-      </div>
-    </div>
+    </v-sheet>
+
+    <v-defaults-provider :defaults="formDefaults">
+      <v-container fluid class="pa-2 flex-shrink-0">
+        <!-- 프로젝트 정보 -->
+        <v-card variant="outlined" class="mb-2">
+          <v-card-title class="text-caption font-weight-medium px-3 py-2">
+            Project Information
+          </v-card-title>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <v-row
+              v-for="item in projectInformation"
+              :key="item.label"
+              no-gutters
+              align="start"
+              class="py-1"
+            >
+              <v-col cols="5" class="summary-info-text text-medium-emphasis pe-2">
+                {{ item.label }}
+              </v-col>
+
+              <v-col cols="7" class="summary-info-text text-break">
+                {{ item.value }}
+              </v-col>
+            </v-row>
+          </v-card-text>
+        </v-card>
+
+        <!-- 지도 객체 검색 -->
+        <v-card variant="outlined" class="mb-2">
+          <v-card-title class="text-caption font-weight-medium px-3 py-2">
+            Node Search
+          </v-card-title>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <form @submit.prevent="findNode">
+              <v-btn-toggle
+                v-model="findBy"
+                mandatory
+                color="primary"
+                variant="outlined"
+                density="compact"
+                divided
+                class="w-100 mb-3"
+                aria-label="노드 식별자 종류"
+              >
+                <v-btn
+                  v-for="item in nodeSearchTypes"
+                  :key="item.value"
+                  :value="item.value"
+                  size="x-small"
+                  min-width="0"
+                  class="flex-grow-1 text-none text-caption px-1"
+                >
+                  {{ item.title }}
+                </v-btn>
+              </v-btn-toggle>
+
+              <v-row dense align="center">
+                <v-col>
+                  <FormField
+                    :label="nodeSearchTypes.find((item) => item.value === findBy)?.title ?? 'Node ID'"
+                    :label-width="64"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-text-field
+                      :id="fieldId"
+                      v-model.number="findId"
+                      aria-label="노드 식별자 검색"
+                      type="number"
+                      min="1"
+                    />
+                  </FormField>
+                </v-col>
+
+                <v-col cols="auto">
+                  <v-btn
+                    type="submit"
+                    size="small"
+                    width="48"
+                    min-width="48"
+                    color="primary"
+                    variant="tonal"
+                    data-testid="mgs-find-node"
+                    class="text-none text-caption"
+                  >
+                    Find
+                  </v-btn>
+                </v-col>
+              </v-row>
+            </form>
+          </v-card-text>
+        </v-card>
+
+        <v-card variant="outlined" class="mb-2">
+          <v-card-title class="text-caption font-weight-medium px-3 py-2">
+            Port Search
+          </v-card-title>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <form @submit.prevent="findPort">
+              <v-row dense align="center">
+                <v-col>
+                  <FormField
+                    label="Port ID"
+                    input-id="mgs-port-id"
+                    :label-width="64"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-text-field
+                      :id="fieldId"
+                      v-model="portId"
+                      list="mgs-port-list"
+                    />
+                  </FormField>
+                </v-col>
+
+                <v-col cols="auto">
+                  <v-btn
+                    type="submit"
+                    size="small"
+                    width="48"
+                    min-width="48"
+                    color="primary"
+                    variant="tonal"
+                    class="text-none text-caption"
+                  >
+                    Find
+                  </v-btn>
+                </v-col>
+              </v-row>
+              <datalist id="mgs-port-list">
+                <option
+                  v-for="id in portOptions"
+                  :key="id"
+                  :value="id"
+                />
+              </datalist>
+            </form>
+          </v-card-text>
+        </v-card>
+
+        <!-- Bay 표시 및 프로젝트 설정 관리 -->
+        <v-card variant="outlined">
+          <v-card-item class="px-3 py-2">
+            <v-card-title class="text-caption font-weight-medium">
+              Bay Filter
+            </v-card-title>
+
+            <template #append>
+              <v-chip size="x-small" color="primary" variant="tonal">
+                적용 {{ editor.bayFilter.length }}개
+              </v-chip>
+            </template>
+          </v-card-item>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <v-row dense align="center">
+              <v-col>
+                <FormField
+                  label="추가할 Bay"
+                  :label-width="64"
+                  v-slot="{ id: fieldId }"
+                >
+                  <v-select
+                    :id="fieldId"
+                    :model-value="bay"
+                    :items="bayOptions"
+                    @update:model-value="bay = $event ?? undefined"
+                  />
+                </FormField>
+              </v-col>
+
+              <v-col cols="auto">
+                <v-btn
+                  size="small"
+                  width="48"
+                  min-width="48"
+                  color="primary"
+                  variant="tonal"
+                  :disabled="bay === undefined"
+                  class="text-none text-caption"
+                  @click="addBay"
+                >
+                  Add
+                </v-btn>
+              </v-col>
+            </v-row>
+
+            <v-row dense align="center" class="mt-3 mb-1">
+              <v-col>
+                <span class="text-caption font-weight-medium">
+                  선택한 Bay {{ pendingBays.length }}개
+                </span>
+              </v-col>
+
+              <v-col cols="auto">
+                <v-btn
+                  size="small"
+                  color="error"
+                  variant="text"
+                  :disabled="selectedBay === undefined"
+                  class="text-none text-caption"
+                  @click="removeBay"
+                >
+                  Remove
+                </v-btn>
+              </v-col>
+            </v-row>
+
+            <v-sheet border rounded="sm" color="transparent">
+              <v-list
+                v-if="pendingBays.length"
+                density="compact"
+                max-height="132"
+                class="overflow-y-auto pa-1"
+                nav
+                aria-label="선택한 Bay 목록"
+              >
+                <v-list-item
+                  v-for="id in pendingBays"
+                  :key="id"
+                  :title="String(id)"
+                  :active="selectedBay === id"
+                  color="primary"
+                  rounded="sm"
+                  @click="selectedBay = id"
+                  @dblclick="removeBay"
+                />
+              </v-list>
+
+              <v-card-text v-else class="text-caption text-medium-emphasis text-center py-4">
+                선택한 Bay가 없습니다.
+              </v-card-text>
+            </v-sheet>
+          </v-card-text>
+
+          <v-divider />
+
+          <!-- 화면 적용 및 설정 파일 저장 -->
+          <v-card-actions class="pa-2">
+            <v-row dense>
+              <v-col cols="6">
+                <v-btn
+                  block
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                  :disabled="!pendingBays.length"
+                  class="text-none text-caption"
+                  @click="editor.bayFilter = [...pendingBays]"
+                >
+                  Apply
+                </v-btn>
+              </v-col>
+
+              <v-col cols="6">
+                <v-btn
+                  block
+                  size="small"
+                  variant="outlined"
+                  :disabled="!editor.bayFilter.length"
+                  class="text-none text-caption"
+                  @click="editor.bayFilter = []"
+                >
+                  Reset
+                </v-btn>
+              </v-col>
+
+              <v-col cols="12">
+                <v-btn
+                  block
+                  size="small"
+                  color="primary"
+                  variant="flat"
+                  :loading="savingBays"
+                  class="text-none text-caption"
+                  @click="saveBays"
+                >
+                  Save to File
+                </v-btn>
+              </v-col>
+            </v-row>
+          </v-card-actions>
+        </v-card>
+      </v-container>
+    </v-defaults-provider>
   </aside>
 </template>
 
 <style scoped lang="scss">
-// 창 높이에 맞춰 미니맵과 검색 내용을 함께 탐색하는 요약 영역 배치
+// 기존 지도 작업 공간의 테마와 사이드 패널 영역 유지
 .mgs-summary {
   min-height: 0;
+  min-width: 0;
+  font-size: 12px;
   border-right: 1px solid var(--mgs-border);
   background: var(--mgs-panel);
-  font-size: 12px;
 }
+
+// 요약 패널 제목을 스크롤 중에도 상단에 표시
 .summary-tab {
   position: sticky;
   top: 0;
   z-index: 1;
   color: var(--text-secondary);
-  font-weight: 600;
-  height: 30px;
   border-bottom: 1px solid var(--mgs-border);
   background: var(--mgs-tab);
 }
+
+// 화면 높이에 따라 미니맵 크기를 조절하고 지도 테마 유지
 .mini-map {
   height: clamp(104px, 22vh, 214px);
   background: var(--canvas);
   border: 1px solid var(--mgs-border);
-  border-radius: 9px;
 }
+
 .mini-map svg {
-  display: block;
-  width: 100%;
-  height: 100%;
   cursor: crosshair;
 }
-.project-information {
-  display: grid;
-  grid-template-columns: minmax(68px, 42%) minmax(0, 1fr);
-  gap: 4px 8px;
-  border: 1px solid var(--mgs-border);
-  border-radius: 9px;
-}
-.project-information dt {
-  color: var(--text-secondary);
+
+// 사이드 패널의 프로젝트 정보 글자 크기
+.summary-info-text {
   font-size: 11px;
-}
-.project-information dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.find-input {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  height: 30px;
-  padding: 3px 7px;
+  line-height: 16px;
 }
 
-.bay-panel {
-  border-top: 1px solid var(--mgs-border);
-  padding-top: 8px;
+// 전역 카드 제목 스타일과 분리된 사이드 패널 전용 크기
+.mgs-summary :deep(.v-card-title) {
+  font-size: 12px !important;
+  line-height: 18px !important;
 }
 
-.bay-panel h3 {
+// 좁은 사이드 패널의 공통 라벨과 버튼 글자 크기
+.mgs-summary :deep(.app-form-field-label) {
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.mgs-summary :deep(.v-btn) {
+  font-size: 11px !important;
+}
+
+// 입력 컨트롤 및 목록 항목의 글자 크기 통일
+.mgs-summary :deep(.v-field__input),
+.mgs-summary :deep(.v-field-label),
+.mgs-summary :deep(.v-list-item-title) {
   font-size: 12px;
-  margin-bottom: 6px;
-}
-
-.bay-controls {
-  display: grid;
-  grid-template-columns: minmax(36px, 1fr) minmax(0, 2.5fr);
-  gap: 5px;
-}
-
-.bay-list {
-  height: 100%;
-}
-
-.bay-buttons {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-}
-
-.bay-buttons :deep(.v-btn) {
-  min-width: 0;
-  padding-inline: 2px;
-  font-size: 10px;
-}
-
-.bay-save {
-  grid-column: 1 / -1;
 }
 </style>

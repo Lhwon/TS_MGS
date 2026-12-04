@@ -1,8 +1,8 @@
 /**
- * 파일명: agent.ts
- * 설명: 대화와 도구 호출을 구분하고 실제 관찰 결과로 작업을 이어가는 에이전트 반복
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: agent.ts
+  ● 설명: 대화와 도구 호출을 구분하고 실제 관찰 결과로 작업을 이어가는 에이전트 반복
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import { requestProposal } from '@/features/ai-assistant/model/transport.ts'
 import {

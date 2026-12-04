@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import {
   resolveFacilityLightAngles,
   type FacilityAsset,
@@ -26,7 +27,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   editLight: [asset: FacilityAsset]
-  editOpening: [wallId: string, openingId: string]
   detach: []
   focus: []
   duplicate: []
@@ -117,8 +117,8 @@ const cutawayRoles = [
         모델 기본 각도 불러오기
       </v-btn>
     </template>
-    <label>
-      이름
+    <label class="app-form-field">
+      <span class="app-form-field-label">이름</span>
       <v-text-field
         v-model="pose.name"
         data-testid="instance-name"
@@ -128,13 +128,6 @@ const cutawayRoles = [
     </label>
     <template v-if="linkedWallOpening">
       <p class="facility-selection-info">배치 위치와 크기는 연결된 개구부에서 조절합니다.</p>
-      <v-btn
-        type="button"
-        data-testid="edit-linked-opening"
-        @click="emit('editOpening', linkedWallOpening.wallId, linkedWallOpening.openingId)"
-      >
-        벽 정면에서 편집
-      </v-btn>
       <v-btn
         type="button"
         @click="emit('detach')"
@@ -147,47 +140,58 @@ const cutawayRoles = [
         v-if="mountedOffset"
         class="d-flex ga-2"
       >
-        <label class="flex-1-1">
-          벽 기준 좌우 mm
+        <label class="app-form-field flex-1-1">
+          <span class="app-form-field-label">벽 기준 좌우 mm</span>
           <v-text-field
             :model-value="mountedOffset.x"
             type="number"
-            step="any"
+            step="1"
             data-testid="wall-mounted-x"
             @update:model-value="setMountedOffset('x', $event)"
           />
         </label>
-        <label class="flex-1-1">
-          벽 기준 높이 mm
+        <label class="app-form-field flex-1-1">
+          <span class="app-form-field-label">벽 기준 높이 mm</span>
           <v-text-field
             :model-value="mountedOffset.z"
             type="number"
-            step="any"
+            step="1"
             data-testid="wall-mounted-z"
             @update:model-value="setMountedOffset('z', $event)"
           />
         </label>
       </div>
-      <v-select
+      <FormField
         label="구조물 분류"
-        data-testid="facility-cutaway-role"
-        :model-value="pose.cutawayRole"
-        :items="cutawayRoles"
-        @update:model-value="setCutawayRole"
-      />
-      <v-select
+        v-slot="{ id: fieldId }"
+      >
+        <v-select
+          :id="fieldId"
+          data-testid="facility-cutaway-role"
+          :model-value="pose.cutawayRole"
+          :items="cutawayRoles"
+          @update:model-value="setCutawayRole"
+        />
+      </FormField>
+      <FormField
         v-if="!selectedStructure"
         label="부착 대상"
-        data-testid="facility-attachment"
-        v-model="pose.attachedTo"
-        :items="attachmentTargets"
-      />
+        v-slot="{ id: fieldId }"
+      >
+        <v-select
+          :id="fieldId"
+          data-testid="facility-attachment"
+          v-model="pose.attachedTo"
+          :items="attachmentTargets"
+        />
+      </FormField>
       <div class="facility-fields">
         <label
           v-for="axis in ['x', 'y', 'z'] as const"
           :key="axis"
+          class="app-form-field"
         >
-          {{ axis.toUpperCase() }} mm
+          <span class="app-form-field-label">{{ axis.toUpperCase() }} mm</span>
           <v-text-field
             v-model.number="pose[axis]"
             type="number"
@@ -196,8 +200,8 @@ const cutawayRoles = [
           />
         </label>
       </div>
-      <label>
-        Z축 회전 °
+      <label class="app-form-field">
+        <span class="app-form-field-label">Z축 회전 °</span>
         <v-text-field
           v-model.number="pose.rotation"
           type="number"
@@ -208,13 +212,14 @@ const cutawayRoles = [
         <label
           v-for="{ axis, label } in sizeFields"
           :key="axis"
+          class="app-form-field"
         >
-          {{ label }} mm
+          <span class="app-form-field-label">{{ label }} mm</span>
           <v-text-field
             v-model.number="pose.size[axis]"
             type="number"
             min="0"
-            step="any"
+            step="1"
             required
             :data-testid="`instance-size-${axis}`"
           />
@@ -233,9 +238,11 @@ const cutawayRoles = [
       </small>
       <label
         v-if="wallPart"
-        class="d-flex flex-column mt-2"
+        class="app-form-field mt-2"
       >
-        <span data-testid="wall-transparency-value">벽 투명도 {{ wallTransparency }}%</span>
+        <span class="app-form-field-label">
+          <span data-testid="wall-transparency-value">벽 투명도 {{ wallTransparency }}%</span>
+        </span>
         <input
           class="wall-transparency-slider"
           type="range"
@@ -251,8 +258,8 @@ const cutawayRoles = [
         />
         <small>0% 완전 불투명 · 100% 완전 투명</small>
       </label>
-      <label>
-        연결 Node ID
+      <label class="app-form-field">
+        <span class="app-form-field-label">연결 Node ID</span>
         <v-text-field
           v-model="pose.nodeId"
           type="number"
@@ -265,8 +272,8 @@ const cutawayRoles = [
       >
         노드 위치로 맞춤
       </v-btn>
-      <label>
-        연결 Port ID
+      <label class="app-form-field">
+        <span class="app-form-field-label">연결 Port ID</span>
         <v-text-field
           v-model="pose.portId"
           list="facility-ports"
@@ -285,8 +292,8 @@ const cutawayRoles = [
       >
         포트 중심으로 연결
       </v-btn>
-      <label>
-        포트 캐리어 회전 °
+      <label class="app-form-field">
+        <span class="app-form-field-label">포트 캐리어 회전 °</span>
         <v-text-field
           v-model="pose.carrierRotation"
           type="number"

@@ -1,8 +1,8 @@
 /**
- * 파일명: glbImportPreview.ts
- * 설명: 등록할 GLB 모델을 팝업에서 회전하고 확대하는 미리보기 렌더러
- * 작성자: 이희원
- * 작성일자: 2026-11-24
+ ● 파일명: glbImportPreview.ts
+  ● 설명: 등록할 GLB 모델을 팝업에서 회전하고 확대하는 미리보기 렌더러
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'

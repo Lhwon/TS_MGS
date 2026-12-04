@@ -1,8 +1,8 @@
 <!--
- * 파일명: DrawingLayout.vue
- * 설명: 편집용 도면의 자르기와 표시 및 실제 폭을 선택적으로 조절하는 비모달 패널
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: DrawingLayout.vue
+  ● 설명: 편집용 도면의 자르기와 표시 및 실제 폭을 선택적으로 조절하는 비모달 패널
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
 -->
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
@@ -220,8 +220,8 @@ const save = () => {
     >
       {{ drawing.name }} · 드래그하여 사용할 영역 선택
     </p>
-    <label>
-      도면 표시 농도 {{ opacity }}%
+    <label class="app-form-field">
+      <span class="app-form-field-label">도면 표시 농도 {{ opacity }} %</span>
       <input
         v-model.number="opacity"
         type="range"
@@ -232,8 +232,8 @@ const save = () => {
     <details class="mt-3">
       <summary>위치와 실제 크기 직접 맞추기</summary>
       <div class="fields mt-2">
-        <label>
-          실제 가로 길이 mm
+        <label class="app-form-field">
+          <span class="app-form-field-label">실제 가로 길이 mm</span>
           <input
             v-model.number="width"
             type="number"
@@ -241,22 +241,22 @@ const save = () => {
             placeholder="모르면 임시 맞춤"
           />
         </label>
-        <label>
-          회전 °
+        <label class="app-form-field">
+          <span class="app-form-field-label">회전 °</span>
           <input
             v-model.number="rotation"
             type="number"
           />
         </label>
-        <label>
-          X
+        <label class="app-form-field">
+          <span class="app-form-field-label">X</span>
           <input
             v-model.number="x"
             type="number"
           />
         </label>
-        <label>
-          Y
+        <label class="app-form-field">
+          <span class="app-form-field-label">Y</span>
           <input
             v-model.number="y"
             type="number"

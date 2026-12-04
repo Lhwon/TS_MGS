@@ -1,8 +1,8 @@
 /**
- * 파일명: aes.ts
- * 설명: 원본 차량 외곽 표본과 경로 순서로 현재 및 다음 위치의 AES 충돌 데이터를 구성하는 생성
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: aes.ts
+  ● 설명: 원본 차량 외곽 표본과 경로 순서로 현재 및 다음 위치의 AES 충돌 데이터를 구성하는 생성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { serializeLegacy, type LegacySource } from '@/entities/map/model/legacyWriter.ts'
 import { type MapDocument } from '@/entities/map/model/map.ts'

@@ -883,10 +883,7 @@ const live = async () => {
 /** 격리된 실제 Electron 메인과 프리로드를 통한 대용량 추론 요청 검증 */
 const desktop = async () =>
   scenario('실제 ai:propose IPC 대용량 요청', async () => {
-    const { _electron } = require(
-      process.env.MGS_PLAYWRIGHT ??
-        'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-    )
+    const { _electron } = require('./playwright.cjs')
     const temporary = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'ts-mgs-agent-live-'))
     const env = { ...process.env }
     delete env.ELECTRON_RUN_AS_NODE

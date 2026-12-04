@@ -1,8 +1,8 @@
 /**
- * 파일명: curve.ts
- * 설명: 원본 MGS의 사분면 중심 계산과 분할각에 따른 커브 노드 생성
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: curve.ts
+  ● 설명: 원본 MGS의 사분면 중심 계산과 분할각에 따른 커브 노드 생성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import { MAX_NODES } from '@/entities/map/model/map.ts'

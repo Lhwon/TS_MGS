@@ -1,8 +1,8 @@
 /**
- * 파일명: routePlan.ts
- * 설명: 도면 기준선과 작업 순서로 주행 경로와 랙 포트를 만드는 설계 계산
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: routePlan.ts
+  ● 설명: 도면 기준선과 작업 순서로 주행 경로와 랙 포트를 만드는 설계 계산
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import { appendCurve } from '@/entities/map/model/curve.ts'
 import { emptyDocument, MAX_NODES, parseDocument, type MapNode } from '@/entities/map/model/map.ts'

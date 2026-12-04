@@ -1,20 +1,21 @@
 /**
- * 파일명: FacilityScene.ts
- * 설명: 기준 지도와 설비 모델 및 포트 선택과 변환 핸들을 관리하는 렌더러
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: FacilityScene.ts
+  ● 설명: 기준 지도와 설비 모델 및 포트 선택과 변환 핸들을 관리하는 렌더러
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { readSceneResource } from '@/entities/facility/api/sceneResources.ts'
 import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
 import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
 import * as THREE from 'three'
-import { createFacilityLights, facilityEmitterMaterial, GlbModelCache, prepareFacilityEmitter, validateLoadedFacilityBudget, type FacilityEmitter } from '@bem/map3d/glb'
+import { createFacilityLights, facilityEmitterMaterial, glbDoorOpenMatrix, GlbModelCache, prepareFacilityEmitter, validateLoadedFacilityBudget, type FacilityEmitter } from '@bem/map3d/glb'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { FloorReflection, applyFloorReflection } from './floorReflection'
 import type { FacilityAsset, FacilityDocument, FacilityInstance, FacilityPart, Point3 } from '@bem/map3d'
-import { carryAttachedInstance, facilityCutawayRole, resolveFacilityInstance } from '@bem/map3d'
+import { carryAttachedInstance, facilityCutawayRole, resolveFacilityInstance, wallLocalPoint, wallMountFrame, wallWorldPoint } from '@bem/map3d'
 import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
+import { wallEndPoints } from '@/entities/facility/model/buildingPlacement.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 import { DEFAULT_LAYERS, type Layers, mgsTheme } from '@/entities/map/model/view.ts'
@@ -31,8 +32,9 @@ import { createMinorGrid } from '@/widgets/facility-studio/lib/createMinorGrid.t
 import { snapMeasureHit } from '@/widgets/facility-studio/lib/measureSnap.ts'
 import { createDirectTransform } from '@/widgets/facility-studio/lib/directTransform.ts'
 import { createSelectionOutline } from '@/widgets/facility-studio/lib/selectionOutline.ts'
-import { defaultTransformSnap, snapToStep, type TransformSnapStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
+import { defaultTransformSnap, roundPosition, snapToStep, type TransformSnapStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
 import { canDrawFloorMarking, floorMarkingPointCount, type FloorMarkingDraft, type FloorPoint } from '@bem/map3d'
+import { resizeFacilitySelection, selectionResizeTargets } from '@/features/facility-editor/model/selectionResize.ts'
 
 type BuildingRole = 'wall' | 'ceiling'
 
@@ -64,6 +66,8 @@ export const createFacilityScene = (
     attachOpening(id: string | undefined, point: Point3, free: boolean): void
     mountWall(id: string, point: Point3, free: boolean, commit: boolean): WallMountPreview | undefined
     moveSelection(x: number, y: number): boolean
+    resizeSelection(anchor: Point3, factor: number): boolean
+    doorSwingAssets(ids: string[]): void
     measurePoint(point: Point3): void
     move(
       id: string,
@@ -134,6 +138,10 @@ export const createFacilityScene = (
   buildingGuide.name = 'facility-building-guide'
   buildingGuide.visible = false
   const selectionBounds = new THREE.Box3()
+  // 선택 구조물에 연결된 부착물을 포함하는 일괄 조절 범위
+  const groupBounds = new THREE.Box3()
+  const groupTransform = new THREE.Matrix4()
+  let resizeTargets: ReturnType<typeof selectionResizeTargets>
   const selectionProjections = new Map<string, { bounds: THREE.Box3; transform: THREE.Matrix4 }>()
   let selectionGeometryDirty = false
   const batchOutline = new THREE.LineSegments(
@@ -285,6 +293,8 @@ export const createFacilityScene = (
   wallPreview.visible = false
   let wallDraft: { start: FloorPoint; thickness: number } | undefined
   let wallPointer: Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey'> | undefined
+  // 확정된 직선 벽의 끝면 중심 좌표
+  let wallEnds: { id: string; point: Point3; height: number }[] = []
   const mountGhost = new THREE.Group()
   mountGhost.name = 'facility-wall-mount-preview'
   mountGhost.visible = false
@@ -352,6 +362,7 @@ export const createFacilityScene = (
     reference: FacilityInstance
     start: THREE.Vector3
     offset?: FloorPoint
+    snapped?: boolean
     pointer?: PointerEvent
   } | undefined
   let downWasSpace = false
@@ -441,7 +452,11 @@ export const createFacilityScene = (
       const activeSelection = selectedId && models.visible && !siteView && !outlinedStructures.has(selectedId)
         ? instanceBindings.get(selectedId) : undefined
       selectionOutline.render(activeSelection, camera)
-      directTransform.draw(canEditDirectly() && activeSelection ? selectionProjections.get(selectedId!) : undefined)
+      if (canResizeGroup()) {
+        directTransform.draw({ bounds: groupBounds, transform: groupTransform }, true)
+      } else {
+        directTransform.draw(canEditDirectly() && activeSelection ? selectionProjections.get(selectedId!) : undefined)
+      }
       drawMeasurementLabel()
       if (!siteView) {
         drawLabels()
@@ -604,6 +619,7 @@ export const createFacilityScene = (
   /** 형상 재구성이 필요한지 확인하고 벽의 개구부는 실제 치수가 달라질 때만 다시 생성 */
   const sameGeometry = (a: FacilityInstance, b: FacilityInstance) =>
     a.id === b.id &&
+    a.doorOpen === b.doorOpen &&
     a.wallOpacity === b.wallOpacity &&
     JSON.stringify(a.wallDoors) === JSON.stringify(b.wallDoors) &&
     (!a.wallDoors?.length ||
@@ -660,14 +676,21 @@ export const createFacilityScene = (
       const scale = new THREE.Matrix4().makeScale(x / 1000, y / 1000, z / 1000)
       const capacity = Math.max(4, 2 ** Math.ceil(Math.log2(instances.length)))
       emitter = prepareFacilityEmitter(asset, source, scale)
+      const hasOpenDoor = instances.some(({ doorOpen }) => doorOpen)
       source.traverse((part) => {
         if (!(part instanceof THREE.Mesh)) return
         const local = scale.clone().multiply(part.matrixWorld)
+        // 같은 원본을 사용하는 배치마다 문짝의 열림 상태를 독립적으로 렌더링
+        const opened = hasOpenDoor
+          ? scale.clone().multiply(glbDoorOpenMatrix(part)) : local
         const material = facilityEmitterMaterial(part, emitter)
         const mesh = new THREE.InstancedMesh(part.geometry, material, capacity)
         mesh.count = instances.length
         mesh.userData.sharedGlb = material === part.material
-        register(mesh, instances.map((instance) => ({ instance, local })))
+        register(mesh, instances.map((instance) => ({
+          instance,
+          local: instance.doorOpen ? opened : local,
+        })))
       })
     } else {
       const groups = new Map<string, { instance: FacilityInstance; part: FacilityPart; surface: ReturnType<typeof surfaceForPart> }[]>()
@@ -729,6 +752,7 @@ export const createFacilityScene = (
       if (!instances) return []
       const previous = batches.get(asset.id)
       const canAppend = !!previous?.source && previous.instances.length < instances.length &&
+        !instances.some(({ doorOpen }) => doorOpen) &&
         (previous.meshes[0]?.instanceMatrix.count ?? 0) >= instances.length
       const rebuild = previous?.asset !== asset ||
         (previous.instances.length !== instances.length && !canAppend) ||
@@ -784,6 +808,10 @@ export const createFacilityScene = (
     if (generation !== documentGeneration) return
 
     const { instancesByAsset, sources, changes } = plan
+    // 현재 배치된 GLB 중 경첩과 문짝을 확인한 모델 식별자 전달
+    events.doorSwingAssets(
+      [...sources].filter(([, source]) => source.userData.doorSwing === true).map(([id]) => id),
+    )
     const rebuilt = new Set(changes.filter((change) => change.rebuild).map(({ asset }) => asset.id))
     for (const [id, batch] of batches) {
       if (instancesByAsset.has(id) && !rebuilt.has(id))
@@ -805,6 +833,16 @@ export const createFacilityScene = (
 
     const libraryChanged = facilityDocument?.assets !== document.assets
     facilityDocument = document
+    wallEnds = changes.flatMap(({ asset, instances }) => {
+      if (!wallBody(asset)) return []
+      return instances.flatMap((instance) => {
+        if (facilityCutawayRole(instance, asset) !== 'wall') return []
+        const frame = wallMountFrame(resolveFacilityInstance(instance, ports), asset)
+        return frame
+          ? wallEndPoints(frame).map((point) => ({ id: instance.id, point, height: frame.height }))
+          : []
+      })
+    })
     models.visible = true
     floorSurfaces.setAreas(document.floors)
     floorSurfaces.setMarkings(document.floorMarkings)
@@ -1013,6 +1051,11 @@ export const createFacilityScene = (
   const updateSelectionBounds = () => {
     selectionGeometryDirty = false
     selectionBounds.makeEmpty()
+    groupBounds.makeEmpty()
+    for (const { id } of resizeTargets?.targets ?? []) {
+      const bounds = instanceBounds.get(id)
+      if (bounds && !outlinedStructures.has(id)) groupBounds.union(bounds)
+    }
     const points: number[] = []
     const footprintPoints: number[] = []
     const point = new THREE.Vector3()
@@ -1080,6 +1123,15 @@ export const createFacilityScene = (
   const canEditDirectly = () =>
     !!selectedId && !openingModels.has(selectedId) && !outlinedStructures.has(selectedId) && models.visible && !siteView && !spacePan.active() && toolMode === 'select'
 
+  /**
+   * 다중 선택 크기 조절 핸들과 기하 미리보기를 표시할 수 있는지 확인
+   *
+   * @returns 선택 객체와 편집 도구가 현재 화면에서 직접 조작 가능한 상태
+   */
+  const canResizeGroup = () =>
+    !!resizeTargets && !groupBounds.isEmpty() && models.visible && !siteView && !spacePan.active() &&
+    toolMode === 'select' && !selectedIds.some((id) => outlinedStructures.has(id))
+
   /** 저장에 쓰는 상대 변환을 드래그 미리보기에도 적용 */
   const previewPose = (before: FacilityInstance, after: FacilityInstance, skip?: Set<string>) => {
     previewed.add(before.id)
@@ -1094,14 +1146,102 @@ export const createFacilityScene = (
     }
   }
 
+  /**
+   * 같은 높이에서 가까운 끝점 중 화면상 거리가 가장 짧은 접합점 조회
+   *
+   * @param points 벽 또는 포인터의 스냅 기준 좌표
+   * @param exclude 편집 중인 벽의 식별자
+   * @param accepts 축과 길이 제약을 만족하는 대상점의 검증
+   * @param matchHeight 배치 도구에서 끝면의 수직선을 스냅 대상으로 사용할지 여부
+   * @returns 스냅 기준점 및 대상 벽의 끝점
+   */
+  const nearestWallEnd = (
+    points: Point3[],
+    exclude?: string,
+    accepts?: (point: Point3) => boolean,
+    matchHeight = false,
+  ) => {
+    if (!wallEnds.length || !models.visible) return
+    const { clientWidth, clientHeight } = renderer.domElement
+    const projected = new THREE.Vector3()
+    const projectedTop = new THREE.Vector3()
+    let nearest: { from: Point3; to: Point3 } | undefined
+    let distance = 16
+
+    for (const from of points) {
+      const screen = new THREE.Vector3(from.x, from.y, from.z).multiplyScalar(0.001).project(camera)
+      for (const { id, point: to, height } of wallEnds) {
+        const planDistance = Math.hypot(from.x - to.x, from.y - to.y)
+        if (
+          id === exclude || outlinedStructures.has(id) || Math.abs(from.z - to.z) > 1 ||
+          (!matchHeight && planDistance > 650) || (accepts && !accepts(to))
+        ) continue
+
+        projected.set(to.x, to.y, to.z).multiplyScalar(0.001).project(camera)
+        if (projected.z < -1 || projected.z > 1) continue
+        let dx = (screen.x - projected.x) * clientWidth / 2
+        let dy = (screen.y - projected.y) * clientHeight / 2
+        if (matchHeight) {
+          // 기울어진 카메라에서는 벽 끝의 바닥부터 상단까지 포인터를 맞춤
+          projectedTop.set(to.x, to.y, to.z + height).multiplyScalar(0.001).project(camera)
+          const edgeX = (projectedTop.x - projected.x) * clientWidth / 2
+          const edgeY = (projectedTop.y - projected.y) * clientHeight / 2
+          const lengthSquared = edgeX ** 2 + edgeY ** 2
+          if (lengthSquared > 1 && projectedTop.z >= -1 && projectedTop.z <= 1) {
+            const ratio = THREE.MathUtils.clamp((dx * edgeX + dy * edgeY) / lengthSquared, 0, 1)
+            dx -= edgeX * ratio
+            dy -= edgeY * ratio
+          } else if (planDistance > 650) continue
+        }
+        const pixels = Math.hypot(dx, dy)
+        if (pixels >= distance) continue
+        distance = pixels
+        nearest = { from, to }
+      }
+    }
+    return nearest
+  }
+
   const directTransform = createDirectTransform(host, camera, {
     target: () => {
       if (!canEditDirectly()) return
       const instance = facilityDocument?.instances.find((item) => item.id === selectedId)
       return instance && resolveFacilityInstance(instance, mapDocument?.ports ?? [])
     },
+    group: () => {
+      if (!canResizeGroup() || !resizeTargets) return
+      const { targets, minimum, maximum } = resizeTargets
+      return { instances: targets.map((instance) => resolveFacilityInstance(instance, drawnPorts)), minimum, maximum }
+    },
     scaleLimits,
     snapStep: () => snapStep,
+    snapLength: (instance, pose, positive) => {
+      const asset = facilityDocument?.assets.find(({ id }) => id === instance.assetId)
+      const original = wallMountFrame(instance, asset)
+      const draft = wallMountFrame({ ...instance, ...pose }, asset)
+      if (!original || !draft || facilityCutawayRole(instance, asset) !== 'wall') return pose
+      const direction = positive ? 1 : -1
+      const fixedX = original.center.x - direction * original.width / 2
+      const previousScale = instance.scale?.x ?? 1
+      const baseWidth = original.width / previousScale
+      const limits = scaleLimits(instance)
+
+      // 길이 축을 벗어나거나 기존 개구부를 침범하는 대상점 제외
+      const target = nearestWallEnd([wallEndPoints(draft)[positive ? 1 : 0]], instance.id, (point) => {
+        const local = wallLocalPoint(instance, point)
+        const scale = direction * (local.x - fixedX) / baseWidth
+        return Math.abs(local.y - original.center.y) <= 1 &&
+          scale >= limits.minimum.x && scale <= limits.maximum.x
+      })
+      if (!target) return pose
+
+      const scale = direction * (wallLocalPoint(instance, target.to).x - fixedX) / baseWidth
+      return {
+        ...pose,
+        position: wallWorldPoint(instance, { x: fixedX * (1 - scale / previousScale), y: 0, z: 0 }),
+        scale: { ...pose.scale, x: scale },
+      }
+    },
     update: (instance, pose, commit) => {
       if (commit) {
         if (!events.move(instance.id, pose.position, pose.rotation, pose.scale))
@@ -1113,6 +1253,20 @@ export const createFacilityScene = (
     },
     restore: (instance) => {
       previewPose(instance, instance)
+      requestRender()
+    },
+    resizeGroup: (group, anchor, factor, commit) => {
+      // 확정된 변형은 저장소의 검증과 실행 취소 이력으로 전달
+      if (commit && factor !== 1 && events.resizeSelection(anchor, factor)) return
+
+      // 취소와 검증 실패 시 원본 배치로 복원하고 드래그 중에는 동일 계산으로 미리보기
+      const instances = commit || factor === 1
+        ? group.instances : resizeFacilitySelection(group.instances, anchor, factor)
+      for (const instance of instances) {
+        previewed.add(instance.id)
+        updateMatrices({ ...instance, portOffset: undefined })
+      }
+      selectionGeometryDirty = true
       requestRender()
     },
   })
@@ -1157,6 +1311,8 @@ export const createFacilityScene = (
     }
     selectedIds = ids
     selectedId = ids.length === 1 ? ids[0]! : null
+    // 변경된 문서와 선택을 기준으로 일괄 조절 대상과 배율 범위 갱신
+    resizeTargets = facilityDocument && selectionResizeTargets(facilityDocument.instances, facilityDocument.assets, ids)
     updateLightGuide()
     selectionProjections.clear()
     const selectedSet = new Set(ids)
@@ -1467,22 +1623,39 @@ export const createFacilityScene = (
     const x = position.x + (hit.x - drag.start.x) * 1000
     const y = position.y + (hit.y - drag.start.y) * 1000
     drag.offset = {
-      x: (free ? x : snapToStep(x, snapStep)) - position.x,
-      y: (free ? y : snapToStep(y, snapStep)) - position.y,
+      x: snapToStep(x, free ? 1 : snapStep) - position.x,
+      y: snapToStep(y, free ? 1 : snapStep) - position.y,
+    }
+    drag.snapped = false
+    if (!free && drag.instances.length === 1) {
+      const asset = facilityDocument?.assets.find(({ id }) => id === drag.reference.assetId)
+      const wall = wallMountFrame({ ...drag.reference, position: { ...position, x, y } }, asset)
+      const match = wall && facilityCutawayRole(drag.reference, asset) === 'wall'
+        ? nearestWallEnd(wallEndPoints(wall), drag.reference.id) : undefined
+      if (match) {
+        drag.offset = {
+          x: x - position.x + match.to.x - match.from.x,
+          y: y - position.y + match.to.y - match.from.y,
+        }
+        drag.snapped = true
+      }
     }
     if (!preview) return
     const active = new Set(drag.instances.map(({ id }) => id))
     for (const instance of drag.instances) {
-      previewPose(instance, { ...instance, position: offsetPosition(instance, drag.offset), portOffset: undefined }, active)
+      previewPose(instance, { ...instance, position: offsetPosition(instance, drag.offset, drag.snapped), portOffset: undefined }, active)
     }
     requestRender()
   }
 
-  const offsetPosition = (instance: FacilityInstance, offset: FloorPoint): Point3 => ({
-    x: instance.position.x + offset.x,
-    y: instance.position.y + offset.y,
-    z: instance.position.z,
-  })
+  const offsetPosition = (instance: FacilityInstance, offset: FloorPoint, exact = false): Point3 => {
+    const position = {
+      x: instance.position.x + offset.x,
+      y: instance.position.y + offset.y,
+      z: instance.position.z,
+    }
+    return exact ? position : roundPosition(position)
+  }
 
   /** 포인터 위치에 맞춰 드래그와 측정 및 영역 선택의 미리보기 갱신 */
   const pointerMove = (e: PointerEvent) => {
@@ -1495,7 +1668,7 @@ export const createFacilityScene = (
       measurementPointer = e.buttons ? undefined : e
       requestRender()
     }
-    if (toolMode === 'wall' && wallDraft && !siteView) {
+    if (toolMode === 'wall' && !siteView) {
       wallPointer = e.buttons ? undefined : e
       requestRender()
     }
@@ -1613,32 +1786,54 @@ export const createFacilityScene = (
     return free ? { x, y } : { x: snapToStep(x, snapStep), y: snapToStep(y, snapStep) }
   }
 
-  /** 미리보기와 확정에서 같은 바닥 좌표와 Shift 축 맞춤 사용 */
+  /** 미리보기 및 확정의 벽 끝점과 Shift 축 맞춤 및 격자 좌표 계산 */
   const pickWallPoint = (alignAxis: boolean, free: boolean) => {
-    const point = pickFloorPlacement(free)
-    if (!point || !alignAxis || !wallDraft) return point
-    const { start } = wallDraft
-    if (Math.abs(point.x - start.x) >= Math.abs(point.y - start.y)) point.y = start.y
-    else point.x = start.x
+    const point = pickFloorPlacement(true)
+    if (!point) return
+    const start = wallDraft?.start
+    const axis = alignAxis && start
+      ? Math.abs(point.x - start.x) >= Math.abs(point.y - start.y) ? 'y' : 'x'
+      : undefined
+
+    if (!free) {
+      const match = nearestWallEnd(
+        [{ ...point, z: 0 }],
+        undefined,
+        (target) => !start || (Math.hypot(target.x - start.x, target.y - start.y) >= 10 &&
+          (!axis || Math.abs(target[axis] - start[axis]) < 1e-5)),
+        true,
+      )
+      if (match) return match.to
+      point.x = snapToStep(point.x, snapStep)
+      point.y = snapToStep(point.y, snapStep)
+    }
+    if (axis && start) point[axis] = start[axis]
     return point
   }
 
   /** 시작점과 포인터 사이의 벽 두께와 방향을 임시 바닥 영역으로 표시 */
   const updateWallPreview = () => {
     const draft = wallDraft
-    wallPreview.visible = toolMode === 'wall' && !siteView && !!draft
-    if (!wallPreview.visible || !draft) return
+    wallPreview.visible = false
+    if (toolMode !== 'wall' || siteView) return
 
-    const { start, thickness } = draft
-    let end = start
+    let end: FloorPoint | undefined = draft?.start
+    let snappedStart: FloorPoint | undefined
     if (wallPointer && !spacePan.active()) {
       camera.updateMatrixWorld()
       setPointerRay(wallPointer)
-      end = pickWallPoint(wallPointer.shiftKey, wallPointer.altKey) ?? start
+      const point = pickWallPoint(wallPointer.shiftKey, wallPointer.altKey)
+      end = point ?? end
+      if (point && 'z' in point) snappedStart = point
     }
+    const start = draft?.start ?? snappedStart
+    if (!start || !end) return
+
+    wallPreview.visible = true
     const dx = end.x - start.x
     const dy = end.y - start.y
     const length = Math.hypot(dx, dy)
+    const thickness = draft?.thickness ?? 160
     const width = Number.isFinite(thickness) && thickness > 0 ? thickness : 10
     wallPreview.position.set((start.x + end.x) / 2000, (start.y + end.y) / 2000, 0.02)
     wallPreview.rotation.z = Math.atan2(dy, dx)
@@ -1827,7 +2022,7 @@ export const createFacilityScene = (
       }
       const changed = (offset.x !== 0 || offset.y !== 0) && (instances.length > 1
         ? events.moveSelection(offset.x, offset.y)
-        : events.move(reference.id, offsetPosition(reference, offset), reference.rotation, reference.scale ?? { x: 1, y: 1, z: 1 }))
+        : events.move(reference.id, offsetPosition(reference, offset, drag.snapped), reference.rotation, reference.scale ?? { x: 1, y: 1, z: 1 }))
       if (!changed) for (const instance of instances) previewPose(instance, instance)
       requestRender()
       return

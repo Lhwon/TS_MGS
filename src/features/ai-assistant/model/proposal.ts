@@ -1,8 +1,8 @@
 /**
- * 파일명: proposal.ts
- * 설명: 지도 점검과 제한된 AI 문맥 및 구조화된 편집 제안 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: proposal.ts
+  ● 설명: 지도 점검과 제한된 AI 문맥 및 구조화된 편집 제안 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import type { FacilityDocument } from '@bem/map3d'

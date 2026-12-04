@@ -4,11 +4,11 @@ const THREE = require('three')
 const { loadSource } = require('./load-source.cjs')
 const { decodeEmbeddedGlb } = loadSource('packages/map3d/index.ts')
 const catalog = JSON.parse(
-  fs.readFileSync('src/entities/facility/ceram-mp5.equipment.json', 'utf8'),
+  fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'),
 )
 /** 생성 모델의 실제 바이너리와 형상 및 재질 계약 조회 */
 const model = (id) => {
-  const asset = catalog.assets.find((item) => item.id === `ceram-mp5-${id}`)
+  const asset = catalog.assets.find((item) => item.id === `builtin-${id}`)
   const buffer = Buffer.from(decodeEmbeddedGlb(asset.glb.data))
   const length = buffer.readUInt32LE(12)
   const data = JSON.parse(buffer.subarray(20, 20 + length).toString())
@@ -58,7 +58,7 @@ for (const item of [single, stack]) {
   assert.ok(Math.abs(size.y * 1000 - item.asset.glb.size.z) < 0.01)
   assert.deepEqual(
     item.buffer,
-    fs.readFileSync(`public/models/ceram-mp5/${item.asset.glb.sourceName}`),
+    fs.readFileSync(`public/models/default-equipment/${item.asset.glb.sourceName}`),
   )
   assert.equal(item.data.images.length, 1)
   const view = item.data.bufferViews[item.data.images[0].bufferView]

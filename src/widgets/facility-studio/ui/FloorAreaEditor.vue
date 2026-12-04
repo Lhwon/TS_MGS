@@ -1,10 +1,11 @@
 <!--
- * 파일명: FloorAreaEditor.vue
- * 설명: 작업자가 바닥 영역의 재질과 패턴 및 중첩 순서를 편집하는 속성 패널
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: FloorAreaEditor.vue
+  ● 설명: 작업자가 바닥 영역의 재질과 패턴 및 중첩 순서를 편집하는 속성 패널
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { floorMaterials, resolveFloorFinish, type FloorArea, type FloorFinish, type FloorMaterial, type SceneResource } from '@bem/map3d'
 import { readSceneResource, registerFloorTexture } from '@/entities/facility/api/sceneResources.ts'
@@ -38,7 +39,9 @@ const form = reactive({
   repeatMm: 1000,
   rotation: 0,
 })
+
 const index = computed(() => props.areas.findIndex((area) => area.id === props.selected?.id))
+
 /** 바닥별 광택 편집 초안과 고급 코팅 항목 구성 */
 const finish = reactive(resolveFloorFinish({ material: 'concrete' }))
 const advancedFinishFields: { key: keyof FloorFinish; label: string; max: number }[] = [
@@ -47,9 +50,8 @@ const advancedFinishFields: { key: keyof FloorFinish; label: string; max: number
   { key: 'clearcoatRoughness', label: '코팅 거칠기', max: 1 },
   { key: 'envMapIntensity', label: '환경 반사 강도', max: 3 },
 ]
-watch(
-  () => props.selected,
-  (area) => {
+
+watch(() => props.selected, (area) => {
     if (!area) return
     const { name, material, color, repeatMm, rotation } = area
     Object.assign(form, { name, material, color, repeatMm, rotation })
@@ -147,23 +149,29 @@ watch(texture, async (reference, _, cleanup) => {
       바닥 영역
       <small data-testid="floor-count">{{ areas.length }}</small>
     </h2>
-    <select
+    <FormField
+      label="편집할 바닥 영역"
       class="w-100 mb-3"
-      aria-label="편집할 바닥 영역"
-      data-testid="floor-select"
-      :value="selected?.id ?? ''"
-      :disabled="locked"
-      @change="emit('select', ($event.target as HTMLSelectElement).value)"
+      v-slot="{ id: fieldId }"
     >
-      <option value="">편집할 바닥 선택</option>
-      <option
-        v-for="area in [...areas].reverse()"
-        :key="area.id"
-        :value="area.id"
+      <select
+        :id="fieldId"
+        aria-label="편집할 바닥 영역"
+        data-testid="floor-select"
+        :value="selected?.id ?? ''"
+        :disabled="locked"
+        @change="emit('select', ($event.target as HTMLSelectElement).value)"
       >
-        {{ area.name }}
-      </option>
-    </select>
+        <option value="">편집할 바닥 선택</option>
+        <option
+          v-for="area in [...areas].reverse()"
+          :key="area.id"
+          :value="area.id"
+        >
+          {{ area.name }}
+        </option>
+      </select>
+    </FormField>
     <form
       v-if="selected"
       class="d-flex flex-column ga-2 mb-3"
@@ -175,18 +183,32 @@ watch(texture, async (reference, _, cleanup) => {
       <v-btn type="button" text="바닥 파일 등록" data-testid="floor-file-register" :disabled="locked" :loading="importing" @click="fileInput?.click()" />
       <small>이미지: PNG · JPG · WEBP · BMP · GIF · AVIF, 최대 12MB</small>
       <small>이미지는 최대 4096px의 정적 WebP로 저장, GLB는 별도 바닥 모델로 배치</small>
-      <label v-if="registeredImages.length" class="d-flex flex-column ga-1">
-        등록된 바닥 이미지
-        <select data-testid="floor-texture" :value="texture?.hash ?? ''" :disabled="locked" @change="selectImage">
+      <label
+        v-if="registeredImages.length"
+        class="app-form-field ga-1"
+      >
+        <span class="app-form-field-label">등록된 바닥 이미지</span>
+        <select
+          data-testid="floor-texture"
+          :value="texture?.hash ?? ''"
+          :disabled="locked"
+          @change="selectImage"
+        >
           <option value="">기본 재질 패턴</option>
-          <option v-for="image in registeredImages" :key="image.texture.hash" :value="image.texture.hash">{{ image.name }}</option>
+          <option
+            v-for="image in registeredImages"
+            :key="image.texture.hash"
+            :value="image.texture.hash"
+          >
+            {{ image.name }}
+          </option>
         </select>
       </label>
       <img v-if="previewUrl" :src="previewUrl" alt="등록한 바닥 이미지 미리보기" class="floor-texture-preview" />
       <small v-if="textureName" class="text-truncate" :title="textureName" data-testid="floor-texture-name">{{ textureName }}</small>
       <p v-if="importError" role="alert">{{ importError }}</p>
-      <label>
-        영역 이름
+      <label class="app-form-field">
+        <span class="app-form-field-label">영역 이름</span>
         <v-text-field
           v-model="form.name"
           data-testid="floor-name"
@@ -195,8 +217,8 @@ watch(texture, async (reference, _, cleanup) => {
           :disabled="busy"
         />
       </label>
-      <label class="d-flex flex-column ga-1">
-        표면 마감
+      <label class="app-form-field ga-1">
+        <span class="app-form-field-label">표면 마감</span>
         <select
           :value="form.material"
           data-testid="floor-material"
@@ -212,8 +234,8 @@ watch(texture, async (reference, _, cleanup) => {
           </option>
         </select>
       </label>
-      <label class="d-flex align-center justify-space-between">
-        색상
+      <label class="app-form-field">
+        <span class="app-form-field-label">색상</span>
         <input
           v-model="form.color"
           type="color"
@@ -221,8 +243,8 @@ watch(texture, async (reference, _, cleanup) => {
         />
       </label>
       <div class="d-flex ga-2">
-        <label class="flex-1-1">
-          패턴 간격 (mm)
+        <label class="app-form-field flex-1-1">
+          <span class="app-form-field-label">패턴 간격 (mm)</span>
           <v-text-field
             v-model.number="form.repeatMm"
             data-testid="floor-repeat"
@@ -234,8 +256,8 @@ watch(texture, async (reference, _, cleanup) => {
             :disabled="busy"
           />
         </label>
-        <label class="flex-1-1">
-          패턴 방향 (°)
+        <label class="app-form-field flex-1-1">
+          <span class="app-form-field-label">패턴 방향 (°)</span>
           <v-text-field
             v-model.number="form.rotation"
             data-testid="floor-rotation"
@@ -251,25 +273,67 @@ watch(texture, async (reference, _, cleanup) => {
       <!-- 영역별 광택과 관제 객체 반사를 조절하는 저장 설정 구성 -->
       <fieldset class="floor-finish-fields" :disabled="locked" data-testid="floor-finish">
         <legend>광택과 반사</legend>
-        <label>광택 {{ Math.round((1 - finish.roughness) * 100) }}%
-          <input type="range" :value="Math.round((1 - finish.roughness) * 100)" min="0" max="100" step="1"
-            aria-label="바닥 광택" data-testid="floor-gloss"
-            @input="finish.roughness = 1 - Number(($event.target as HTMLInputElement).value) / 100" />
+        <label class="app-form-field">
+          <span class="app-form-field-label">광택 {{ Math.round((1 - finish.roughness) * 100) }} %</span>
+          <input
+            type="range"
+            :value="Math.round((1 - finish.roughness) * 100)"
+            min="0"
+            max="100"
+            step="1"
+            aria-label="바닥 광택"
+            data-testid="floor-gloss"
+            @input="finish.roughness = 1 - Number(($event.target as HTMLInputElement).value) / 100"
+          />
         </label>
-        <label>객체 반사 강도 {{ Math.round(finish.reflectionStrength * 100) }}%
-          <input v-model.number="finish.reflectionStrength" type="range" min="0" max="1" step="0.01"
-            aria-label="객체 반사 강도" data-testid="floor-reflection-strength" />
+        <label class="app-form-field">
+          <span class="app-form-field-label">
+            객체 반사 강도 {{ Math.round(finish.reflectionStrength * 100) }} %
+          </span>
+          <input
+            v-model.number="finish.reflectionStrength"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            aria-label="객체 반사 강도"
+            data-testid="floor-reflection-strength"
+          />
         </label>
-        <label>객체 반사 흐림 {{ Math.round(finish.reflectionBlur * 100) }}%
-          <input v-model.number="finish.reflectionBlur" type="range" min="0" max="1" step="0.01"
-            aria-label="객체 반사 흐림" data-testid="floor-reflection-blur" />
+        <label class="app-form-field">
+          <span class="app-form-field-label">
+            객체 반사 흐림 {{ Math.round(finish.reflectionBlur * 100) }} %
+          </span>
+          <input
+            v-model.number="finish.reflectionBlur"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            aria-label="객체 반사 흐림"
+            data-testid="floor-reflection-blur"
+          />
         </label>
         <small>적용 후 편집 화면에서 확인 · 3D 설계를 저장하고 TS_UI에서 다시 불러오면 동일 설정 반영</small>
         <details>
           <summary>고급 코팅 설정</summary>
-          <label v-for="field in advancedFinishFields" :key="field.key">{{ field.label }} {{ Math.round(finish[field.key] * 100) }}%
-            <input v-model.number="finish[field.key]" type="range" min="0" :max="field.max" step="0.01"
-              :aria-label="field.label" :data-testid="`floor-${field.key}`" />
+          <label
+            v-for="field in advancedFinishFields"
+            :key="field.key"
+            class="app-form-field"
+          >
+            <span class="app-form-field-label">
+              {{ field.label }} {{ Math.round(finish[field.key] * 100) }} %
+            </span>
+            <input
+              v-model.number="finish[field.key]"
+              type="range"
+              min="0"
+              :max="field.max"
+              step="0.01"
+              :aria-label="field.label"
+              :data-testid="`floor-${field.key}`"
+            />
           </label>
         </details>
         <v-btn type="button" text="재질 기본 광택 복원" data-testid="floor-finish-reset"

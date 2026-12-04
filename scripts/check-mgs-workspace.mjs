@@ -1,8 +1,8 @@
 /**
- * 파일명: check-mgs-workspace.mjs
- * 설명: 기존 MGS 작업 영역의 구성과 작은 화면 배치 및 지도 도구 이관 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: check-mgs-workspace.mjs
+  ● 설명: 기존 MGS 작업 영역의 구성과 작은 화면 배치 및 지도 도구 이관 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -12,10 +12,7 @@ import path from 'node:path'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const { readProjectBayFilter, saveProjectBayFilter } = require('../electron/map-files.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'mgs-workspace-'))

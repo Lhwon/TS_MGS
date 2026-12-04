@@ -1,8 +1,8 @@
 /**
- * 파일명: vite.config.ts
- * 설명: 화면 컴파일과 개발 도구 및 상대 자산 경로를 구성하는 빌드 설정
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: vite.config.ts
+  ● 설명: 화면 컴파일과 개발 도구 및 상대 자산 경로를 구성하는 빌드 설정
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import { createRequire } from 'node:module'
 import type { Plugin } from 'vite'

@@ -1,8 +1,8 @@
 /**
- * 파일명: portSettings.ts
- * 설명: 원본 Ver 스물다섯 포트 저장 명세에서 확인한 운행 속성의 열 위치와 표시 이름
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: portSettings.ts
+  ● 설명: 원본 Ver 스물다섯 포트 저장 명세에서 확인한 운행 속성의 열 위치와 표시 이름
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 export const PORT_RESERVATIONS = [
   { key: 'startBuffer', label: 'Start Buffer Port UID' },

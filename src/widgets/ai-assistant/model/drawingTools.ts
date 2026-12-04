@@ -1,8 +1,8 @@
 /**
- * 파일명: drawingTools.ts
- * 설명: 에이전트가 선택한 도면 편집을 기존 지도 기능으로 실행하는 도구
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: drawingTools.ts
+  ● 설명: 에이전트가 선택한 도면 편집을 기존 지도 기능으로 실행하는 도구
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import type { Ref } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'

@@ -1,8 +1,8 @@
 /**
- * 파일명: assistant-tools.cjs
- * 설명: 대화 중 필요한 기능만 선택할 수 있는 지도 에이전트 도구 계약
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: assistant-tools.cjs
+  ● 설명: 대화 중 필요한 기능만 선택할 수 있는 지도 에이전트 도구 계약
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const { readFileSync } = require('node:fs')
 const path = require('node:path')

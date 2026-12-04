@@ -12,7 +12,7 @@ import ts from 'typescript'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const directory = path.resolve('public/models/pallets')
 const review = await fs.mkdtemp(path.join(os.tmpdir(), 'mgs-pallet-review-'))
 const validatorSource = await fs.readFile('packages/map3d/glbData.ts', 'utf8')

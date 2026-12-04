@@ -1,8 +1,8 @@
 /**
- * 파일명: check-fsd.mjs
- * 설명: 프로젝트 레이어 방향과 순환 참조를 확인하는 의존성 검사
- * 작성자: 이희원
- * 작성일자: 2026-10-20
+ ● 파일명: check-fsd.mjs
+  ● 설명: 프로젝트 레이어 방향과 순환 참조를 확인하는 의존성 검사
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-20
  */
 import { access, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'

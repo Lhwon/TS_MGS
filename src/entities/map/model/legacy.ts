@@ -1,8 +1,8 @@
 /**
- * 파일명: legacy.ts
- * 설명: 원본 지도 레코드의 원본 토폴로지 해석과 참조 정보 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: legacy.ts
+  ● 설명: 원본 지도 레코드의 원본 토폴로지 해석과 참조 정보 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
 import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'

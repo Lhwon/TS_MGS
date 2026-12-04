@@ -1,16 +1,18 @@
 <!--
 /**
- * 파일명: EditorToolbar.vue
- * 설명: 편집 도구와 실행 이력 및 지도 시점을 선택하는 도구 모음
- * 작성자: 이희원
- * 작성일자: 2026-10-20
+ ● 파일명: EditorToolbar.vue
+  ● 설명: 편집 도구와 실행 이력 및 지도 시점을 선택하는 도구 모음
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-20
  */
 -->
 <script setup lang="ts">
-import { useEditor } from '@/features/map-editor/model/editor.ts'
-import type { Tool } from '@/features/map-editor/model/editor.ts'
+import { useEditor, type Tool } from '@/features/map-editor/model/editor.ts'
+
 defineEmits<{ fit: [] }>()
+
 const editor = useEditor()
+
 const tools: {
   id: Tool
   icon: string
@@ -22,6 +24,7 @@ const tools: {
   { id: 'connect', icon: 'connect', name: '연결', key: 'C' },
 ]
 </script>
+
 <template>
   <div
     class="editor-toolbar d-flex align-center flex-shrink-0"
@@ -63,17 +66,18 @@ const tools: {
         :disabled="!editor.canRedo"
         data-testid="redo"
         @click="editor.redo"
-         icon="mgs:redo"
-         style="--mgs-icon-size: 17px"
-       /><v-btn
+        icon="mgs:redo"
+        style="--mgs-icon-size: 17px"
+      />
+      <v-btn
         class="icon-button delete-tool pa-0 flex-shrink-0"
         aria-label="선택 노드 삭제"
         title="선택 노드 삭제 (Delete)"
         :disabled="editor.selectedId === null || editor.readOnly"
         @click="editor.removeSelected"
-         icon="mgs:trash"
-         style="--mgs-icon-size: 17px"
-       />
+        icon="mgs:trash"
+        style="--mgs-icon-size: 17px"
+      />
     </div>
     <v-btn
       class="ml-auto"

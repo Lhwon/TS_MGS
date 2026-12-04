@@ -11,7 +11,7 @@ import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'mgs-light-angles-'))
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },

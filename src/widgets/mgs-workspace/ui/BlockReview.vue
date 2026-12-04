@@ -1,10 +1,12 @@
 <!--
- * 파일명: BlockReview.vue
- * 설명: 원본 Block과 Blocking 검토 자료의 조회 및 지도 노드 표시
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: BlockReview.vue
+  ● 설명: 원본 Block과 Blocking 검토 자료의 조회 및 지도 노드 표시
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { MAX_FILE_BYTES } from '@/entities/map/model/map.ts'
 import { readBlockReview, type BlockReviewType } from '@/features/map-editor/model/blockReview.ts'
@@ -105,49 +107,62 @@ const showOnMap = () => {
 </script>
 
 <template>
-  <v-dialog v-model="open" max-width="990">
-    <v-card class="pa-4" data-testid="mgs-block-review">
-      <div class="popup-drag-handle d-flex align-center justify-space-between ga-2">
-        <strong>{{ type === 'blk' ? 'Verify Blocking Data' : 'Verify Block Data' }}</strong>
-        <v-btn size="small" @click="type = null">Close</v-btn>
+  <AppDialog
+    v-model="open"
+    :title="type === 'blk' ? 'Verify Blocking Data' : 'Verify Block Data'"
+    max-width="990"
+    card-test-id="mgs-block-review"
+    apply-label="Draw"
+    :apply-disabled="!validSelection.length"
+    @apply="showOnMap"
+  >
+    <div class="review-toolbar d-flex align-center flex-wrap ga-2 my-3">
+      <v-btn size="small" :loading="loading" @click="fileInput?.click()">
+        {{ type === 'blk' ? 'BLK Open' : 'FMD Open' }}
+      </v-btn>
+      <input ref="fileInput" class="d-none" type="file" :accept="'.' + type" @change="openReviewFile" />
+      <span class="text-caption">{{ fileName || '원본 DATA 파일을 선택하세요' }}</span>
+      <FormField
+        v-if="review"
+        label="Block 검색"
+        v-slot="{ id: fieldId }"
+      >
+        <input
+          :id="fieldId"
+          v-model="search"
+          class="review-search ml-auto"
+          type="search"
+          placeholder="IDX 또는 노드 검색"
+          aria-label="Block 검색"
+        />
+      </FormField>
+    </div>
+    <p v-if="error" class="text-error" role="alert">{{ error }}</p>
+    <div v-if="review" class="review-table">
+      <table>
+        <thead><tr><th v-for="header in review.headers" :key="header">{{ header }}</th></tr></thead>
+        <tbody>
+          <tr v-for="row in pageRows" :key="row.id" :class="{ 'selected-review': row.id === selectedId }">
+            <td><button type="button" @click="selectedId = row.id">{{ row.id }}</button></td>
+            <td v-for="(cell, index) in row.cells.slice(1)" :key="index" @click="selectedId = row.id">{{ cell }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="selected" class="review-selection mt-2">
+      <span>{{ selected.description }} · Node {{ selected.nodeIds.join(', ') || '—' }}</span>
+      <p v-if="missingNodes.length || missingUids.length" class="text-error">
+        없는 Node ID {{ missingNodes.join(', ') || '—' }} · 없는 UID {{ missingUids.join(', ') || '—' }}
+      </p>
+    </div>
+    <div v-if="review" class="d-flex align-center justify-space-between flex-wrap ga-2 mt-3">
+      <div class="d-flex align-center ga-2">
+        <v-btn size="x-small" :disabled="currentPage <= 0" @click="currentPage--">Prev</v-btn>
+        <span>{{ currentPage + 1 }} / {{ totalPages }} · {{ filtered.length }}</span>
+        <v-btn size="x-small" :disabled="currentPage + 1 >= totalPages" @click="currentPage++">Next</v-btn>
       </div>
-      <div class="review-toolbar d-flex align-center flex-wrap ga-2 my-3">
-        <v-btn size="small" :loading="loading" @click="fileInput?.click()">
-          {{ type === 'blk' ? 'BLK Open' : 'FMD Open' }}
-        </v-btn>
-        <input ref="fileInput" class="d-none" type="file" :accept="'.' + type" @change="openReviewFile" />
-        <span class="text-caption">{{ fileName || '원본 DATA 파일을 선택하세요' }}</span>
-        <input v-if="review" v-model="search" class="review-search ml-auto"
-          type="search" placeholder="IDX 또는 노드 검색" aria-label="Block 검색" />
-      </div>
-      <p v-if="error" class="text-error" role="alert">{{ error }}</p>
-      <div v-if="review" class="review-table">
-        <table>
-          <thead><tr><th v-for="header in review.headers" :key="header">{{ header }}</th></tr></thead>
-          <tbody>
-            <tr v-for="row in pageRows" :key="row.id" :class="{ 'selected-review': row.id === selectedId }">
-              <td><button type="button" @click="selectedId = row.id">{{ row.id }}</button></td>
-              <td v-for="(cell, index) in row.cells.slice(1)" :key="index" @click="selectedId = row.id">{{ cell }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="selected" class="review-selection mt-2">
-        <span>{{ selected.description }} · Node {{ selected.nodeIds.join(', ') || '—' }}</span>
-        <p v-if="missingNodes.length || missingUids.length" class="text-error">
-          없는 Node ID {{ missingNodes.join(', ') || '—' }} · 없는 UID {{ missingUids.join(', ') || '—' }}
-        </p>
-      </div>
-      <div v-if="review" class="d-flex align-center justify-space-between flex-wrap ga-2 mt-3">
-        <div class="d-flex align-center ga-2">
-          <v-btn size="x-small" :disabled="currentPage <= 0" @click="currentPage--">Prev</v-btn>
-          <span>{{ currentPage + 1 }} / {{ totalPages }} · {{ filtered.length }}</span>
-          <v-btn size="x-small" :disabled="currentPage + 1 >= totalPages" @click="currentPage++">Next</v-btn>
-        </div>
-        <v-btn size="small" :disabled="!validSelection.length" @click="showOnMap">Draw</v-btn>
-      </div>
-    </v-card>
-  </v-dialog>
+    </div>
+  </AppDialog>
 </template>
 
 <style scoped lang="scss">

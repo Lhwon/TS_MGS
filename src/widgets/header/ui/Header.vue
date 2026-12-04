@@ -25,6 +25,7 @@ defineProps<{
   }
   fileActions?: InstanceType<typeof MapFileActions>['$props']
 }>()
+
 const emit = defineEmits<{ changeMode: [mode: WorkspaceMode]; toggleAssistant: [] }>()
 </script>
 

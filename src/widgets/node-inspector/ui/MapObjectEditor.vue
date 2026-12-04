@@ -7,6 +7,8 @@
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { createMapShape } from '@/entities/map/model/editing.ts'
@@ -21,6 +23,73 @@ const props = defineProps<{
 const editor = useEditor()
 const open = defineModel<boolean>({ required: true })
 const category = ref<'ports' | 'edges' | 'shapes' | 'portGroups'>('ports')
+// 객체 유형별 상위 탭
+const categoryTabs = [
+  { value: 'ports', title: '포트' },
+  { value: 'edges', title: '연결 경로' },
+  { value: 'shapes', title: '도형' },
+  { value: 'portGroups', title: '포트 그룹' },
+] as const
+
+// 각 객체 유형의 속성 그룹과 상세 탭 구성
+const detailTabsByCategory = {
+  ports: [
+    { value: 'basic', title: '기본' },
+    { value: 'geometry', title: '형상' },
+    { value: 'appearance', title: '표시' },
+    { value: 'settings', title: '설정' },
+    { value: 'reservations', title: '예약' },
+  ],
+  edges: [
+    { value: 'basic', title: '기본' },
+    { value: 'forward', title: '정방향' },
+    { value: 'backward', title: '역방향' },
+  ],
+  shapes: [
+    { value: 'basic', title: '기본' },
+    { value: 'geometry', title: '형상' },
+    { value: 'appearance', title: '표시' },
+  ],
+  portGroups: [
+    { value: 'basic', title: '기본' },
+    { value: 'geometry', title: '형상' },
+    { value: 'appearance', title: '표시' },
+  ],
+}
+
+const detailTab = ref('basic')
+const detailTabs = computed(() => detailTabsByCategory[category.value])
+
+// 형상과 시각적 표시 속성의 분류 기준
+const geometryFields = new Set([
+  'x', 'y', 'width', 'height', 'offsetX', 'offsetY',
+  'x1', 'y1', 'x2', 'y2', 'centerX', 'centerY', 'radius',
+])
+
+const appearanceFields = new Set([
+  'strokeColor', 'fillColor', 'fontColor', 'fontSize', 'nameDistance',
+  'namePosition', 'nameDirection', 'nameAlign', 'strokeStyle', 'strokeWidth',
+  'fillStyle', 'fontAlign', 'fontDirection',
+])
+
+// 기존 문자열 초안 형식을 유지하는 경로 방향 선택값
+const directionOptions = [
+  { title: '0 · 단방향', value: '0' },
+  { title: '1 · 양방향', value: '1' },
+]
+
+// 팝업 내부의 입력 컨트롤 공통 스타일
+const inputDefaults = {
+  density: 'compact',
+  variant: 'outlined',
+  hideDetails: true,
+} as const
+
+const formDefaults = {
+  VTextField: inputDefaults,
+  VSelect: inputDefaults,
+}
+
 const selected = ref('')
 const query = ref('')
 const fieldQuery = ref('')
@@ -118,13 +187,56 @@ const fields = computed(() => {
     fillStyle: '채움 종류',
   }
 })
-const visibleFields = computed(() =>
-  Object.fromEntries(
+/**
+ * 객체 속성 키를 현재 상세 설정의 분류로 연결
+ *
+ * @param key 원본 지도 객체 속성의 식별자
+ * @returns 속성이 표시될 상세 설정 탭 식별자
+ */
+const resolveFieldTab = (key: string) => {
+  if (category.value === 'edges') {
+    if (key.startsWith('controls.forward.')) return 'forward'
+    if (key.startsWith('controls.backward.')) return 'backward'
+    return 'basic'
+  }
+
+  if (category.value === 'ports') {
+    if (key.startsWith('settings.')) return 'settings'
+    if (key.startsWith('reservations.')) return 'reservations'
+  }
+
+  if (geometryFields.has(key)) return 'geometry'
+  if (appearanceFields.has(key)) return 'appearance'
+
+  return 'basic'
+}
+
+// 검색어가 있는 경우 모든 상세 탭의 속성을 대상으로 검색
+const visibleFields = computed(() => {
+  const search = fieldQuery.value.trim().toLowerCase()
+
+  return Object.fromEntries(
     Object.entries(fields.value).filter(([key, label]) =>
-      `${key} ${label}`.toLowerCase().includes(fieldQuery.value.trim().toLowerCase()),
+      search
+        ? `${key} ${label}`.toLowerCase().includes(search)
+        : resolveFieldTab(key) === detailTab.value,
     ),
-  ),
-)
+  )
+})
+
+/**
+ * 목록과 문자열 속성의 입력 영역을 넓게 표시할지 확인
+ *
+ * @param key 원본 지도 객체 속성의 식별자
+ * @returns 전체 너비 입력 필드 사용 여부
+ */
+const isWideField = (key: string) =>
+  key === 'bays' ||
+  key === 'portIds' ||
+  key === 'description' ||
+  key === 'text' ||
+  key.startsWith('reservations.')
+
 const items = computed(() => {
   const values = editor.document[category.value] ?? []
   return values
@@ -181,12 +293,14 @@ watch(
   () => {
     selected.value = ''
     query.value = ''
+    detailTab.value = 'basic'
   },
   { flush: 'sync' },
 )
 watch([open, () => props.initialCategory, () => props.target], ([isOpen]) => {
   if (isOpen) {
     category.value = props.initialCategory
+    detailTab.value = 'basic'
     selected.value = props.target?.id ?? ''
     query.value = ''
     fieldQuery.value = ''
@@ -372,126 +486,271 @@ const remove = () => {
 </script>
 
 <template>
-  <v-dialog
+  <AppDialog
     v-model="open"
+    title="2D 지도 객체 편집"
     max-width="1050"
-    scrollable
+    apply-form="map-object-form"
+    apply-label="변경 사항 적용"
+    apply-test-id="object-apply"
+    :apply-disabled="!current"
   >
-    <v-card title="2D 지도 객체 편집">
-      <v-card-text>
-        <v-btn-toggle
+    <v-defaults-provider :defaults="formDefaults">
+      <v-container fluid class="pa-0">
+        <!-- 편집할 객체 종류 선택 -->
+        <v-tabs
           v-model="category"
-          mandatory
-          divided
-          class="mb-4"
+          color="primary"
+          density="compact"
+          grow
+          show-arrows
         >
-          <v-btn value="ports">포트</v-btn>
-          <v-btn value="edges">연결 경로</v-btn>
-          <v-btn value="shapes">도형</v-btn>
-          <v-btn value="portGroups">포트 그룹</v-btn>
-        </v-btn-toggle>
-        <div class="object-editor d-grid ga-5">
-          <div class="d-flex flex-column ga-2">
-            <v-text-field
-              v-model="query"
-              label="객체 검색"
-              density="compact"
-              hide-details
-            />
-            <v-select
-              v-model="selected"
-              :items="filtered"
-              item-title="label"
-              item-value="id"
-              label="편집 객체"
-              hide-details
-              data-testid="object-select"
-            />
-            <v-btn
-              v-if="category !== 'edges'"
-              data-testid="object-add"
-              :disabled="editor.readOnly"
-              @click="add"
-            >
-              {{
-                category === 'ports'
-                  ? '포트 추가'
-                  : category === 'portGroups'
-                    ? '포트 그룹 추가'
-                    : '도형 추가'
-              }}
-            </v-btn>
-            <v-btn
-              :disabled="!current"
-              color="error"
-              variant="text"
-              @click="remove"
-            >
-              선택 객체 삭제
-            </v-btn>
-            <p class="text-caption">원본의 미편집 제어값과 예약 필드는 저장 시 보존됩니다.</p>
-          </div>
-          <form
-            class="object-fields d-grid ga-3"
-            @submit.prevent="apply"
+          <v-tab
+            v-for="item in categoryTabs"
+            :key="item.value"
+            :value="item.value"
           >
-            <template v-if="current">
-              <v-text-field
-                v-model="fieldQuery"
-                label="속성 검색"
-              />
-              <v-text-field
-                v-for="(label, key) in visibleFields"
-                :key="key"
-                v-model="draft[key]"
-                :label="label"
-                :type="stringFields.has(key) ? 'text' : 'number'"
-                density="compact"
-                hide-details
-                :data-field="key"
-              />
-              <v-btn
-                type="submit"
-                color="primary"
-                data-testid="object-apply"
-              >
-                변경 사항 적용
-              </v-btn>
-            </template>
-            <p
-              v-else
-              class="text-body-2"
-            >
-              편집할 객체를 선택하세요.
-            </p>
-          </form>
-        </div>
-        <v-alert
-          v-if="error"
-          type="error"
-          variant="tonal"
-          class="mt-4"
-          role="alert"
-        >
-          {{ error }}
-        </v-alert>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="open = false">닫기</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+            {{ item.title }}
+          </v-tab>
+        </v-tabs>
+
+        <v-divider />
+
+        <v-row dense class="mt-2">
+          <!-- 객체 검색과 선택 및 추가·삭제 -->
+          <v-col cols="12" md="4">
+            <v-card variant="outlined" height="100%">
+              <v-card-item class="pa-3 object-card-heading">
+                <v-card-title class="text-subtitle-2 font-weight-bold">
+                  편집 객체
+                </v-card-title>
+
+                <template #append>
+                  <v-chip size="small" color="primary" variant="tonal">
+                    {{ filtered.length }} / {{ items.length }}
+                  </v-chip>
+                </template>
+              </v-card-item>
+
+              <v-divider />
+
+              <v-card-text class="pa-3">
+                <v-row dense>
+                  <v-col cols="12">
+                    <FormField
+                      label="객체 검색"
+                      :label-width="76"
+                      v-slot="{ id: fieldId }"
+                    >
+                      <v-text-field
+                        :id="fieldId"
+                        v-model="query"
+                        placeholder="ID 또는 이름"
+                      />
+                    </FormField>
+                  </v-col>
+
+                  <v-col cols="12">
+                    <FormField
+                      label="편집 객체"
+                      :label-width="76"
+                      v-slot="{ id: fieldId }"
+                    >
+                      <v-select
+                        :id="fieldId"
+                        v-model="selected"
+                        :items="filtered"
+                        item-title="label"
+                        item-value="id"
+                        placeholder="객체 선택"
+                        data-testid="object-select"
+                      />
+                    </FormField>
+                  </v-col>
+                </v-row>
+              </v-card-text>
+
+              <v-card-actions class="flex-wrap justify-end px-3">
+                <v-btn
+                  v-if="category !== 'edges'"
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                  data-testid="object-add"
+                  :disabled="editor.readOnly"
+                  @click="add"
+                >
+                  {{
+                    category === 'ports'
+                      ? '포트 추가'
+                      : category === 'portGroups'
+                        ? '포트 그룹 추가'
+                        : '도형 추가'
+                  }}
+                </v-btn>
+
+                <v-btn
+                  size="small"
+                  color="error"
+                  variant="text"
+                  :disabled="!current"
+                  @click="remove"
+                >
+                  선택 객체 삭제
+                </v-btn>
+              </v-card-actions>
+
+              <v-divider />
+
+              <v-card-text class="pa-3">
+                <v-alert type="info" density="compact" variant="tonal">
+                  <p class="text-caption">
+                    원본의 미편집 제어값과 예약 필드는 저장 시 보존됩니다.
+                  </p>
+                </v-alert>
+              </v-card-text>
+            </v-card>
+          </v-col>
+
+          <!-- 선택 객체의 상세 속성 및 원본 폼 제출 -->
+          <v-col cols="12" md="8">
+            <v-card variant="outlined" height="100%">
+              <v-card-item class="pa-3 object-card-heading">
+                <v-card-title class="text-subtitle-2 font-weight-bold">
+                  상세 속성
+                </v-card-title>
+
+                <template #append>
+                  <v-chip
+                    v-if="current"
+                    size="small"
+                    color="primary"
+                    variant="tonal"
+                  >
+                    {{ Object.keys(fields).length }}개 속성
+                  </v-chip>
+                </template>
+              </v-card-item>
+
+              <v-divider />
+
+              <form id="map-object-form" @submit.prevent="apply">
+                <template v-if="current">
+                  <!-- 전체 상세 속성 검색 -->
+                  <v-card-text class="pa-3">
+                    <FormField
+                      label="속성 검색"
+                      v-slot="{ id: fieldId }"
+                    >
+                      <v-text-field
+                        :id="fieldId"
+                        v-model="fieldQuery"
+                        placeholder="속성 이름 또는 키"
+                      />
+                    </FormField>
+                  </v-card-text>
+
+                  <!-- 검색 중이 아닐 때 객체 속성별 상세 탭 표시 -->
+                  <v-tabs
+                    v-if="!fieldQuery.trim()"
+                    v-model="detailTab"
+                    color="primary"
+                    density="compact"
+                    grow
+                    show-arrows
+                  >
+                    <v-tab
+                      v-for="item in detailTabs"
+                      :key="item.value"
+                      :value="item.value"
+                    >
+                      {{ item.title }}
+                    </v-tab>
+                  </v-tabs>
+
+                  <v-card-text v-else class="px-3 py-2">
+                    <v-chip size="small" color="primary" variant="tonal">
+                      전체 속성 검색 결과 {{ Object.keys(visibleFields).length }}개
+                    </v-chip>
+                  </v-card-text>
+
+                  <v-divider />
+
+                  <!-- 높이가 긴 속성 입력 목록의 독립 스크롤 -->
+                  <v-sheet
+                    color="transparent"
+                    max-height="50vh"
+                    class="overflow-y-auto"
+                    role="tabpanel"
+                    :aria-label="fieldQuery.trim() ? '속성 검색 결과' : '상세 속성'"
+                  >
+                    <v-card-text class="pa-3">
+                      <v-row v-if="Object.keys(visibleFields).length" dense>
+                        <v-col
+                          v-for="(label, key) in visibleFields"
+                          :key="key"
+                          cols="12"
+                          :sm="isWideField(key) ? 12 : 6"
+                        >
+                          <FormField
+                            :label="key === 'direction' ? '경로 방향' : label"
+                            v-slot="{ id: fieldId }"
+                          >
+                            <v-select
+                              v-if="key === 'direction'"
+                              :id="fieldId"
+                              v-model="draft[key]"
+                              :items="directionOptions"
+                              :data-field="key"
+                            />
+
+                            <v-text-field
+                              v-else
+                              :id="fieldId"
+                              v-model="draft[key]"
+                              :type="stringFields.has(key) ? 'text' : 'number'"
+                              :data-field="key"
+                            />
+                          </FormField>
+                        </v-col>
+                      </v-row>
+
+                      <p
+                        v-else
+                        class="text-caption text-medium-emphasis text-center py-6"
+                      >
+                        {{ fieldQuery.trim() ? '검색 결과가 없습니다.' : '등록된 속성이 없습니다.' }}
+                      </p>
+                    </v-card-text>
+                  </v-sheet>
+                </template>
+
+                <v-card-text v-else class="text-caption text-medium-emphasis text-center py-8">
+                  편집할 객체를 선택하세요.
+                </v-card-text>
+              </form>
+            </v-card>
+          </v-col>
+
+          <!-- 속성 적용 및 객체 편집 오류 -->
+          <v-col v-if="error" cols="12">
+            <v-alert
+              type="error"
+              variant="tonal"
+              density="compact"
+              role="alert"
+              :text="error"
+            />
+          </v-col>
+        </v-row>
+      </v-container>
+    </v-defaults-provider>
+  </AppDialog>
 </template>
 
 <style scoped lang="scss">
-// 객체 목록과 속성 입력을 나란히 배치하는 편집창 구성
-.object-editor {
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-}
-.object-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+// 좌우 카드 제목과 구분선의 높이 통일
+.object-card-heading {
+  min-height: 54px;
 }
 </style>

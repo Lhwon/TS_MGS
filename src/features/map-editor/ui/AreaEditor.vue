@@ -1,21 +1,26 @@
 <!--
- * 파일명: AreaEditor.vue
- * 설명: 원본 Bay와 Zone 및 그룹과 Offset과 Port Limit을 참조 일관성과 함께 편집하는 설정창
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: AreaEditor.vue
+  ● 설명: 원본 Bay와 Zone 및 그룹과 Offset과 Port Limit을 참조 일관성과 함께 편집하는 설정창
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, reactive, watch } from 'vue'
 import { emptyAreas, validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+
 const editor = useEditor(),
   data = ref<AreaData>(emptyAreas()),
   category = ref<keyof AreaData>('bays'),
   selected = ref(0),
   error = ref(''),
   fields = reactive<Record<string, string>>({})
+
 let bayReferences: number[] = [],
   limitReferences: number[] = []
+
 const titles = {
   bays: 'Bay',
   groups: 'Bay Group',
@@ -44,6 +49,7 @@ const definitions: Record<keyof AreaData, Record<string, string>> = {
 }
 const columns = computed(() => definitions[category.value])
 const rows = computed(() => data.value[category.value] as unknown as Record<string, unknown>[])
+
 /** 현재 행을 원본 값과 구분되는 입력 초안으로 구성하는 선택 복원 */
 const reset = () => {
   for (const key of Object.keys(fields)) delete fields[key]
@@ -68,6 +74,7 @@ watch(
     reset()
   },
 )
+
 /** 입력 행의 수치와 목록을 검증하고 Zone 이름 참조를 같이 바꾸는 행 편집 */
 const applyRow = () => {
   const row = rows.value[selected.value]
@@ -88,6 +95,7 @@ const applyRow = () => {
     for (const group of data.value.groups) if (group.zone === oldName) group.zone = String(row.name)
   }
 }
+
 /** 이름과 참조를 검증한 전체 설정을 지도와 함께 하나의 실행 취소 단위로 반영하는 적용 */
 const apply = () => {
   try {
@@ -130,6 +138,7 @@ const apply = () => {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
+
 /** 실제 설정이 없는 값은 제한 없음과 빈 목록으로 초기화하는 새 행 추가 */
 const add = () => {
   const name = `${titles[category.value].replaceAll(' ', '_').toUpperCase()}_${rows.value.length + 1}`,
@@ -150,6 +159,7 @@ const add = () => {
   selected.value = rows.value.length - 1
   reset()
 }
+
 /** 행 제거로 변경되는 한 기반 참조를 소속 목록에서 다시 계산하는 삭제 */
 const remove = () => {
   try {
@@ -181,13 +191,30 @@ const remove = () => {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
-/** 현재 초안을 보존하며 설정 종류를 바꾸는 탭 전환 */
-const changeCategory = (key: keyof AreaData) => {
+
+/**
+ * 현재 입력 초안을 반영한 후 영역 설정 탭 전환
+ *
+ * @param key 변경할 탭의 영역 분류 식별자
+ */
+const changeCategory = (key: unknown) => {
+  // 유효하지 않은 탭 값과 현재 탭에 대한 중복 전환 방지
+  if (
+    typeof key !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(titles, key) ||
+    key === category.value
+  ) {
+    return
+  }
+
   applyRow()
-  category.value = key
+
+  category.value = key as keyof AreaData
   selected.value = 0
+
   reset()
 }
+
 /** 다른 행으로 이동하기 전에 현재 초안을 반영하는 행 선택 */
 const choose = (index: number) => {
   applyRow()
@@ -195,97 +222,183 @@ const choose = (index: number) => {
   reset()
 }
 </script>
+
 <template>
-  <v-dialog
+  <AppDialog
     v-model="editor.areaEditorOpen"
+    title="Bay / Zone 설정"
     max-width="900"
-    scrollable
+    card-test-id="area-editor"
+    apply-label="적용"
+    :apply-disabled="editor.readOnly"
+    @apply="apply"
   >
-    <v-card
-      class="pa-4"
-      data-testid="area-editor"
+    <!-- 영역 설정 종류 선택 -->
+    <v-tabs
+      :model-value="category"
+      color="primary"
+      density="compact"
+      grow
+      show-arrows
+      @update:model-value="changeCategory"
     >
-      <div class="popup-drag-handle d-flex justify-space-between align-center">
-        <strong>Bay / Zone 설정</strong>
-        <v-btn @click="editor.areaEditorOpen = false">닫기</v-btn>
-      </div>
-      <div class="d-flex flex-wrap ga-2 my-3">
-        <v-btn
-          v-for="(title, key) in titles"
-          :key="key"
-          :color="category === key ? 'primary' : undefined"
-          @click="changeCategory(key)"
+      <v-tab
+        v-for="(title, key) in titles"
+        :key="key"
+        :value="key"
+        class="text-none"
+      >
+        {{ title }}
+      </v-tab>
+    </v-tabs>
+
+    <!-- 선택한 영역의 목록 및 상세 설정 -->
+    <v-container
+      fluid
+      class="pa-0"
+      role="tabpanel"
+      :aria-label="titles[category]"
+    >
+      <v-row density="comfortable">
+        <!-- 영역 목록 및 추가·삭제 -->
+        <v-col
+          cols="12"
+          md="4"
         >
-          {{ title }}
-        </v-btn>
-      </div>
-      <v-card-text class="pa-0">
-        <div class="area-content">
-          <div>
-            <div class="d-flex ga-2 mb-3">
-              <v-btn @click="add">추가</v-btn>
-              <v-btn
-                :disabled="!rows.length"
-                @click="remove"
-              >
-                삭제
-              </v-btn>
-            </div>
-            <div class="row-list">
-              <v-btn
+          <v-card
+            variant="outlined"
+            height="100%"
+            class="mt-2"
+          >
+            <v-card-item class="pa-3">
+              <v-card-title class="text-subtitle-2 font-weight-bold">
+                {{ titles[category] }} 목록
+              </v-card-title>
+
+              <template #append>
+                <v-btn
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                  class="mr-2"
+                  @click="add"
+                >
+                  추가
+                </v-btn>
+
+                <v-btn
+                  size="small"
+                  color="error"
+                  variant="text"
+                  :disabled="!rows.length"
+                  @click="remove"
+                >
+                  삭제
+                </v-btn>
+              </template>
+            </v-card-item>
+
+            <v-divider />
+
+            <v-divider />
+
+            <v-list
+              v-if="rows.length"
+              density="compact"
+              max-height="45vh"
+              class="overflow-y-auto"
+              nav
+            >
+              <v-list-item
                 v-for="(row, index) in rows"
                 :key="index"
-                class="d-block mb-1 text-left"
-                :color="selected === index ? 'primary' : undefined"
+                :title="`${index + 1} · ${row.name ?? ''}`"
+                :active="selected === index"
+                color="primary"
+                rounded="sm"
                 @click="choose(index)"
-              >
-                {{ index + 1 }} · {{ row.name }}
-              </v-btn>
-            </div>
-          </div>
-          <div class="d-flex flex-column ga-3">
-            <v-text-field
-              v-for="(label, key) in columns"
-              :key="key"
-              v-model="fields[key]"
-              :label="label"
-              :disabled="!rows.length"
-              :type="['name', 'zone', 'groups', 'bays'].includes(key) ? 'text' : 'number'"
-            />
-            <p class="text-caption">
-              번호는 목록의 한 기반 번호 · 차량 제한 수 마이너스 일은 제한 없음
-            </p>
-          </div>
-        </div>
-        <p
+              />
+            </v-list>
+
+            <v-card-text
+              v-else
+              class="text-caption text-medium-emphasis text-center py-6"
+            >
+              등록된 항목이 없습니다.
+            </v-card-text>
+          </v-card>
+        </v-col>
+
+        <!-- 선택한 영역의 상세 속성 -->
+        <v-col
+          cols="12"
+          md="8"
+        >
+          <v-card
+            variant="outlined"
+            height="100%"
+            class="mt-2"
+          >
+            <v-card-item class="pa-3">
+              <v-card-title class="text-subtitle-2 font-weight-bold">
+                {{ titles[category] }} 상세 설정
+              </v-card-title>
+
+              <template #append>
+                <v-chip
+                  v-if="rows.length"
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                >
+                  No. {{ selected + 1 }}
+                </v-chip>
+              </template>
+            </v-card-item>
+
+            <v-divider />
+
+            <v-card-text>
+              <v-row density="comfortable">
+                <v-col
+                  v-for="(label, key) in columns"
+                  :key="key"
+                  cols="12"
+                  :sm="['groups', 'bays'].includes(key) ? 12 : 6"
+                >
+                  <FormField
+                    :label="label"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-text-field
+                      :id="fieldId"
+                      v-model="fields[key]"
+                      :disabled="!rows.length"
+                      :type="['name', 'zone', 'groups', 'bays'].includes(key) ? 'text' : 'number'"
+                      density="compact"
+                      variant="outlined"
+                      hide-details="auto"
+                    />
+                  </FormField>
+                </v-col>
+              </v-row>
+            </v-card-text>
+          </v-card>
+        </v-col>
+
+        <!-- 설정 오류 안내 -->
+        <v-col
           v-if="error"
-          class="text-error mt-3"
-          role="alert"
+          cols="12"
         >
-          {{ error }}
-        </p>
-      </v-card-text>
-      <v-card-actions class="mt-3">
-        <v-btn
-          color="primary"
-          variant="flat"
-          :disabled="editor.readOnly"
-          @click="apply"
-        >
-          지도에 적용
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+          <v-alert
+            type="error"
+            density="compact"
+            variant="tonal"
+            :text="error"
+          />
+        </v-col>
+      </v-row>
+    </v-container>
+  </AppDialog>
 </template>
-<style scoped lang="scss">
-.area-content {
-  display: grid;
-  grid-template-columns: minmax(170px, 1fr) minmax(280px, 2fr);
-  gap: 24px;
-}
-.row-list {
-  max-height: 45vh;
-  overflow-y: auto;
-}
-</style>

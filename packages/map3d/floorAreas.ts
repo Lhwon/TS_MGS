@@ -1,8 +1,8 @@
 /**
- * 파일명: floorAreas.ts
- * 설명: 작업자가 제작한 바닥 영역과 표면 패턴의 파일 계약
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: floorAreas.ts
+  ● 설명: 작업자가 제작한 바닥 영역과 표면 패턴의 파일 계약
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import { parseSceneResource, type SceneResource } from './sceneResources'
 

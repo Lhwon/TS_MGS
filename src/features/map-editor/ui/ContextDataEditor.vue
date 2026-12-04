@@ -1,14 +1,15 @@
 <!--
 /**
- * 파일명: ContextDataEditor.vue
- * 설명: 우클릭한 노드 또는 포트의 원본 부가 데이터를 편집하고 내보내는 창
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: ContextDataEditor.vue
+  ● 설명: 우클릭한 노드 또는 포트의 원본 부가 데이터를 편집하고 내보내는 창
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, watch } from 'vue'
-import { VTextarea } from 'vuetify/components/VTextarea'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
   nativeInteger,
@@ -213,122 +214,169 @@ const save = (remove = false) => {
 </script>
 
 <template>
-  <v-dialog
+  <AppDialog
     :model-value="!!target"
+    :title="mode === 'route' ? '연결 경로 설정' : '포트 SCMD 그룹'"
     max-width="720"
+    apply-label="파일 내보내기"
+    :apply-disabled="editor.readOnly || content === undefined || (mode === 'route' ? !routeKey : port?.uid === undefined)"
     @update:model-value="target = undefined"
+    @apply="save()"
   >
-    <v-card :title="mode === 'route' ? '연결 경로 설정' : '포트 SCMD 그룹'">
-      <v-card-text class="d-flex flex-column ga-3">
-        <div class="d-flex align-center flex-wrap ga-2">
-          <v-btn
-            variant="tonal"
-            @click="fileInput?.click()"
+    <div class="d-flex flex-column ga-3">
+      <div class="d-flex align-center flex-wrap ga-2">
+        <v-btn
+          variant="tonal"
+          @click="fileInput?.click()"
+        >
+          기존 {{ fileName }} 열기
+        </v-btn>
+        <v-btn
+          v-if="content === undefined"
+          variant="text"
+          @click="createFile"
+        >
+          빈 파일로 시작
+        </v-btn>
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="mode === 'route' ? '.data' : '.dat'"
+          class="d-none"
+          @change="importFile"
+        />
+      </div>
+      <template v-if="mode === 'route'">
+        <div class="d-flex flex-wrap ga-2">
+          <FormField
+            label="진입 노드"
+            v-slot="{ id: fieldId }"
           >
-            기존 {{ fileName }} 열기
-          </v-btn>
-          <v-btn
-            v-if="content === undefined"
-            variant="text"
-            @click="createFile"
-          >
-            빈 파일로 시작
-          </v-btn>
-          <input
-            ref="fileInput"
-            type="file"
-            :accept="mode === 'route' ? '.data' : '.dat'"
-            class="d-none"
-            @change="importFile"
-          />
-        </div>
-        <template v-if="mode === 'route'">
-          <div class="d-flex flex-wrap ga-2">
             <v-select
+              :id="fieldId"
               v-model="previous"
-              label="진입 노드"
               :items="incoming"
               hide-details
             />
+          </FormField>
+          <FormField
+            label="현재 노드"
+            v-slot="{ id: fieldId }"
+          >
             <v-text-field
+              :id="fieldId"
               :model-value="node ? `N${node.id} · UID ${node.uid ?? node.id}` : ''"
-              label="현재 노드"
               readonly
               hide-details
             />
+          </FormField>
+          <FormField
+            label="진출 노드"
+            v-slot="{ id: fieldId }"
+          >
             <v-select
+              :id="fieldId"
               v-model="next"
-              label="진출 노드"
               :items="outgoing"
               hide-details
             />
-          </div>
+          </FormField>
+        </div>
+        <FormField
+          label="설정 종류"
+          v-slot="{ id: fieldId }"
+        >
           <v-select
+            :id="fieldId"
             v-model="routeType"
-            label="설정 종류"
             :items="routeTypes"
             hide-details
           />
-          <div class="context-data-fields">
+        </FormField>
+        <div class="context-data-fields">
+          <FormField
+            v-for="(label, index) in routeLabels"
+            :key="label"
+            :label="label"
+            v-slot="{ id: fieldId }"
+          >
             <v-text-field
-              v-for="(label, index) in routeLabels"
-              :key="label"
+              :id="fieldId"
               v-model="routeValues[index]"
-              :label="label"
               :type="routeType === 1 ? 'text' : 'number'"
               :placeholder="routeType === 1 ? '쉼표로 구분' : undefined"
               :readonly="editor.readOnly"
               hide-details
             />
-          </div>
-        </template>
-        <template v-else>
-          <p>포트 {{ port?.id }} · UID {{ port?.uid ?? '미지정' }}</p>
+          </FormField>
+        </div>
+      </template>
+      <template v-else>
+        <p>포트 {{ port?.id }} · UID {{ port?.uid ?? '미지정' }}</p>
+        <FormField
+          label="SCMD 종류"
+          v-slot="{ id: fieldId }"
+        >
           <v-select
+            :id="fieldId"
             v-model="section"
-            label="SCMD 종류"
             :items="scheduleTypes.map((title, value) => ({ title, value }))"
             hide-details
           />
-          <div class="d-flex flex-wrap align-center ga-2">
+        </FormField>
+        <div class="d-flex flex-wrap align-center ga-2">
+          <FormField
+            label="명령 순서"
+            v-slot="{ id: fieldId }"
+          >
             <v-select
+              :id="fieldId"
               v-model="commandIndex"
-              label="명령 순서"
               :items="commandOptions"
               hide-details
             />
-            <v-btn
-              :disabled="editor.readOnly || content === undefined"
-              @click="addCommand"
+          </FormField>
+          <v-btn
+            :disabled="editor.readOnly || content === undefined"
+            @click="addCommand"
+          >
+            명령 추가
+          </v-btn>
+          <v-btn
+            :disabled="editor.readOnly || !selectedCommand"
+            @click="removeCommand"
+          >
+            명령 삭제
+          </v-btn>
+        </div>
+        <template v-if="selectedCommand">
+          <div class="context-data-fields">
+            <FormField
+              v-for="(label, index) in commandLabels"
+              :key="label"
+              :label="label"
+              v-slot="{ id: fieldId }"
             >
-              명령 추가
-            </v-btn>
-            <v-btn
-              :disabled="editor.readOnly || !selectedCommand"
-              @click="removeCommand"
-            >
-              명령 삭제
-            </v-btn>
-          </div>
-          <template v-if="selectedCommand">
-            <div class="context-data-fields">
               <v-text-field
-                v-for="(label, index) in commandLabels"
-                :key="label"
+                :id="fieldId"
                 v-model="selectedCommand[index]"
-                :label="label"
                 type="number"
                 :readonly="editor.readOnly"
                 hide-details
               />
-            </div>
+            </FormField>
+          </div>
+          <FormField
+            label="상위 메시지"
+            v-slot="{ id: fieldId }"
+          >
             <v-textarea
+              :id="fieldId"
               :model-value="
-                Array.from({ length: Number(selectedCommand[10]) }, (_, index) =>
-                  selectedCommand!.slice(11 + index * 3, 14 + index * 3).join('\t'),
-                ).join('\n')
-              "
-              label="상위 메시지"
+                      Array.from({ length: Number(selectedCommand[10]) }, (_, index) =>
+                        selectedCommand!.slice(11 + index * 3, 14 + index * 3).join('\t'),
+                      ).join('\n')
+                    "
               variant="outlined"
               density="compact"
               hint="한 줄에 기능 ID, 메시지 ID, 응답 여부를 탭으로 구분"
@@ -337,42 +385,29 @@ const save = (remove = false) => {
               rows="2"
               @change="setMessages($event.target.value)"
             />
-          </template>
+          </FormField>
         </template>
-        <p
-          v-if="error"
-          role="alert"
-          class="text-error"
-        >
-          {{ error }}
-        </p>
-      </v-card-text>
-      <v-card-actions>
-        <v-btn
-          v-if="mode === 'route'"
-          :disabled="editor.readOnly || content === undefined || !routeKey"
-          color="error"
-          variant="text"
-          @click="save(true)"
-        >
-          이 설정 삭제 후 내보내기
-        </v-btn>
-        <v-spacer />
-        <v-btn @click="target = undefined">닫기</v-btn>
-        <v-btn
-          :disabled="
-            editor.readOnly ||
-            content === undefined ||
-            (mode === 'route' ? !routeKey : port?.uid === undefined)
-          "
-          color="primary"
-          @click="save()"
-        >
-          파일 내보내기
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+      </template>
+      <p
+        v-if="error"
+        role="alert"
+        class="text-error"
+      >
+        {{ error }}
+      </p>
+    </div>
+    <template #actions>
+      <v-btn
+        v-if="mode === 'route'"
+        :disabled="editor.readOnly || content === undefined || !routeKey"
+        color="error"
+        variant="text"
+        @click="save(true)"
+      >
+        이 설정 삭제 후 내보내기
+      </v-btn>
+    </template>
+  </AppDialog>
 </template>
 
 <style scoped>

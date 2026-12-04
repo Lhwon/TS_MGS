@@ -1,17 +1,17 @@
 /**
- * 파일명: studio.ts
- * 설명: 설비 라이브러리와 포트 기준 배치 및 독립 편집 이력과 파일 관리
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: studio.ts
+  ● 설명: 설비 라이브러리와 포트 기준 배치 및 독립 편집 이력과 파일 관리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { emptyFacilityDocument, facilityCeilingAssetId, type FacilityPort, parseFacilitySceneFile, validateFacilityDraft, resolveFacilityInstance, validateFacilityPlacements, carryAttachedInstance, wallMountFrame, wallOpeningPose, type WallDoor, parseFloorMarkings, type FloorMarking } from '@bem/map3d'
-import { defaultModelLabel } from '@/entities/facility/model/catalog.ts'
-import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
+import { emptyFacilityDocument, facilityCeilingAssetId, type FacilityPort, parseFacilitySceneFile, validateFacilityDraft, resolveFacilityInstance, validateFacilityPlacements, carryAttachedInstance, wallLocalPoint, wallMountFrame, wallOpeningPose, type WallDoor, parseFloorMarkings, type FloorMarking } from '@bem/map3d'
+import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
 import { fillLegacyStainlessPipe } from '@/entities/facility/interiorModels.ts'
-import type { FacilityAsset, FacilityDocument, FacilityInstance } from '@bem/map3d'
+import type { FacilityAsset, FacilityDocument, FacilityInstance, Point3 } from '@bem/map3d'
 import { useFacilityFiles } from '@/features/facility-editor/model/useFacilityFiles.ts'
+import { resizeFacilitySelection, selectionResizeTargets } from '@/features/facility-editor/model/selectionResize.ts'
 
 /** 개별 설비 배치의 변형과 부착 관계를 전달하는 입력 옵션 정의 */
 type PlacementOptions = Partial<Pick<FacilityInstance, 'rotation' | 'scale' | 'attachedTo' | 'cutawayRole'>> & { z?: number }
@@ -38,7 +38,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
 
   const busy = ref(false)
 
-  let copied: { instance: FacilityInstance; nextX: number; gap: number } | undefined
+  // 복사 시점의 배치 목록과 연속 붙여넣기에 사용할 가로 배치 간격
+  let copied: { instances: FacilityInstance[]; offsetX: number; gap: number } | undefined
 
   const past = shallowRef<FacilityDocument[]>([]),
     future = shallowRef<FacilityDocument[]>([])
@@ -204,6 +205,45 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     ))
   }
 
+  /** 기존 GLB 배치를 선택한 직선 벽에 연결하고 문 개구부 생성 */
+  const createMountedWallOpening = (id: string, wallId: string, ports: FacilityPort[]) => {
+    const { instances, assets } = document.value
+    const placed = instances.find((instance) => instance.id === id)
+    const size = assets.find((asset) => asset.id === placed?.assetId)?.glb?.size
+    const wall = instances.find((instance) => instance.id === wallId)
+    const frame = wall && wallMountFrame(
+      resolveFacilityInstance(wall, ports),
+      assets.find((asset) => asset.id === wall.assetId),
+    )
+    if (!placed || !size || !wall || !frame || id === wallId)
+      throw new Error('배치한 GLB 모델과 개구부를 만들 직선 벽을 선택하세요.')
+
+    const doors = wall.wallDoors ?? []
+    const linked = doors.find((opening) => opening.modelId === id)
+    if (linked) return { wallId: wall.id, openingId: linked.id }
+
+    const point = wallLocalPoint(frame.instance, resolveFacilityInstance(placed, ports).position)
+    const opening: WallDoor = {
+      id: crypto.randomUUID(),
+      modelId: id,
+      kind: 'door',
+      offset: point.x - frame.center.x,
+      width: size.x * (placed.scale?.x ?? 1),
+      height: size.z * (placed.scale?.z ?? 1),
+    }
+    const rear = placed.attachedTo === wall.id
+      ? Math.cos((placed.rotation - frame.instance.rotation) * Math.PI / 180) < 0
+      : point.y > frame.center.y
+    const pose = wallOpeningPose(frame, opening, size, rear, placed.scale?.y)
+    commitPlacements(instances.map((instance) => {
+      if (instance.id === wall.id) return { ...instance, wallDoors: [...doors, opening] }
+      if (instance.id === id)
+        return { ...instance, ...pose, attachedTo: wall.id, portId: undefined, portOffset: undefined }
+      return instance
+    }))
+    return { wallId: wall.id, openingId: opening.id }
+  }
+
   /** 개구부와 대응 GLB 배치를 한 편집 이력에서 추가 */
   const placeWallOpening = (
     asset: FacilityAsset,
@@ -287,6 +327,37 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   }
 
   /**
+   * 선택 객체와 부착물을 함께 조절한 결과를 단일 실행 취소 이력으로 반영
+   *
+   * @param anchor 크기 조절 기준으로 사용할 지도 좌표
+   * @param factor 대상 전체에 공통 적용할 배율
+   * @param ports 현재 배치의 기준 포트 위치 목록
+   * @throws 선택 범위 또는 공통 배율이 유효하지 않은 경우의 오류
+   */
+  const resizeSelection = (anchor: Point3, factor: number, ports: FacilityPort[]) => {
+    if (busy.value) throw new Error('진행 중인 편집이 완료된 뒤 크기를 조절하세요.')
+    const group = selectionResizeTargets(document.value.instances, document.value.assets, selectedIds.value)
+    if (!group) throw new Error('부착된 객체의 크기를 함께 조절하려면 부착 대상도 선택하세요.')
+    if (!Number.isFinite(factor) || factor < group.minimum || factor > group.maximum)
+      throw new Error('선택 객체의 크기 조절 범위를 확인하세요.')
+    if (factor === 1) return
+
+    // 현재 포트 위치를 합성한 실제 좌표로 변형하고 배치별 변경 결과 조회
+    const resolved = group.targets.map((instance) => resolveFacilityInstance(instance, ports))
+    const changes = new Map(resizeFacilitySelection(resolved, anchor, factor).map((instance) => [instance.id, instance]))
+    const byPort = new Map(ports.map((port) => [port.id, port]))
+    commitPlacements(document.value.instances.map((instance) => {
+      const next = changes.get(instance.id)
+      if (!next) return instance
+      const port = instance.portOffset && instance.portId && byPort.get(instance.portId)
+      return port ? {
+        ...next,
+        portOffset: { x: next.position.x - port.x, y: next.position.y - port.y, z: next.position.z },
+      } : next
+    }))
+  }
+
+  /**
    * 현재 선택된 설비 배치를 제거하고 선택을 해제하는 설비 삭제
    */
   const remove = () => {
@@ -336,35 +407,95 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     )
   }
 
-  /** 실제 배치 좌표를 복사하고 원본과 분리되는 붙여넣기 위치를 계산 */
+  /**
+   * 선택한 배치와 부착된 개구부 모델을 복사하고 연속 붙여넣기 간격 계산
+   *
+   * @param ports 포트에 연결된 배치의 실제 좌표를 확인할 현재 포트 목록
+   * @returns 선택한 객체의 배치 정보를 복사했는지 여부
+   */
   const copySelection = (ports: FacilityPort[]) => {
-    const source = selected.value
-    const model = document.value.assets.find((item) => item.id === source?.assetId)
-    if (!source || !model) return false
-    const instance = structuredClone(resolveFacilityInstance(source, ports))
-    delete instance.portId
-    delete instance.portOffset
-    delete instance.nodeId
-    delete instance.carrierRotation
-    const size = facilityModelSize(model)
-    const angle = (instance.rotation * Math.PI) / 180
-    const width =
-      Math.abs(Math.cos(angle)) * size.x * (instance.scale?.x ?? 1) +
-      Math.abs(Math.sin(angle)) * size.y * (instance.scale?.y ?? 1)
-    const gap = Math.ceil((width + 300) / 10) * 10
-    copied = { instance, gap, nextX: instance.position.x + gap }
-    message.value = `${instance.name} 복사 완료`
+    if (!selectedIds.value.length || busy.value) return false
+    const ids = new Set(selectedIds.value)
+
+    // 선택된 벽의 개구부를 그대로 복제할 수 있도록 연결된 모델을 복사 대상에 포함
+    for (const instance of document.value.instances) {
+      if (!ids.has(instance.id)) continue
+      for (const opening of instance.wallDoors ?? []) {
+        if (opening.modelId) ids.add(opening.modelId)
+      }
+    }
+
+    // 모델의 경계를 캐시하여 복사본과 원본이 겹치지 않는 배치 간격 계산
+    const models = new Map(document.value.assets.map((model) => [model.id, model]))
+    const boundsByModel = new Map<string, ReturnType<typeof facilityModelBounds>>()
+    let left = Infinity
+    let right = -Infinity
+    const instances = document.value.instances.filter(({ id }) => ids.has(id)).map((source) => {
+      const instance = structuredClone(resolveFacilityInstance(source, ports))
+      delete instance.portId
+      delete instance.portOffset
+      delete instance.nodeId
+      delete instance.carrierRotation
+      const bounds = boundsByModel.get(instance.assetId) ?? facilityModelBounds(models.get(instance.assetId)!)
+      boundsByModel.set(instance.assetId, bounds)
+      if (bounds.isEmpty()) {
+        left = Math.min(left, instance.position.x)
+        right = Math.max(right, instance.position.x)
+        return instance
+      }
+
+      const angle = (instance.rotation * Math.PI) / 180
+      const x = Math.cos(angle) * (instance.scale?.x ?? 1)
+      const y = Math.sin(angle) * (instance.scale?.y ?? 1)
+      const center = instance.position.x +
+        ((bounds.min.x + bounds.max.x) * x - (bounds.min.y + bounds.max.y) * y) / 2
+      const halfWidth = (
+        Math.abs(x) * (bounds.max.x - bounds.min.x) +
+        Math.abs(y) * (bounds.max.y - bounds.min.y)
+      ) / 2
+      left = Math.min(left, center - halfWidth)
+      right = Math.max(right, center + halfWidth)
+      return instance
+    })
+    if (!instances.length) return false
+
+    const gap = Math.ceil((right - left + 300) / 10) * 10
+    copied = { instances, gap, offsetX: gap }
+    message.value = instances.length === 1 ? `${instances[0]!.name} 복사 완료` : `객체 ${instances.length}개 복사 완료`
     return true
   }
 
-  /** 복사한 모델을 기준 지도 위에 한 개 추가하고 다음 복제 위치를 이동 */
+  /**
+   * 상대 위치와 복사본 간 부착을 유지하고 선택한 객체를 한 번에 붙여넣기
+   *
+   * @returns 현재 문서에 복사본을 배치했는지 여부
+   * @throws 복사본에서 참조하는 모델이 현재 라이브러리에 없는 경우의 오류
+   */
   const pasteSelection = () => {
-    if (!copied || busy.value) return false
-    if (!document.value.assets.some((item) => item.id === copied?.instance.assetId))
+    const clipboard = copied
+    if (!clipboard || busy.value) return false
+    const models = new Set(document.value.assets.map(({ id }) => id))
+    if (clipboard.instances.some(({ assetId }) => !models.has(assetId)))
       throw new Error('복사한 시설의 모델이 현재 라이브러리에 없습니다.')
-    insertCopy(copied.instance, { ...copied.instance.position, x: copied.nextX })
-    copied.nextX += copied.gap
-    message.value = '복사한 시설을 배치했습니다.'
+
+    // 원본과 독립된 식별자를 먼저 배정하여 벽·부착물 연결을 복사본끼리 재구성
+    const ids = new Map(clipboard.instances.map(({ id }) => [id, crypto.randomUUID()]))
+    const instances = clipboard.instances.map((source) => ({
+      ...source,
+      id: ids.get(source.id)!,
+      name: `${source.name.slice(0, 297)} 복사`,
+      position: { ...source.position, x: source.position.x + clipboard.offsetX },
+      attachedTo: source.attachedTo ? ids.get(source.attachedTo) : undefined,
+      wallDoors: source.wallDoors?.map((opening) => ({
+        ...opening,
+        id: crypto.randomUUID(),
+        modelId: opening.modelId ? ids.get(opening.modelId) : undefined,
+      })),
+    }))
+    commitPlacements([...document.value.instances, ...instances])
+    selectedIds.value = instances.map(({ id }) => id)
+    copied = { ...clipboard, offsetX: clipboard.offsetX + clipboard.gap }
+    message.value = `복사한 시설 ${instances.length}개를 배치했습니다.`
     return true
   }
 
@@ -431,11 +562,6 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
    */
   const loadDocument = (doc: FacilityDocument, name: string) => {
     doc.assets = doc.assets.map(fillLegacyStainlessPipe)
-    for (const asset of doc.assets)
-      if (asset.id.startsWith('ceram-mp5-'))
-        asset.name = defaultModelLabel(asset.name) || '기본 모델'
-    for (const item of doc.instances)
-      if (item.assetId.startsWith('ceram-mp5-')) item.name = defaultModelLabel(item.name) || '시설'
     copied = undefined
     document.value = doc
     saved.value = doc
@@ -469,7 +595,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     message.value = '새 3D 설계를 만들었습니다. 기준 2D 맵은 유지됩니다.'
   }
 
-  const { open, save, exportRuntime, importModels } = useFacilityFiles({
+  const { open, openFolder, save, exportRuntime, importModels } = useFacilityFiles({
     document, saved, filename, message, busy, dirty, selectedAssetId, loadDocument, commit,
   })
 
@@ -564,10 +690,12 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     updateInstance,
     attachInstances,
     placeWallOpening,
+    createMountedWallOpening,
     applyPlacementPose,
     removeAsset,
     removeAssets,
     moveSelectionXY,
+    resizeSelection,
     remove,
     duplicate,
     copySelection,
@@ -581,6 +709,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     newScene,
     resetForProject,
     open,
+    openFolder,
     save,
     exportRuntime,
     importModels,

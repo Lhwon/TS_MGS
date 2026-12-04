@@ -1,8 +1,8 @@
 /**
- * 파일명: check-agent-desktop.mjs
- * 설명: 실제 Electron 격리 브리지에서 반응형 대화 이력과 도구 응답의 연속 전송 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: check-agent-desktop.mjs
+  ● 설명: 실제 Electron 격리 브리지에서 반응형 대화 이력과 도구 응답의 연속 전송 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const {
   _electron,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'ts-mgs-ipc-'))
 const server = await createServer({
@@ -44,6 +44,11 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-models').click()
   await page.locator('[data-model="model-b"]').click()
+  await page.getByTestId('ai-model-dialog').getByRole('button', { name: '취소', exact: true }).click()
+  assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'model-a')
+  await page.getByTestId('ai-models').click()
+  await page.locator('[data-model="model-b"]').click()
+  await page.getByTestId('ai-model-apply').click()
   assert.equal(
     await page
       .getByTestId('ai-selected-model')

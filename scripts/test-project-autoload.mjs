@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const { openMapFolder } = require('../electron/map-files.cjs')
 const source = await openMapFolder(path.resolve(process.argv[2]))
 const content = await fs.readFile(path.join(source.directory, '3D', 'project.map3d.json'), 'utf8')

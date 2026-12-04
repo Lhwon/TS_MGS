@@ -1,18 +1,15 @@
 /**
- * 파일명: check-facility-selection.mjs
- * 설명: 실제 캔버스의 복수 선택과 포트에 연결한 배치의 평면 이동 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: check-facility-selection.mjs
+  ● 설명: 실제 캔버스의 복수 선택과 포트에 연결한 배치의 평면 이동 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
   plugins: [

@@ -1,8 +1,8 @@
 /**
- * 파일명: createMapShapes.ts
- * 설명: 원본 사용자 도형의 외곽선과 채움 무늬를 공유하는 지도 도형 생성
- * 작성자: 이희원
- * 작성일자: 2026-11-04
+ ● 파일명: createMapShapes.ts
+  ● 설명: 원본 사용자 도형의 외곽선과 채움 무늬를 공유하는 지도 도형 생성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-04
  */
 import * as THREE from 'three'
 import type { MapDocument } from '@/entities/map/model/map.ts'

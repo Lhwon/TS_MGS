@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref } from 'vue'
-import { VTab, VTabs } from 'vuetify/components'
 import { PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { MGS_RIBBON } from '@/features/map-editor/config/ribbon.ts'
@@ -25,7 +25,7 @@ const activeTab = computed(() => MGS_RIBBON.find((item) => item.name === tab.val
     data-testid="mgs-ribbon"
   >
     <div class="ribbon-header">
-      <VTabs
+      <v-tabs
         v-model="tab"
         class="ribbon-tabs"
         aria-label="MGS 작업 메뉴"
@@ -34,7 +34,7 @@ const activeTab = computed(() => MGS_RIBBON.find((item) => item.name === tab.val
         slider-transition="fade"
         slider-transition-duration="140"
       >
-        <VTab
+        <v-tab
           v-for="item in MGS_RIBBON"
           :key="item.name"
           :value="item.name"
@@ -43,8 +43,8 @@ const activeTab = computed(() => MGS_RIBBON.find((item) => item.name === tab.val
           :ripple="false"
         >
           {{ item.name }}
-        </VTab>
-      </VTabs>
+        </v-tab>
+      </v-tabs>
       <div class="ribbon-view d-flex align-center ga-1"><slot /></div>
     </div>
     <div
@@ -117,20 +117,26 @@ const activeTab = computed(() => MGS_RIBBON.find((item) => item.name === tab.val
             :text="button.label.trim().replace(/ *\n */g, '\n')"
           />
         </div>
-        <select
+        <FormField
           v-else
-          v-model="editor.portDisplayType"
-          aria-label="Port Type"
-          class="port-type-select"
+          label="Port Type"
+          v-slot="{ id: fieldId }"
         >
-          <option
-            v-for="name in portDisplayTypes"
-            :key="name"
-            :value="name"
+          <select
+            :id="fieldId"
+            v-model="editor.portDisplayType"
+            aria-label="Port Type"
+            class="port-type-select"
           >
-            {{ name || 'All' }}
-          </option>
-        </select>
+            <option
+              v-for="name in portDisplayTypes"
+              :key="name"
+              :value="name"
+            >
+              {{ name || 'All' }}
+            </option>
+          </select>
+        </FormField>
       </div>
     </div>
   </header>

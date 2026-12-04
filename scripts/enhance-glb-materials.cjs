@@ -99,7 +99,7 @@ const surfaceMaps = (profile) => {
 const enhanceGlb = (bytes) => {
   const jsonLength = bytes.readUInt32LE(12)
   const document = JSON.parse(bytes.toString('utf8', 20, 20 + jsonLength))
-  if (document.extras?.bemSurfaceQuality === 1) return bytes
+  if ((document.extras?.surfaceQuality ?? document.extras?.bemSurfaceQuality) === 1) return bytes
   const binaryOffset = 20 + jsonLength
   assert.equal(bytes.readUInt32LE(binaryOffset + 4), 0x004e4942)
   let binary = bytes.subarray(binaryOffset + 8, binaryOffset + 8 + document.buffers[0].byteLength)
@@ -192,7 +192,7 @@ const enhanceGlb = (bytes) => {
     }
   }
   if (!changed) return bytes
-  document.extras = { ...document.extras, bemSurfaceQuality: 1 }
+  document.extras = { ...document.extras, surfaceQuality: 1 }
   document.buffers[0].byteLength = binary.length
   let json = Buffer.from(JSON.stringify(document))
   json = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 32)])

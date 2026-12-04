@@ -1,8 +1,8 @@
 /**
- * 파일명: recognition.ts
- * 설명: 고해상도 구역 인식과 중복 제거 및 흑백 도면 통로 그래프 구성
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: recognition.ts
+  ● 설명: 고해상도 구역 인식과 중복 제거 및 흑백 도면 통로 그래프 구성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import type { DrawingObject } from '@/entities/map/model/map.ts'
 import type {

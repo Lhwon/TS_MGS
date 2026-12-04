@@ -1,8 +1,8 @@
 /**
- * 파일명: ribbon.ts
- * 설명: 원본 MainWindow 화면의 표시 탭과 그룹 및 명령 순서
- * 작성자: 이희원
- * 작성일자: 2026-10-23
+ ● 파일명: ribbon.ts
+  ● 설명: 원본 MainWindow 화면의 표시 탭과 그룹 및 명령 순서
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-23
  */
 interface RibbonCommand {
   id: string

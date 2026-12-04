@@ -1,7 +1,7 @@
 <!--
 /**
- * 파일명 MapFileActions.vue
- * 설명 지도 파일 명령과 단축키 안내를 제공하는 리본 구성
+ ● 파일명 MapFileActions.vue
+  ● 설명 지도 파일 명령과 단축키 안내를 제공하는 리본 구성
  */
 -->
 <script setup lang="ts">

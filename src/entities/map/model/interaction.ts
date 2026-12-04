@@ -1,8 +1,8 @@
 /**
- * 파일명: interaction.ts
- * 설명: 원본 지도 조작의 근접 선택과 영역 선택 및 화면 맞춤 규칙
- * 작성자: 이희원
- * 작성일자: 2026-10-20
+ ● 파일명: interaction.ts
+  ● 설명: 원본 지도 조작의 근접 선택과 영역 선택 및 화면 맞춤 규칙
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-20
  */
 import type { MapDocument, MapNode } from '@/entities/map/model/map.ts'
 export interface MapPoint {

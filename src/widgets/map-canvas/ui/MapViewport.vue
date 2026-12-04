@@ -1,12 +1,14 @@
 <!--
 /**
- * 파일명: MapViewport.vue
- * 설명: 지도 렌더러 수명주기와 우클릭 메뉴 및 노드 입력을 연결하는 뷰포트
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: MapViewport.vue
+  ● 설명: 지도 렌더러 수명주기와 우클릭 메뉴 및 노드 입력을 연결하는 뷰포트
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ContextDataEditor from '@/features/map-editor/ui/ContextDataEditor.vue'
 import { DEFAULT_AES_VEHICLE, readAesVehicle } from '@/features/map-editor/model/aes.ts'
@@ -17,13 +19,16 @@ import { calculateCurve } from '@/entities/map/model/curve.ts'
 import { MAX_NODES } from '@/entities/map/model/map.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
 import type { MapShape } from '@/entities/map/model/map.ts'
+
 const props = defineProps<{
   layers: Layers
 }>()
+
 const emit = defineEmits<{
   cursor: [x: number, y: number]
   zoom: [value: number]
 }>()
+
 const editor = useEditor()
 const host = ref<HTMLElement>()
 const error = ref('')
@@ -32,6 +37,7 @@ const referenceFrom = ref<number | null>(null)
 const referenceTo = ref<number | null>(null)
 const referenceDistance = ref<number | null>(null)
 const calibrationError = ref('')
+
 /** 선택한 두 기준점의 실제 거리를 기존 편집 이력에 반영하는 도면 축척 보정 */
 const calibrate = () => {
   try {
@@ -50,6 +56,7 @@ const calibrate = () => {
     calibrationError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
+
 watch(
   () => editor.mapRevision,
   () => {
@@ -58,6 +65,7 @@ watch(
     calibrationError.value = ''
   },
 )
+
 const portMenu = ref<{
   id: string | null
   groupId: string | null
@@ -67,6 +75,7 @@ const portMenu = ref<{
   left: number
   top: number
 }>()
+
 const shapeMenu = ref<{ id: number; left: number; top: number }>()
 const shapeMove = ref<{ id: number; x: number; y: number }>()
 const menu = ref<{
@@ -80,6 +89,7 @@ const menu = ref<{
   tolerance: number
   connectDistance: number
 }>()
+
 const repeat = ref<{
   nodeId: number
   edgeId: string
@@ -87,6 +97,7 @@ const repeat = ref<{
   origin: 'start' | 'end' | 'both'
   repeat: boolean
 }>()
+
 const repeatError = ref('')
 const contextData = ref<{ nodeId: number } | { portId: string }>()
 const vehicleDegrees = Array.from({ length: 8 }, (_, index) => index * 45)
@@ -96,6 +107,7 @@ const vehicleCount = ref(0)
 const draft = reactive({ open: false, x: 0, y: 0, connection: null as number | null })
 const menuElement = ref<HTMLElement>()
 const drawingPoint = reactive({ x: 0, y: 0 })
+
 const draftCurve = computed(() => {
   try {
     return draft.open
@@ -105,6 +117,7 @@ const draftCurve = computed(() => {
     return null
   }
 })
+
 /** 현재 선택과 마우스 위치 및 입력값을 실제 생성과 같은 계산으로 표시하는 커브 미리보기 */
 const refreshCurvePreview = () => {
   try {
@@ -116,6 +129,7 @@ const refreshCurvePreview = () => {
     scene.value?.setCurvePreview()
   }
 }
+
 watch(
   () => [
     editor.document,
@@ -129,6 +143,7 @@ watch(
   refreshCurvePreview,
   { flush: 'post' },
 )
+
 /**
  * 현재 우클릭 메뉴의 대상과 위치를 제거하는 메뉴 닫기
  */
@@ -137,6 +152,7 @@ const closeMenu = () => {
   portMenu.value = undefined
   shapeMenu.value = undefined
 }
+
 /**
  * 원본 표시 순서에서 포인터와 겹치는 가장 앞 포트 그룹 조회
  * @param x 지도 가로 좌표
@@ -150,6 +166,7 @@ const pickPortGroup = (x: number, y: number) =>
       (group) =>
         Math.abs(x - group.x) <= group.width / 2 && Math.abs(y - group.y) <= group.height / 2,
     )
+
 /** 포인터 아래 포트 중 가장 앞 포트의 식별자 조회 */
 const pickPort = (x: number, y: number) =>
   [...editor.visibleDocument.ports]
@@ -159,6 +176,7 @@ const pickPort = (x: number, y: number) =>
         Math.abs(x - port.x) <= (port.width ?? 420) / 2 &&
         Math.abs(y - port.y) <= (port.height ?? 260) / 2,
     )?.id ?? null
+
 /** 두 끝점으로 이루어진 선분에 대한 투영 위치와 수직 거리 계산 */
 const projectPoint = (
   point: { x: number; y: number },
@@ -177,9 +195,11 @@ const projectPoint = (
     distance: Math.hypot(point.x - start.x - dx * ratio, point.y - start.y - dy * ratio),
   }
 }
+
 const nodesById = computed(
   () => new Map(editor.visibleDocument.nodes.map((node) => [node.id, node])),
 )
+
 const routes = computed(() =>
   editor.visibleDocument.edges.flatMap((edge) => {
     const from = nodesById.value.get(edge.from)
@@ -187,6 +207,7 @@ const routes = computed(() =>
     return from && to ? [{ edge, from, to }] : []
   }),
 )
+
 const straightRoutes = computed(() =>
   routes.value.filter(
     ({ edge, from, to }) =>
@@ -197,6 +218,7 @@ const straightRoutes = computed(() =>
       ![2, 3].includes(edge.drivingType ?? 1),
   ),
 )
+
 /** 대상 노드가 끝점인 직선 경로만 반복 삽입 대상으로 표시 */
 const repeatRoutes = (nodeId: number | null) =>
   straightRoutes.value.filter(({ from, to }) => from.id === nodeId || to.id === nodeId)
@@ -223,6 +245,7 @@ const insertTarget = computed(() => {
   }
   return nearest
 })
+
 /** 기준 노드에서 일정 거리마다 생성할 노드를 하나의 이력으로 저장 */
 const applyRepeat = () => {
   const draft = repeat.value
@@ -250,6 +273,7 @@ const applyRepeat = () => {
     repeatError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
+
 /** 렌더링에 쓰는 도형 크기와 선분 위치로 우클릭 대상 판정 */
 const hitShape = (shape: MapShape, x: number, y: number, tolerance: number) => {
   if (shape.type === 6) {
@@ -268,11 +292,13 @@ const hitShape = (shape: MapShape, x: number, y: number, tolerance: number) => {
       down <= lines.length * size * 1.3 + tolerance
     )
   }
+
   if (shape.type === 5)
     return (
       projectPoint({ x, y }, { x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }).distance <=
       tolerance + shape.strokeWidth * 5
     )
+
   const cx = (shape.x1 + shape.x2) / 2
   const cy = (shape.y1 + shape.y2) / 2
   const halfWidth = (shape.type === 3 ? shape.width : Math.abs(shape.x2 - shape.x1)) / 2 + tolerance
@@ -284,10 +310,13 @@ const hitShape = (shape: MapShape, x: number, y: number, tolerance: number) => {
         : Math.abs(shape.y2 - shape.y1)) /
       2 +
     tolerance
-  if (shape.type === 3 || shape.type === 4)
+  
+    if (shape.type === 3 || shape.type === 4)
     return ((x - cx) / halfWidth) ** 2 + ((y - cy) / halfHeight) ** 2 <= 1
+
   return Math.abs(x - cx) <= halfWidth && Math.abs(y - cy) <= halfHeight
 }
+
 /** 노드의 출발 경로별 차량 각도 또는 지정 각도로 차량 외곽을 배치 */
 const placeVehicle = (nodeId: number | null, degree?: number) => {
   if (nodeId === null) return
@@ -314,6 +343,7 @@ const placeVehicle = (nodeId: number | null, degree?: number) => {
   vehicleCount.value++
   closeMenu()
 }
+
 /** 원본 AGV 설정 파일을 읽어 이후 배치할 차량의 규격을 적용 */
 const loadVehicleConfig = async (event: Event) => {
   const input = event.currentTarget as HTMLInputElement
@@ -906,8 +936,8 @@ defineExpose({ fit, focus, zoomBy, capture })
         class="mt-2"
         @submit.prevent="calibrate"
       >
-        <label>
-          기준 노드 A
+        <label class="app-form-field">
+          <span class="app-form-field-label">기준 노드 A</span>
           <select
             v-model="referenceFrom"
             required
@@ -923,8 +953,8 @@ defineExpose({ fit, focus, zoomBy, capture })
             </option>
           </select>
         </label>
-        <label>
-          기준 노드 B
+        <label class="app-form-field">
+          <span class="app-form-field-label">기준 노드 B</span>
           <select
             v-model="referenceTo"
             required
@@ -940,8 +970,8 @@ defineExpose({ fit, focus, zoomBy, capture })
             </option>
           </select>
         </label>
-        <label>
-          실제 거리 (mm)
+        <label class="app-form-field">
+          <span class="app-form-field-label">실제 거리 (mm)</span>
           <input
             v-model.number="referenceDistance"
             type="number"
@@ -1268,19 +1298,23 @@ defineExpose({ fit, focus, zoomBy, capture })
       :key="editor.mapRevision"
       v-model="contextData"
     />
-    <v-dialog
+    <AppDialog
       :model-value="!!repeat"
+      title="Repeat Insert"
       max-width="420"
+      :apply-disabled="editor.readOnly"
+      apply-label="삽입"
       @update:model-value="repeat = undefined"
+      @apply="applyRepeat"
     >
-      <v-card
-        v-if="repeat"
-        title="Repeat Insert"
-      >
-        <v-card-text>
+      <template v-if="repeat">
+        <FormField
+          label="연결 경로"
+          v-slot="{ id: fieldId }"
+        >
           <v-select
+            :id="fieldId"
             v-model="repeat.edgeId"
-            label="연결 경로"
             :items="
               repeatRoutes(repeat.nodeId).map(({ edge, from, to }) => ({
                 title: `N${from.id} → N${to.id}`,
@@ -1288,49 +1322,53 @@ defineExpose({ fit, focus, zoomBy, capture })
               }))
             "
           />
+        </FormField>
+        <FormField
+          label="삽입 간격 mm"
+          v-slot="{ id: fieldId }"
+        >
           <v-text-field
+            :id="fieldId"
             v-model.number="repeat.spacing"
             type="number"
             min="1"
             step="1"
-            label="삽입 간격 mm"
             @keydown.enter="applyRepeat"
           />
+        </FormField>
+        <FormField
+          label="간격 계산 방향"
+          v-slot="{ id: fieldId }"
+        >
           <v-select
+            :id="fieldId"
             v-model="repeat.origin"
-            label="간격 계산 방향"
             :items="[
               { title: '현재 노드에서 시작', value: 'start' },
               { title: '연결 노드에서 시작', value: 'end' },
               { title: '양 끝에서 시작', value: 'both' },
             ]"
           />
+        </FormField>
+        <FormField
+          label="간격마다 반복 삽입"
+          v-slot="{ id: fieldId }"
+        >
           <v-checkbox
+            :id="fieldId"
             v-model="repeat.repeat"
-            label="간격마다 반복 삽입"
             hide-details
           />
-          <p
-            v-if="repeatError"
-            role="alert"
-            class="text-error"
-          >
-            {{ repeatError }}
-          </p>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn @click="repeat = undefined">취소</v-btn>
-          <v-btn
-            color="primary"
-            :disabled="editor.readOnly"
-            @click="applyRepeat"
-          >
-            삽입
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+        </FormField>
+        <p
+          v-if="repeatError"
+          role="alert"
+          class="text-error"
+        >
+          {{ repeatError }}
+        </p>
+      </template>
+    </AppDialog>
     <form
       v-if="draft.open"
       class="mgs-node-form position-absolute pa-2"
@@ -1342,8 +1380,8 @@ defineExpose({ fit, focus, zoomBy, capture })
       <strong>
         Add Node · {{ editor.curveOptions.force || draftCurve ? '커브 노드' : '직선 노드' }}
       </strong>
-      <label>
-        X ({{ editor.document.units }})
+      <label class="app-form-field">
+        <span class="app-form-field-label">X ( {{ editor.document.units }} )</span>
         <input
           v-model.number="draft.x"
           type="number"
@@ -1351,16 +1389,16 @@ defineExpose({ fit, focus, zoomBy, capture })
           data-testid="add-x"
         />
       </label>
-      <label>
-        Y ({{ editor.document.units }})
+      <label class="app-form-field">
+        <span class="app-form-field-label">Y ( {{ editor.document.units }} )</span>
         <input
           v-model.number="draft.y"
           type="number"
           required
         />
       </label>
-      <label>
-        Connected Node
+      <label class="app-form-field">
+        <span class="app-form-field-label">Connected Node</span>
         <select v-model="draft.connection">
           <option :value="null">없음</option>
           <option
@@ -1373,8 +1411,8 @@ defineExpose({ fit, focus, zoomBy, capture })
         </select>
       </label>
       <template v-if="editor.curveOptions.force || editor.curveOptions.autoSelect">
-        <label>
-          Radius (mm)
+        <label class="app-form-field">
+          <span class="app-form-field-label">Radius (mm)</span>
           <input
             v-model.number="editor.curveOptions.radius"
             type="number"
@@ -1385,8 +1423,8 @@ defineExpose({ fit, focus, zoomBy, capture })
             data-testid="add-curve-radius"
           />
         </label>
-        <label>
-          Curve Degree (°)
+        <label class="app-form-field">
+          <span class="app-form-field-label">Curve Degree (°)</span>
           <input
             v-model.number="editor.curveOptions.angle"
             type="number"
@@ -1397,8 +1435,8 @@ defineExpose({ fit, focus, zoomBy, capture })
             data-testid="add-curve-angle"
           />
         </label>
-        <label>
-          Divide Degree (°)
+        <label class="app-form-field">
+          <span class="app-form-field-label">Divide Degree (°)</span>
           <input
             v-model.number="editor.curveOptions.divide"
             type="number"

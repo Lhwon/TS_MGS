@@ -1,14 +1,33 @@
-import type { SceneResource, SceneResourceReader } from '@bem/map3d'
+import {
+  sceneResourceHash,
+  type FacilityDocument,
+  type SceneResource,
+  type SceneResourceReader,
+} from '@bem/map3d'
 
 /** 웹 편집에서 등록한 바닥 이미지의 해시별 원본 보관 */
 const registeredTextures = new Map<string, ArrayBuffer>()
+const projectReaders = new Map<string, SceneResourceReader>()
+const resourceKey = ({ uri, hash }: SceneResource) => uri.toLowerCase() + ':' + hash
+
+/** 열린 웹 프로젝트의 리소스를 배치 및 실행 취소에서 재사용 */
+export const registerBrowserSceneResources = (
+  document: FacilityDocument,
+  reader: SceneResourceReader,
+) => {
+  for (const { glb } of document.assets) if (glb?.uri) projectReaders.set(resourceKey(glb), reader)
+  for (const { texture } of document.floors ?? [])
+    if (texture) projectReaders.set(resourceKey(texture), reader)
+}
 
 /** 편집기에서 등록하거나 연 설계의 외부 리소스 읽기 */
 export const readSceneResource: SceneResourceReader = (reference) => {
   const bytes = registeredTextures.get(reference.hash)
   if (reference.uri === `textures/${reference.hash}.webp` && bytes) return Promise.resolve(bytes)
   if (window.desktop?.readSceneResource) return window.desktop.readSceneResource(reference)
-  return Promise.reject(new Error('외부 리소스가 포함된 설계는 데스크톱 앱에서 열어 주세요.'))
+  const reader = projectReaders.get(resourceKey(reference))
+  if (reader) return reader(reference)
+  return Promise.reject(new Error('외부 리소스를 읽으려면 설계 폴더를 열어 주세요.'))
 }
 
 /** 사용자 이미지를 제한된 해상도의 정적 바닥 텍스처로 변환하여 등록 */
@@ -54,9 +73,7 @@ export const registerFloorTexture = async (file: File): Promise<SceneResource> =
     if (blob.size > 12 * 1024 * 1024) throw new Error('변환된 바닥 이미지는 12MB 이하여야 합니다.')
     const bytes = await blob.arrayBuffer()
     if (window.desktop?.stageSceneTexture) return window.desktop.stageSceneTexture(bytes)
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (value) =>
-      value.toString(16).padStart(2, '0'),
-    ).join('')
+    const hash = await sceneResourceHash(bytes)
     registeredTextures.set(hash, bytes)
     return { uri: `textures/${hash}.webp`, hash }
   } catch (cause) {

@@ -1,8 +1,8 @@
 /**
- * 파일명: styles.scss
- * 설명: 로컬 글꼴과 입력 및 버튼의 공통 시각 상태와 테마 기준
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: styles.scss
+  ● 설명: 로컬 글꼴과 입력 및 버튼의 공통 시각 상태와 테마 기준
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 @font-face {
   font-family: 'Pretendard';
@@ -309,21 +309,26 @@ input[type='checkbox'] {
   box-shadow: var(--shadow);
 }
 
-/** 대화상자 제목과 본문 및 실행 버튼의 공통 간격과 줄바꿈 적용 */
-.v-dialog .v-card-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
+.app-form-field {
+  display: grid !important;
+  grid-template-columns: minmax(0, var(--form-label-width, 36%)) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
 }
 
-.v-dialog .v-card-actions {
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  min-height: 56px;
-  padding: 12px 24px;
-  border-block-start: 1px solid var(--border);
+.app-form-field > :not(.app-form-field-label) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.app-form-field-label {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .v-btn .v-btn__content {
@@ -532,8 +537,7 @@ textarea::placeholder {
   color: var(--text);
 }
 
-.popup-drag-handle,
-.v-dialog > .v-overlay__content > .v-card > .v-card-item {
+.popup-drag-handle {
   cursor: grab;
   touch-action: none;
   user-select: none;

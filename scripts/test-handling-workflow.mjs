@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const output = path.resolve('artifacts/handling-models')
 await fs.mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })

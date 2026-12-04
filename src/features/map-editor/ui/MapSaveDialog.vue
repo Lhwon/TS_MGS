@@ -1,10 +1,12 @@
 <!--
- * 파일명: MapSaveDialog.vue
- * 설명: 지도와 영역 및 Around와 AES를 같은 버전으로 저장할 항목을 구성하는 저장창
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: MapSaveDialog.vue
+  ● 설명: 지도와 영역 및 Around와 AES를 같은 버전으로 저장할 항목을 구성하는 저장창
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { reactive, ref } from 'vue'
 import {
   DEFAULT_AES_VEHICLE,
@@ -58,112 +60,117 @@ const save = () => {
 }
 </script>
 <template>
-  <v-dialog
+  <AppDialog
     v-model="open"
+    title="Map Save"
     max-width="760"
-    scrollable
-    :persistent="busy"
+    card-test-id="map-save-dialog"
+    :close-disabled="busy"
+    :apply-loading="busy"
+    apply-label="저장"
+    @apply="save"
   >
-    <v-card
-      title="Map Save"
-      data-testid="map-save-dialog"
+    <p class="mb-3">JMAPX와 선택한 부가 데이터를 같은 새 버전으로 저장</p>
+    <FormField
+      label="Bay · Bay Group · Zone · Offset · Port Limit"
+      v-slot="{ id: fieldId }"
     >
-      <v-card-text>
-        <p class="mb-3">JMAPX와 선택한 부가 데이터를 같은 새 버전으로 저장</p>
-        <v-checkbox
-          v-model="options.includeAreas"
-          label="Bay · Bay Group · Zone · Offset · Port Limit"
-          hide-details
+      <v-checkbox
+        :id="fieldId"
+        v-model="options.includeAreas"
+        hide-details
+        :disabled="busy"
+      />
+    </FormField>
+    <FormField
+      label="Around Data 생성"
+      v-slot="{ id: fieldId }"
+    >
+      <v-checkbox
+        :id="fieldId"
+        v-model="options.includeAround"
+        hide-details
+        :disabled="busy"
+      />
+    </FormField>
+    <FormField
+      v-if="options.includeAround"
+      label="주변 조회 반경 mm"
+      class="mt-3"
+      v-slot="{ id: fieldId }"
+    >
+      <v-text-field
+        :id="fieldId"
+        v-model="options.aroundRadius"
+        type="number"
+        :disabled="busy"
+      />
+    </FormField>
+    <FormField
+      label="AES Data 생성"
+      v-slot="{ id: fieldId }"
+    >
+      <v-checkbox
+        :id="fieldId"
+        v-model="options.includeAes"
+        hide-details
+        :disabled="busy"
+      />
+    </FormField>
+    <div
+      v-if="options.includeAes"
+      class="mt-4"
+    >
+      <label class="app-form-field mb-3">
+        <span class="app-form-field-label">AGV_TYPE.INI · AGV_TYPE_01</span>
+        <input
+          class="d-block mt-2"
+          type="file"
+          accept=".ini"
           :disabled="busy"
+          @change="loadVehicle"
         />
-        <v-checkbox
-          v-model="options.includeAround"
-          label="Around Data 생성"
-          hide-details
-          :disabled="busy"
-        />
-        <v-text-field
-          v-if="options.includeAround"
-          v-model="options.aroundRadius"
-          label="주변 조회 반경 mm"
-          type="number"
-          class="mt-3"
-          :disabled="busy"
-        />
-        <v-checkbox
-          v-model="options.includeAes"
-          label="AES Data 생성"
-          hide-details
-          :disabled="busy"
-        />
-        <div
-          v-if="options.includeAes"
-          class="mt-4"
+      </label>
+      <p class="text-caption mb-3">{{ vehicleName }}</p>
+      <div class="vehicle-fields">
+        <FormField
+          v-for="field in [
+            { key: 'width', label: '차량 폭 mm' },
+            { key: 'height', label: '차량 높이 mm' },
+            { key: 'leftWidth', label: '왼쪽 중심 Offset mm' },
+            { key: 'topHeight', label: '위쪽 중심 Offset mm' },
+            { key: 'sampleLength', label: '외곽 표본 간격 mm' },
+            { key: 'detectionDistance', label: '검출 여유 mm' },
+            { key: 'searchRatio', label: '탐색 반경 배율' },
+          ]"
+          :key="field.key"
+          :label="field.label"
+          v-slot="{ id: fieldId }"
         >
-          <label class="d-block mb-3">
-            AGV_TYPE.INI · AGV_TYPE_01
-            <input
-              class="d-block mt-2"
-              type="file"
-              accept=".ini"
-              :disabled="busy"
-              @change="loadVehicle"
-            />
-          </label>
-          <p class="text-caption mb-3">{{ vehicleName }}</p>
-          <div class="vehicle-fields">
-            <v-text-field
-              v-for="field in [
-                { key: 'width', label: '차량 폭 mm' },
-                { key: 'height', label: '차량 높이 mm' },
-                { key: 'leftWidth', label: '왼쪽 중심 Offset mm' },
-                { key: 'topHeight', label: '위쪽 중심 Offset mm' },
-                { key: 'sampleLength', label: '외곽 표본 간격 mm' },
-                { key: 'detectionDistance', label: '검출 여유 mm' },
-                { key: 'searchRatio', label: '탐색 반경 배율' },
-              ]"
-              :key="field.key"
-              v-model="options.vehicle[field.key as keyof typeof options.vehicle]"
-              :label="field.label"
-              type="number"
-              :disabled="busy"
-            />
-          </div>
-        </div>
-        <p
-          v-if="error"
-          class="text-error mt-3"
-          role="alert"
-        >
-          {{ error }}
-        </p>
-        <p
-          v-if="props.message"
-          class="text-body-2 mt-3"
-          role="status"
-        >
-          {{ props.message }}
-        </p>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn
-          :disabled="busy"
-          @click="open = false"
-        >
-          취소
-        </v-btn>
-        <v-btn
-          variant="flat"
-          color="primary"
-          :loading="busy"
-          @click="save"
-        >
-          저장
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+          <v-text-field
+            :id="fieldId"
+            v-model="options.vehicle[field.key as keyof typeof options.vehicle]"
+            type="number"
+            :disabled="busy"
+          />
+        </FormField>
+      </div>
+    </div>
+    <p
+      v-if="error"
+      class="text-error mt-3"
+      role="alert"
+    >
+      {{ error }}
+    </p>
+    <p
+      v-if="props.message"
+      class="text-body-2 mt-3"
+      role="status"
+    >
+      {{ props.message }}
+    </p>
+  </AppDialog>
 </template>
 <style scoped lang="scss">
 .vehicle-fields {

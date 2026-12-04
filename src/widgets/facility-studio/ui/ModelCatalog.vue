@@ -1,13 +1,13 @@
 <!--
- * 파일명: ModelCatalog.vue
- * 설명: 기본 및 사용자 모델의 검색과 선택 및 배치를 제공하는 우측 카탈로그
- * 작성자: 이희원
- * 작성일자: 2026-11-20
+ ● 파일명: ModelCatalog.vue
+  ● 설명: 기본 및 사용자 모델의 검색과 선택 및 배치를 제공하는 우측 카탈로그
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-20
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiClose, mdiCubeOutline, mdiFolderOpenOutline } from '@mdi/js'
-import { VIcon, VProgressLinear } from 'vuetify/components'
 import { facilityLight, type FacilityAsset } from '@bem/map3d'
 import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
 import { createModelThumbnails } from '@/widgets/facility-studio/lib/modelThumbnails.ts'
@@ -183,8 +183,29 @@ watch(
           @click="setSelecting(!selecting)"
         />
       </div>
-      <v-text-field v-model="search" label="모델 이름 검색" density="compact" hide-details />
-      <v-select v-model="size" :items="sizes" label="모델 크기" density="compact" hide-details />
+      <FormField
+        label="모델 이름 검색"
+        v-slot="{ id: fieldId }"
+      >
+        <v-text-field
+          :id="fieldId"
+          v-model="search"
+          density="compact"
+          hide-details
+        />
+      </FormField>
+      <FormField
+        label="모델 크기"
+        v-slot="{ id: fieldId }"
+      >
+        <v-select
+          :id="fieldId"
+          v-model="size"
+          :items="sizes"
+          density="compact"
+          hide-details
+        />
+      </FormField>
     </header>
 
     <div class="catalog-body flex-grow-1 overflow-auto px-3 pb-3">

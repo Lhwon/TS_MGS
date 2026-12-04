@@ -1,8 +1,8 @@
 /**
- * 파일명: createMapLabels.ts
- * 설명: 두 지도 화면에서 공유하는 원본 라벨 위치와 글꼴 및 색상 구성
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: createMapLabels.ts
+  ● 설명: 두 지도 화면에서 공유하는 원본 라벨 위치와 글꼴 및 색상 구성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import type { MapDocument, MapPort } from '@/entities/map/model/map.ts'
 import {

@@ -1,12 +1,12 @@
 /**
- * 파일명: draggablePopups.ts
- * 설명: 팝업 제목 표시줄 드래그와 앱 화면 경계 처리
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: draggablePopups.ts
+  ● 설명: 팝업 제목 표시줄 드래그와 앱 화면 경계 처리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 
-const headingSelector = '.popup-drag-handle, .v-dialog > .v-overlay__content > .v-card > .v-card-item'
-const popupSelector = 'dialog, .v-dialog > .v-overlay__content'
+const headingSelector = '.popup-drag-handle'
+const popupSelector = '.v-dialog > .v-overlay__content'
 
 /** 화면 안에 팝업이 들어오도록 이동량을 제한하는 계산 */
 const clampOffset = (offset: number, start: number, end: number, viewport: number) =>
@@ -91,20 +91,11 @@ export const enablePopupDragging = () => {
     }
   }
 
-  /** 네이티브 팝업을 다시 열 때 원래 위치로 표시하는 초기화 */
-  const resetNativePosition = (event: Event) => {
-    if (!(event.target instanceof HTMLDialogElement) || event.target.open) return
-    event.target.style.removeProperty('translate')
-    delete event.target.dataset.popupMoved
-    if (drag?.popup === event.target) drag = undefined
-  }
-
   document.addEventListener('pointerdown', start, options)
   document.addEventListener('pointermove', move, options)
   document.addEventListener('pointerup', stop, options)
   document.addEventListener('pointercancel', stop, options)
   document.addEventListener('lostpointercapture', stop, options)
-  document.addEventListener('close', resetNativePosition, { ...options, capture: true })
   window.addEventListener('resize', fitMovedPopups, options)
 
   return () => listeners.abort()

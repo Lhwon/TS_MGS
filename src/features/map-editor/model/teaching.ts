@@ -1,8 +1,8 @@
 /**
- * 파일명: teaching.ts
- * 설명: 원본 Teaching 열 이름과 Real ID 기준으로 좌표 및 경로 제어와 포트 설정을 적용하는 편집
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: teaching.ts
+  ● 설명: 원본 Teaching 열 이름과 Real ID 기준으로 좌표 및 경로 제어와 포트 설정을 적용하는 편집
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 export interface TeachingSheet {

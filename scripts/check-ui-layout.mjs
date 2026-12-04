@@ -9,12 +9,10 @@ import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-layout-'))
 const server = await createServer({
+  cacheDir: path.join(output, 'vite'),
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 })
 const reports = [],
@@ -33,6 +31,48 @@ try {
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
   await page.getByTestId('mode-facility').waitFor()
   await page.evaluate(() => document.fonts.ready)
+
+  // 동적 콘텐츠 주입과 공통 닫기 동작 검증
+  await page.keyboard.press('?')
+  const shortcutHelp = page.getByRole('dialog', { name: '편집 단축키' })
+  await shortcutHelp.locator('kbd').first().waitFor()
+  assert.equal(await shortcutHelp.locator('.v-overlay__scrim').count(), 0)
+  const dialogPadding = await shortcutHelp.locator('.v-card-text').evaluate((body) =>
+    getComputedStyle(body).padding,
+  )
+  assert.equal(dialogPadding, '8px')
+  await page.mouse.click(2, 2)
+  assert.equal(await shortcutHelp.isVisible(), true)
+  await shortcutHelp.getByRole('button', { name: '도움말 닫기' }).click()
+  await shortcutHelp.waitFor({ state: 'hidden' })
+  await page.keyboard.press('?')
+  await shortcutHelp.waitFor()
+  await page.waitForFunction(() =>
+    document.querySelector('.v-dialog.v-overlay--active')?.contains(document.activeElement),
+  )
+  await page.keyboard.press('Escape')
+  await shortcutHelp.waitFor({ state: 'hidden' })
+
+  // Vuetify와 기본 선택 요소의 라벨 배치 및 연결 검증
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    useEditor().curveSettingsOpen = true
+  })
+  const curveDialog = page.getByTestId('curve-settings')
+  for (const field of [
+    curveDialog.getByRole('spinbutton', { name: 'Radius (mm)', exact: true }),
+    curveDialog.getByRole('combobox', { name: 'Direction', exact: true }),
+  ]) {
+    const aligned = await field.evaluate((input) => {
+      const row = input.closest('.app-form-field')
+      const label = row.querySelector('.app-form-field-label')
+      return label.getBoundingClientRect().right <= input.getBoundingClientRect().left
+    })
+    assert.equal(aligned, true)
+  }
+  await curveDialog.getByRole('button', { name: '팝업 닫기' }).click()
+  await curveDialog.waitFor({ state: 'hidden' })
+
   /** 레이아웃 반영 이후 버튼 안의 실제 텍스트와 아이콘 위치 측정 */
   const audit = async (scope) => {
     await page.evaluate(
@@ -160,12 +200,14 @@ try {
           },
         )
         const active = document.activeElement
-        const titleLeft = card.querySelector('.v-card-title').getBoundingClientRect().left
-        const bodyLeft = card.querySelector('.tutorial-chooser-intro').getBoundingClientRect().left
+        const title = card.querySelector('.v-card-title').getBoundingClientRect()
+        const close = card.querySelector('.popup-drag-handle button').getBoundingClientRect()
         return {
           buttons,
-          titleLeft,
-          bodyLeft,
+          titleLeft: title.left,
+          titleRight: title.right,
+          closeLeft: close.left,
+          closeRight: close.right,
           width: rect.width,
           left: rect.left,
           right: rect.right,
@@ -189,7 +231,11 @@ try {
         issues.push({ scope: `${theme}-${width}-tutorial-alignment`, dialog })
       if (dialog.active.includes('v-card') && dialog.outline !== 'none')
         issues.push({ scope: `${theme}-${width}-dialog-focus`, dialog })
-      if (Math.abs(dialog.titleLeft - dialog.bodyLeft) > 1)
+      if (
+        dialog.titleLeft < dialog.left ||
+        dialog.titleRight > dialog.closeLeft ||
+        dialog.closeRight > dialog.right
+      )
         issues.push({ scope: `${theme}-${width}-dialog-heading`, dialog })
       if (width === 1366)
         await page.screenshot({
@@ -203,7 +249,10 @@ try {
       }))
       if (focus.tag === 'BUTTON' && focus.outline === 'none')
         issues.push({ scope: `${theme}-${width}-keyboard-focus`, focus })
-      await chooser.getByRole('button', { name: '닫기', exact: true }).click()
+      // 팝업 바깥 클릭 시 유지하고 제목 표시줄의 닫기 버튼으로 종료 검증
+      await page.mouse.click(2, 2)
+      assert.equal(await chooser.isVisible(), true)
+      await chooser.getByRole('button', { name: '팝업 닫기', exact: true }).click()
       if (width === 1366) {
         await tabs.getByRole('tab', { name: 'Facility', exact: true }).click()
         await page.evaluate(async () => {
@@ -270,6 +319,9 @@ try {
         await page.getByTestId('new-model').click()
         const designer = page.getByTestId('model-designer')
         await designer.waitFor()
+        const cancel = await designer.getByTestId('designer-close').boundingBox()
+        const apply = await designer.getByTestId('model-apply').boundingBox()
+        assert.ok(cancel.x + cancel.width <= apply.x)
         const designerBox = await designer.boundingBox()
         if (
           designerBox.x < 0 ||

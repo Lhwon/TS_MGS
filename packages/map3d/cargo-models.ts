@@ -3,7 +3,7 @@ import type { FacilityAsset } from './index'
 // 모델 생성기로 관리하는 공통 캐리어 원본
 export const cargoModels: readonly FacilityAsset[] = [
   {
-    id: 'ceram-mp5-wooden-crate',
+    id: 'builtin-wooden-crate',
     name: '나무 박스 적재물 · 단품',
     kind: 'equipment',
     parts: [],
@@ -14,7 +14,7 @@ export const cargoModels: readonly FacilityAsset[] = [
     },
   },
   {
-    id: 'ceram-mp5-wooden-crate-stack',
+    id: 'builtin-wooden-crate-stack',
     name: '나무 박스 적재물 · 수직 2단',
     kind: 'equipment',
     parts: [],

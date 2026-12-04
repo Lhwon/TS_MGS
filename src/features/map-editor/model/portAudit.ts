@@ -1,8 +1,8 @@
 /**
- * 파일명: portAudit.ts
- * 설명: 원본 불법 포트 검사 기준과 현재 맵의 포트 및 노드 참조 진단
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: portAudit.ts
+  ● 설명: 원본 불법 포트 검사 기준과 현재 맵의 포트 및 노드 참조 진단
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { PORT_RESERVATIONS } from '@/entities/map/model/portSettings.ts'
 import { type MapDocument } from '@/entities/map/model/map.ts'

@@ -1,8 +1,8 @@
 /**
- * 파일명: questions.ts
- * 설명: 작업 종류와 무관한 사용자 질문과 입력값 및 선택 응답의 공통 계약과 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: questions.ts
+  ● 설명: 작업 종류와 무관한 사용자 질문과 입력값 및 선택 응답의 공통 계약과 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 export type AgentValue = string | number | boolean | string[]
 export interface AgentChoice {

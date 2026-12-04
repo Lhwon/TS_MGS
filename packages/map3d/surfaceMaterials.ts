@@ -1,8 +1,8 @@
 /**
- * 파일명: surfaceMaterials.ts
- * 설명: 설비 부품 표면의 반사 특성과 기존 모델의 기본 재질
- * 작성자: 이희원
- * 작성일자: 2026-11-20
+ ● 파일명: surfaceMaterials.ts
+  ● 설명: 설비 부품 표면의 반사 특성과 기존 모델의 기본 재질
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-20
  */
 export const surfaceMaterials = {
   plaster: { label: '무광 도장 벽', roughness: 0.91, metalness: 0 },

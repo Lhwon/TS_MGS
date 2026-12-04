@@ -1,10 +1,12 @@
 <!--
- * 파일명: PathPlanTest.vue
- * 설명: 지도에서 출발과 도착 노드를 선택하고 계획 경로와 차량 Bay를 확인하는 작업창
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: PathPlanTest.vue
+  ● 설명: 지도에서 출발과 도착 노드를 선택하고 계획 경로와 차량 Bay를 확인하는 작업창
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { shortestMapPath } from '@/features/map-editor/model/operations.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
@@ -77,76 +79,116 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-dialog
+  <AppDialog
     v-model="editor.pathPlanOpen"
-    :scrim="false"
+    title="Path Planning Test"
+    max-width="720"
     :retain-focus="false"
     scroll-strategy="none"
     content-class="mgs-path-plan-overlay"
-    max-width="720"
-    persistent
-    @keydown.esc="editor.pathPlanOpen = false"
+    card-test-id="path-plan-test"
+    cancel-label="Close"
+    :show-apply="false"
   >
-    <v-card class="pa-4" data-testid="path-plan-test">
-      <div class="popup-drag-handle d-flex justify-space-between align-center ga-2">
-        <strong>Path Planning Test</strong>
-        <v-btn size="small" @click="editor.pathPlanOpen = false">Close</v-btn>
-      </div>
-      <div class="planning-content mt-3">
-        <div class="planning-result">
-          <p class="mb-3 text-body-2">
-            {{ editor.pathPlanTargets.length === 1 ? '지도에서 도착 노드를 선택하세요.' : '지도에서 출발 노드와 도착 노드를 차례대로 선택하세요.' }}
-          </p>
-          <p v-if="editor.pathPlanTargets.length" class="mb-2">
-            Start N{{ editor.pathPlanTargets[0] }}
-            <span v-if="editor.pathPlanTargets.length > 1"> → N{{ editor.pathPlanTargets[1] }}</span>
-          </p>
-          <p v-if="result?.error" class="text-error" role="alert">{{ result.error }}</p>
-          <div v-if="result?.path" class="planning-table">
-            <p class="mb-2">{{ Math.round(result.path.distance).toLocaleString() }} {{ result.path.units }}</p>
-            <table>
-              <thead><tr><th>Order</th><th>Node ID</th><th>Real ID</th></tr></thead>
-              <tbody>
-                <tr v-for="(node, index) in rows" :key="node.id">
-                  <td>{{ index + 1 }}</td><td>{{ node.id }}</td><td>{{ node.realId ?? '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="planning-options d-flex flex-column ga-2">
-          <label title="원본 Block PP 엔진 이관 중"><input type="checkbox" disabled /> Use Block PP</label>
-          <label><input v-model="animate" type="checkbox" /> Use Animation</label>
-          <label><input v-model="stepByStep" type="checkbox" /> One step by step</label>
-          <label><input v-model="showVirtual" type="checkbox" /> Show Virtual Node</label>
-          <label><input v-model="showCurve" type="checkbox" /> Show Curve Node</label>
-          <v-btn
-            v-if="stepByStep"
-            size="small"
-            :disabled="!result?.path || shownNodes >= result.path.nodes.length"
-            @click="shownNodes++"
-          >Next</v-btn>
-          <fieldset class="vehicle-bay pa-2">
-            <legend>Vehicle Bay</legend>
-            <p class="text-caption">{{ vehicleBays.join(', ') || 'All' }}</p>
-            <form class="d-flex ga-1 my-1" @submit.prevent="addBay">
-              <input v-model.number="bay" type="number" min="1" max="999" aria-label="Vehicle Bay" />
-              <v-btn type="submit" size="x-small">Add</v-btn>
-            </form>
-            <v-btn size="x-small" :disabled="!vehicleBays.length" @click="vehicleBays = []">Clear</v-btn>
-          </fieldset>
-          <v-btn size="small" @click="clear">Path Clear</v-btn>
+    <div class="planning-content mt-3">
+      <div class="planning-result">
+        <p class="mb-3 text-body-2">
+          {{ editor.pathPlanTargets.length === 1 ? '지도에서 도착 노드를 선택하세요.' : '지도에서 출발 노드와 도착 노드를 차례대로 선택하세요.' }}
+        </p>
+        <p v-if="editor.pathPlanTargets.length" class="mb-2">
+          Start N{{ editor.pathPlanTargets[0] }}
+          <span v-if="editor.pathPlanTargets.length > 1"> → N{{ editor.pathPlanTargets[1] }}</span>
+        </p>
+        <p v-if="result?.error" class="text-error" role="alert">{{ result.error }}</p>
+        <div v-if="result?.path" class="planning-table">
+          <p class="mb-2">{{ Math.round(result.path.distance).toLocaleString() }} {{ result.path.units }}</p>
+          <table>
+            <thead><tr><th>Order</th><th>Node ID</th><th>Real ID</th></tr></thead>
+            <tbody>
+              <tr v-for="(node, index) in rows" :key="node.id">
+                <td>{{ index + 1 }}</td><td>{{ node.id }}</td><td>{{ node.realId ?? '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
-    </v-card>
-  </v-dialog>
+      <div class="planning-options d-flex flex-column ga-2">
+        <label
+          title="원본 Block PP 엔진 이관 중"
+          class="app-form-field"
+        >
+          <span class="app-form-field-label">Use Block PP</span>
+          <input
+            type="checkbox"
+            disabled
+          />
+        </label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">Use Animation</span>
+          <input
+            v-model="animate"
+            type="checkbox"
+          />
+        </label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">One step by step</span>
+          <input
+            v-model="stepByStep"
+            type="checkbox"
+          />
+        </label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">Show Virtual Node</span>
+          <input
+            v-model="showVirtual"
+            type="checkbox"
+          />
+        </label>
+        <label class="app-form-field">
+          <span class="app-form-field-label">Show Curve Node</span>
+          <input
+            v-model="showCurve"
+            type="checkbox"
+          />
+        </label>
+        <v-btn
+          v-if="stepByStep"
+          size="small"
+          :disabled="!result?.path || shownNodes >= result.path.nodes.length"
+          @click="shownNodes++"
+        >Next</v-btn>
+        <fieldset class="vehicle-bay pa-2">
+          <legend>Vehicle Bay</legend>
+          <p class="text-caption">{{ vehicleBays.join(', ') || 'All' }}</p>
+          <form class="d-flex ga-1 my-1" @submit.prevent="addBay">
+            <FormField
+              label="Vehicle Bay"
+              v-slot="{ id: fieldId }"
+            >
+              <input
+                :id="fieldId"
+                v-model.number="bay"
+                type="number"
+                min="1"
+                max="999"
+                aria-label="Vehicle Bay"
+              />
+            </FormField>
+            <v-btn type="submit" size="x-small">Add</v-btn>
+          </form>
+          <v-btn size="x-small" :disabled="!vehicleBays.length" @click="vehicleBays = []">Clear</v-btn>
+        </fieldset>
+        <v-btn size="small" @click="clear">Path Clear</v-btn>
+      </div>
+    </div>
+  </AppDialog>
 </template>
 
 <style scoped lang="scss">
 :global(.mgs-path-plan-overlay) {
   align-self: flex-end;
+  inset-inline-start: 0;
   margin-block-end: 36px;
-  margin-inline-end: auto;
 }
 
 .planning-content {

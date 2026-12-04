@@ -19,7 +19,7 @@ const load = (filename) => {
 }
 const contract = load('packages/map3d/index.ts')
 const library = contract.parseEquipmentLibrary(
-  fs.readFileSync('src/entities/facility/ceram-mp5.equipment.json', 'utf8'),
+  fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'),
 )
 assert.equal(library.assets.length, 23)
 /** 표면 보강 전후 형상과 원본 텍스처 보존 및 반복 변환 무변경 검증 */
@@ -54,7 +54,7 @@ for (const asset of library.assets) {
   })
   assert.deepEqual(enhanceGlb(after), after)
 }
-assert.ok(library.assets.every((asset) => !/\b(?:ceram|mp[45])\b/i.test(asset.name)))
+assert.ok(library.assets.every((asset) => asset.id.startsWith('builtin-')))
 for (const tier of [1, 2, 3, 4]) {
   const rack = library.assets.find((asset) => asset.name === `보관 랙 · ${tier}단`)
   const buffer = Buffer.from(rack.glb.data, 'base64')
@@ -233,6 +233,30 @@ assert.equal(opening.find((part) => part.name === '상부 벽체').size.x * 2, 1
 assert.ok(opening.filter((part) => part.wall).every((part) => contract.surfaceForPart(part) === 'wood'))
 assert.equal(contract.surfaceForPart(opening.find((part) => part.name === '문틀')), 'paintedSteel')
 assert.equal(contract.surfaceForPart(opening.find((part) => part.name === '문짝')), 'wood')
+// 벽의 축별 배율을 적용한 열린 문짝 치수와 개구부의 보존 및 파일 왕복 검증
+const withOpenDoor = {
+  ...withDoor,
+  scale: { x: 2, y: 1.4, z: 1 },
+  wallDoors: [{ ...withDoor.wallDoors[0], open: true }],
+}
+const openDoorFiles = contract.exportFacilityFiles({
+  ...contract.emptyFacilityDocument(),
+  assets: [doorWall],
+  instances: [withOpenDoor],
+})
+const restoredOpenDoor = contract.importFacilityFiles(
+  JSON.stringify(openDoorFiles.layout),
+  JSON.stringify(openDoorFiles.library),
+).instances[0]
+assert.deepEqual(restoredOpenDoor.wallDoors, withOpenDoor.wallDoors)
+const openParts = contract.instanceParts(doorWall, restoredOpenDoor)
+const openLeaf = openParts.find((part) => part.name === '문짝')
+const closedLeaf = opening.find((part) => part.name === '문짝')
+assert.equal(openLeaf.rotation, -90)
+assert.ok(openLeaf.position.y < doorWall.parts[0].position.y)
+assert.ok(Math.abs(openLeaf.size.x * withOpenDoor.scale.y - closedLeaf.size.x * withDoor.scale.x) < 1e-9)
+assert.equal(openLeaf.size.y * withOpenDoor.scale.x, 45)
+assert.deepEqual(openParts.filter((part) => part.wall), opening.filter((part) => part.wall))
 const windowOpening = { id: 'window', kind: 'window', offset: -1250, width: 1200, height: 1000, sill: 900 }
 const mixed = { ...withDoor, wallDoors: [...withDoor.wallDoors, windowOpening] }
 const mixedParts = contract.instanceParts(doorWall, {

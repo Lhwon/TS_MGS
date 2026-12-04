@@ -287,7 +287,7 @@ const createSceneAccess = () => {
     checkBytes(bytes, 'resource' + extension)
     const hash = backupHash(bytes)
     const filename = hash + extension
-    staging ??= fs.mkdtemp(path.join(tmpdir(), 'bem-map3d-'))
+    staging ??= fs.mkdtemp(path.join(tmpdir(), 'map3d-'))
     const folder = await staging
     await writeImmutable(path.join(folder, filename), bytes, hash, resourceLimit, (data) =>
       checkBytes(data, filename),
@@ -452,94 +452,45 @@ const saveMapScene = async (mapDirectory, name, content, resolve, options = {}) 
   }
   const mapRoot = await directoryAt(path.resolve(mapDirectory))
   const root = await directoryAt(path.join(mapRoot, '3D'), true)
-  const used = new Set(doc.instances.map(({ assetId }) => assetId))
-  for (const asset of doc.assets) {
-    if (asset.id === 'ceram-mp5-quick-shutter-closed' && used.has('ceram-mp5-quick-shutter-open'))
-      used.add(asset.id)
-  }
-  const operations = doc.assets.filter((asset) => used.has(asset.id))
-  const catalog = options.deployment ? [] : doc.assets.filter((asset) => !used.has(asset.id))
-  const modelUris = new Map()
-  const resource = async (reference, isCatalog) => {
-    if (!reference) return reference
-    let hash, bytes
-    if (Object.hasOwn(reference, 'data')) {
-      if (
-        typeof reference.data !== 'string' ||
-        reference.data.length > Math.ceil(resourceLimit / 3) * 4 ||
-        !/^[A-Za-z0-9+/]*={0,2}$/.test(reference.data)
-      )
-        throw new Error('기존 GLB 바이너리가 유효하지 않습니다.')
-      bytes = Buffer.from(reference.data, 'base64')
-      hash = backupHash(bytes)
-    } else ({ hash } = checkReference(reference, false, true))
-    const { size, sourceName } = reference
-    let uri = modelUris.get(hash)
-    if (!uri) {
-      const deployed = 'models/' + hash + '.glb'
-      const deployedPath = path.join(root, 'models', hash + '.glb')
-      const existingModels = await directoryAt(path.dirname(deployedPath)).then(
-        () => true,
-        (cause) => {
-          if (!missing(cause)) throw cause
-          return false
-        },
-      )
-      const deployedExists =
-        existingModels &&
-        (await verifyExisting(deployedPath, hash, resourceLimit, (data) =>
-          checkBytes(data, deployed),
-        ))
-      uri = isCatalog && !deployedExists ? 'catalog/' + deployed : deployed
-      const location = await resourcePath(root, uri, true)
-      const validate = (data) => checkBytes(data, uri)
-      if (!(await verifyExisting(location, hash, resourceLimit, validate)))
-        await writeImmutable(
-          location,
-          bytes ?? (await resolve(reference, false)),
-          hash,
-          resourceLimit,
-          validate,
+  const { prepareProjectFiles } = await import('./projectFiles.mjs')
+  const read = (reference, image) => resolve(reference, image)
+  const manifest = await prepareProjectFiles(
+    doc,
+    {
+      decodeModel: (data) => {
+        if (
+          typeof data !== 'string' ||
+          data.length > Math.ceil(resourceLimit / 3) * 4 ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(data)
         )
-      modelUris.set(hash, uri)
-    }
-    return { uri, hash, size, sourceName }
-  }
-  for (const asset of operations) if (asset.glb) asset.glb = await resource(asset.glb, false)
-  for (const asset of catalog) if (asset.glb) asset.glb = await resource(asset.glb, true)
-  delete doc.editorCatalog
-  if (catalog.length) {
-    const bytes = Buffer.from(
-      JSON.stringify({ format: 'bem-map3d-catalog', version: 2, assets: catalog }),
-    )
-    const hash = backupHash(bytes)
-    doc.editorCatalog = 'catalog/' + hash + '.json'
-    await writeImmutable(await resourcePath(root, doc.editorCatalog, true), bytes, hash, jsonLimit)
-  }
-  for (const area of doc.floors ?? []) {
-    let bytes
-    if (!area.texture) {
-      if (area.material !== 'showroom-epoxy' || !options.builtInTexture) continue
-      bytes = await fs.readFile(options.builtInTexture)
-      const hash = backupHash(bytes)
-      area.texture = { uri: 'textures/' + hash + '.webp', hash }
-    }
-    const ref = checkReference(area.texture, true)
-    const location = await resourcePath(root, ref.uri, true)
-    const validate = (data) => checkBytes(data, ref.uri)
-    if (!(await verifyExisting(location, ref.hash, resourceLimit, validate)))
-      await writeImmutable(
-        location,
-        bytes ?? (await resolve(ref, true)),
-        ref.hash,
-        resourceLimit,
-        validate,
-      )
-  }
-  doc.assets = operations
-  doc.version = 2
-  delete doc.mapRef
-  const manifest = JSON.stringify(doc, null, 2)
+          throw new Error('기존 GLB 바이너리가 유효하지 않습니다.')
+        return Buffer.from(data, 'base64')
+      },
+      reference: checkReference,
+      hash: backupHash,
+      read,
+      has: async (uri, hash) => {
+        try {
+          return await verifyExisting(await resourcePath(root, uri), hash, resourceLimit, (bytes) =>
+            checkBytes(bytes, uri),
+          )
+        } catch (cause) {
+          if (missing(cause)) return false
+          throw cause
+        }
+      },
+      put: async (uri, hash, bytes) => {
+        const location = await resourcePath(root, uri, true)
+        const catalog = /^catalog\/[^/]+\.json$/.test(uri)
+        const limit = catalog ? jsonLimit : resourceLimit
+        const validate = catalog ? undefined : (data) => checkBytes(data, uri)
+        if (!(await verifyExisting(location, hash, limit, validate)))
+          await writeImmutable(location, await bytes(), hash, limit, validate)
+      },
+      builtInTexture: options.builtInTexture && (() => fs.readFile(options.builtInTexture)),
+    },
+    options.deployment,
+  )
   if (Buffer.byteLength(manifest) > jsonLimit) throw new Error('삼차원 설계 파일이 너무 큽니다.')
   const target = path.join(root, name)
   let previous
@@ -562,8 +513,16 @@ const saveMapScene = async (mapDirectory, name, content, resolve, options = {}) 
   return { scene: await openSceneFile(target, !options.deployment) }
 }
 
-/** 운영 프로젝트 및 공정 이름을 단일 경로 요소로 확인한 뒤 현장 지도 폴더 조회 */
-const openNamedMapScene = async (publicRoot, project, processName) => {
+/**
+ * 운영 프로젝트 및 공정 이름을 검증한 뒤 지정 루트 또는 그 하위 프로젝트 폴더 조회
+ *
+ * @param projectsRoot 프로젝트 검색 루트
+ * @param project 프로젝트 폴더 이름
+ * @param processName 공정 폴더 이름
+ * @returns 조회한 삼차원 설계 또는 미조회 결과
+ * @throws 경로 요소가 유효하지 않거나 같은 프로젝트가 여러 곳에 있는 경우
+ */
+const openNamedMapScene = async (projectsRoot, project, processName) => {
   const check = (name) =>
     typeof name === 'string' &&
     name.length <= 120 &&
@@ -575,15 +534,43 @@ const openNamedMapScene = async (publicRoot, project, processName) => {
     !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)
   if (!check(project) || !check(processName))
     throw new Error('운영 프로젝트 또는 공정 이름을 확인하세요.')
-  try {
-    let base = await fs.realpath(publicRoot)
-    for (const part of ['!BEM_SOFT', project, 'RCS', processName, 'MAP'])
-      base = await directoryAt(path.join(base, part))
-    return await openMapScene(base)
-  } catch (cause) {
+  // 검색 루트에 없는 운영 맵은 자동 로딩 생략
+  const root = await fs.realpath(projectsRoot).catch((cause) => {
     if (missing(cause)) return null
     throw cause
+  })
+  if (!root) return null
+
+  /**
+   * 개별 경로 요소의 링크와 정션 검증
+   *
+   * @param base 프로젝트 검색 대상 폴더
+   * @returns 운영 맵 폴더 경로 또는 미조회 결과
+   */
+  const findMap = async (base) => {
+    try {
+      for (const part of [project, 'RCS', processName, 'MAP'])
+        base = await directoryAt(path.join(base, part))
+      return base
+    } catch (cause) {
+      if (missing(cause)) return null
+      throw cause
+    }
   }
+
+  const direct = await findMap(root)
+  if (direct) return openMapScene(direct)
+
+  // 기존 배포 루트의 한 단계 하위 폴더까지 탐색
+  const matches = []
+  for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const match = await findMap(await directoryAt(path.join(root, entry.name)))
+    if (match) matches.push(match)
+  }
+  if (matches.length > 1)
+    throw new Error('같은 프로젝트 및 공정의 지도 폴더가 여러 개 있습니다.')
+  return matches.length ? openMapScene(matches[0]) : null
 }
 
 module.exports = { openSceneFile, openMapScene, openNamedMapScene, saveMapScene, createSceneAccess }

@@ -1,8 +1,8 @@
 /**
- * 파일명: remapLegacy.ts
- * 설명: 로컬 노드 식별자 변경 시 원본 노드와 계획 경로 및 포트 참조를 동기화하는 변환
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: remapLegacy.ts
+  ● 설명: 로컬 노드 식별자 변경 시 원본 노드와 계획 경로 및 포트 참조를 동기화하는 변환
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import { MAX_NODES } from '@/entities/map/model/map.ts'
 import type { LegacySource } from '@/entities/map/model/legacyWriter.ts'

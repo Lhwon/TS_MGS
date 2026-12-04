@@ -1,12 +1,12 @@
 /**
- * 파일명: controls.ts
- * 설명: 원본 JMAPX 계획 경로 블록의 제어 속성과 열 위치 및 표시 이름
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: controls.ts
+  ● 설명: 원본 JMAPX 계획 경로 블록의 제어 속성과 열 위치 및 표시 이름
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 export const PATH_CONTROLS = [
   { key: 'spinturnableDegree', column: 8, label: 'Spinturnable Degree' },
-  { key: 'vehicleDegree', column: 15, label: 'Vehicle Degree 천분의 도' },
+  { key: 'vehicleDegree', column: 15, label: 'Vehicle Degree' },
   { key: 'reverse', column: 16, label: 'Reverse', flag: true },
   { key: 'spinturnCount', column: 17, label: 'Spinturn Count' },
   { key: 'ignore', column: 18, label: 'Ignore' },
@@ -17,7 +17,7 @@ export const PATH_CONTROLS = [
   { key: 'controlSpeed', column: 23, label: 'Control Speed' },
   { key: 'reverseSpinturn', column: 25, label: 'Reverse Spinturn', flag: true },
   { key: 'manualDegree', column: 27, label: 'Manual Degree', flag: true },
-  { key: 'vehicleCorrection', column: 28, label: 'Vehicle Correction 천분의 도' },
+  { key: 'vehicleCorrection', column: 28, label: 'Vehicle Correction' },
   ...Array.from({ length: 8 }, (_, index) => ({
     key: `odsField${index}`,
     column: 29 + index,

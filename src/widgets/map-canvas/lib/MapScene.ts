@@ -1,8 +1,8 @@
 /**
- * 파일명: MapScene.ts
- * 설명: 평면 지도 도형과 원본 입력 동작 및 선택 강조를 관리하는 렌더러
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: MapScene.ts
+  ● 설명: 평면 지도 도형과 원본 입력 동작 및 선택 강조를 관리하는 렌더러
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
 import { createSpacePan } from '@/shared/lib/input/spacePan.ts'

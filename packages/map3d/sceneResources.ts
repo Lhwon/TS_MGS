@@ -38,7 +38,7 @@ export const parseSceneResource = (
 }
 
 /** 바이너리의 전체 콘텐츠 해시 반환 */
-const sceneResourceHash = async (bytes: ArrayBuffer) => {
+export const sceneResourceHash = async (bytes: ArrayBuffer) => {
   if (!crypto.subtle)
     throw new Error('리소스 해시를 검증할 수 있는 보안 연결 또는 데스크톱 앱이 필요합니다.')
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>

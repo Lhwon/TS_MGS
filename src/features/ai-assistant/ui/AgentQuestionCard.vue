@@ -1,10 +1,11 @@
 <!--
- * 파일명: AgentQuestionCard.vue
- * 설명: 모든 에이전트 작업에서 필요한 입력과 선택을 받는 비모달 대화 카드
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: AgentQuestionCard.vue
+  ● 설명: 모든 에이전트 작업에서 필요한 입력과 선택을 받는 비모달 대화 카드
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
 import { ref, watch } from 'vue'
 import {
   validateAgentAnswer,
@@ -94,48 +95,63 @@ const choose = (id: string) => submit({ status: 'answered', choice: id, values: 
         >
           <label
             v-if="field.type === 'boolean'"
-            class="d-flex align-center ga-2"
+            class="app-form-field ga-2"
           >
+            <span class="app-form-field-label">{{ field.label }}</span>
             <input
               type="checkbox"
               :checked="values[field.id] === true"
               :data-field-id="field.id"
               @change="setValue(field, ($event.target as HTMLInputElement).checked)"
             />
-            {{ field.label }}
           </label>
-          <v-select
+          <FormField
             v-else-if="field.type === 'select' || field.type === 'multiselect'"
-            class="flex-grow-1"
             :label="field.label"
-            :model-value="values[field.id]"
-            :items="field.options.map((option) => ({ title: option.label, value: option.id }))"
-            :multiple="field.type === 'multiselect'"
-            :chips="field.type === 'multiselect'"
-            :data-field-id="field.id"
-            @update:model-value="setValue(field, $event)"
-          />
-          <v-text-field
+            class="flex-grow-1"
+            v-slot="{ id: fieldId }"
+          >
+            <v-select
+              :id="fieldId"
+              :model-value="values[field.id]"
+              :items="field.options.map((option) => ({ title: option.label, value: option.id }))"
+              :multiple="field.type === 'multiselect'"
+              :chips="field.type === 'multiselect'"
+              :data-field-id="field.id"
+              @update:model-value="setValue(field, $event)"
+            />
+          </FormField>
+          <FormField
             v-else
-            class="flex-grow-1"
             :label="field.label"
-            :model-value="values[field.id] ?? ''"
-            :type="field.type === 'number' ? 'number' : 'text'"
-            :placeholder="field.placeholder"
-            :min="field.min"
-            :max="field.max"
-            :step="field.type === 'number' ? 'any' : undefined"
-            :maxlength="field.type === 'text' ? 2000 : undefined"
-            :data-field-id="field.id"
-            @update:model-value="setValue(field, $event)"
-          />
-          <v-select
+            class="flex-grow-1"
+            v-slot="{ id: fieldId }"
+          >
+            <v-text-field
+              :id="fieldId"
+              :model-value="values[field.id] ?? ''"
+              :type="field.type === 'number' ? 'number' : 'text'"
+              :placeholder="field.placeholder"
+              :min="field.min"
+              :max="field.max"
+              :step="field.type === 'number' ? 'any' : undefined"
+              :maxlength="field.type === 'text' ? 2000 : undefined"
+              :data-field-id="field.id"
+              @update:model-value="setValue(field, $event)"
+            />
+          </FormField>
+          <FormField
             v-if="field.units.length > 1"
-            v-model="units[field.id]"
             :label="`${field.label} 단위`"
-            :items="field.units"
-            class="field-unit"
-          />
+            v-slot="{ id: fieldId }"
+          >
+            <v-select
+              :id="fieldId"
+              v-model="units[field.id]"
+              :items="field.units"
+              class="field-unit"
+            />
+          </FormField>
           <span
             v-else-if="field.unit"
             class="text-caption"

@@ -1,8 +1,8 @@
 /**
- * 파일명: check-wall-overlap.mjs
- * 설명: 실제 WebGL 픽셀을 읽어 두 앱의 반투명 벽 중첩과 유리 재질을 점검
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: check-wall-overlap.mjs
+  ● 설명: 실제 WebGL 픽셀을 읽어 두 앱의 반투명 벽 중첩과 유리 재질을 점검
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -10,10 +10,7 @@ import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const root = path.resolve(process.argv[2] ?? path.resolve(import.meta.dirname, '..'))
 const passPath =
   path.basename(root) === 'TS_MGS'

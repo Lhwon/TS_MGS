@@ -1,10 +1,12 @@
 <!--
   ● 파일명: MgsWorkspace.vue
-  ● 설명: 원본 상단 리본과 Summary 및 하단 로그와 선택 목록을 재현하는 평면 작업 화면
-  ● 작성자: 이희원
+   ● 설명: 원본 상단 리본과 Summary 및 하단 로그와 선택 목록을 재현하는 평면 작업 화면
+   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import DrawingLayout from '@/features/drawing-import/ui/DrawingLayout.vue'
 import type { MapLayout } from '@/entities/map/model/map.ts'
@@ -43,6 +45,7 @@ const emit = defineEmits<{
 }>()
 
 const editor = useEditor()
+const mapTopDirections = ['N', 'W', 'S', 'E'] as const
 const summary = ref<InstanceType<typeof MgsSummary>>()
 const layoutOpen = ref(false)
 const blockReview = ref<'fmd' | 'blk' | null>(null)
@@ -324,31 +327,15 @@ onBeforeUnmount(unregisterCommands)
     <div class="mgs-map position-relative overflow-hidden">
       <slot />
       <div
-        v-if="layers.edges || layers.ports"
-        class="map-key d-flex align-center ga-3"
-        aria-label="지도 범례"
+        class="map-compass position-absolute"
+        role="img"
+        :aria-label="'지도 나침반, 화면 위쪽은 ' + mapTopDirections[editor.viewTurns] + '쪽'"
+        :style="{ '--map-heading': editor.viewTurns * 90 + 'deg' }"
       >
-        <span
-          v-if="layers.edges"
-          class="d-flex align-center ga-1"
-        >
-          <i :style="{ color: '#' + editor.theme.oneWay.toString(16).padStart(6, '0') }">→</i>
-          단방향
-        </span>
-        <span
-          v-if="layers.edges"
-          class="d-flex align-center ga-1"
-        >
-          <i :style="{ color: '#' + editor.theme.bothWays.toString(16).padStart(6, '0') }">↔</i>
-          양방향
-        </span>
-        <span
-          v-if="layers.ports"
-          class="d-flex align-center ga-1"
-        >
-          <i>▣</i>
-          포트
-        </span>
+        <span style="grid-area: north">N</span>
+        <span style="grid-area: east">E</span>
+        <span style="grid-area: south">S</span>
+        <span style="grid-area: west">W</span>
       </div>
     </div>
     <div
@@ -453,34 +440,30 @@ onBeforeUnmount(unregisterCommands)
         {{ editor.message }}
       </span>
     </footer>
-    <v-dialog
+    <AppDialog
       v-model="nodeEditor"
+      title="Edit Node"
       max-width="420"
-      scrollable
+      :show-apply="false"
     >
-      <v-card title="Edit Node">
-        <v-card-text class="node-editor-content pa-0"><slot name="node-editor" /></v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn @click="nodeEditor = false">Close</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-    <v-dialog
+      <div class="node-editor-content"><slot name="node-editor" /></div>
+    </AppDialog>
+    <AppDialog
       v-model="editor.curveSettingsOpen"
+      title="Curve Setting"
       max-width="420"
+      card-test-id="curve-settings"
+      apply-form="curve-settings-form"
+      apply-test-id="curve-settings-apply"
     >
-      <v-card
-        title="Curve Setting"
-        data-testid="curve-settings"
-      >
-        <form
-          class="pa-5"
-          @submit.prevent="applyCurveSettings"
+      <form id="curve-settings-form" @submit.prevent="applyCurveSettings">
+        <FormField
+          label="Radius (mm)"
+          v-slot="{ id: fieldId }"
         >
           <v-text-field
+            :id="fieldId"
             v-model.number="curveForm.radius"
-            label="Radius (mm)"
             type="number"
             min="1"
             max="100000000"
@@ -488,10 +471,15 @@ onBeforeUnmount(unregisterCommands)
             required
             data-testid="curve-radius"
           />
+        </FormField>
+        <FormField
+          label="Curve Degree (°)"
+          class="mt-3"
+          v-slot="{ id: fieldId }"
+        >
           <v-text-field
+            :id="fieldId"
             v-model.number="curveForm.angle"
-            class="mt-3"
-            label="Curve Degree (°)"
             type="number"
             min="1"
             max="359"
@@ -499,10 +487,15 @@ onBeforeUnmount(unregisterCommands)
             required
             data-testid="curve-angle"
           />
+        </FormField>
+        <FormField
+          label="Divide Degree (°)"
+          class="mt-3"
+          v-slot="{ id: fieldId }"
+        >
           <v-text-field
+            :id="fieldId"
             v-model.number="curveForm.divide"
-            class="mt-3"
-            label="Divide Degree (°)"
             type="number"
             min="1"
             :max="curveForm.angle"
@@ -510,52 +503,31 @@ onBeforeUnmount(unregisterCommands)
             required
             data-testid="curve-divide"
           />
-          <label class="d-block mt-3">
-            Direction
-            <select
-              v-model.number="curveForm.direction"
-              class="curve-direction pa-2 ml-2"
-            >
-              <option :value="0">One Way</option>
-              <option :value="1">Both Ways</option>
-            </select>
-          </label>
-          <div class="d-flex justify-end ga-2 mt-4">
-            <v-btn @click="editor.curveSettingsOpen = false">Cancel</v-btn>
-            <v-btn
-              type="submit"
-              color="primary"
-              variant="flat"
-              data-testid="curve-settings-apply"
-            >
-              Apply
-            </v-btn>
-          </div>
-        </form>
-      </v-card>
-    </v-dialog>
-    <v-dialog
+        </FormField>
+        <label class="app-form-field mt-3">
+          <span class="app-form-field-label">Direction</span>
+          <select
+            v-model.number="curveForm.direction"
+            class="curve-direction pa-2 ml-2"
+          >
+            <option :value="0">One Way</option>
+            <option :value="1">Both Ways</option>
+          </select>
+        </label>
+      </form>
+    </AppDialog>
+    <AppDialog
       :model-value="!!report"
+      :title="reportTitle"
       max-width="700"
-      @update:model-value="
-        (value) => {
-          if (!value) report = ''
-        }
-      "
+      :show-apply="reportTitle === 'Check Illegal Node'"
+      apply-label="Fill Blank IDs"
+      :apply-disabled="editor.readOnly || !idGaps.length"
+      @update:model-value="report = ''"
+      @apply="fillNodeGaps"
     >
-      <v-card :title="reportTitle">
-        <v-card-text>
-          <pre class="report-content">{{ report }}</pre>
-        </v-card-text>
-        <v-card-actions>
-          <v-btn v-if="reportTitle === 'Check Illegal Node'" :disabled="editor.readOnly || !idGaps.length" @click="fillNodeGaps">
-            Fill Blank IDs
-          </v-btn>
-          <v-spacer />
-          <v-btn @click="report = ''">Close</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+      <pre class="report-content">{{ report }}</pre>
+    </AppDialog>
   </section>
   <MapOperations @focus="emit('focus', $event)" />
   <PathPlanTest />
@@ -640,21 +612,39 @@ onBeforeUnmount(unregisterCommands)
   min-height: 0;
   background: var(--canvas);
 }
-.map-key {
-  position: absolute;
+.map-compass {
+  display: grid;
   right: 12px;
   bottom: 10px;
-  padding: 4px 9px;
+  width: 64px;
+  aspect-ratio: 1;
+  padding: 4px;
+  grid-template-areas:
+    '. north .'
+    'west needle east'
+    '. south .';
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  place-items: center;
   border: 1px solid var(--mgs-border);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 10px;
+  font-weight: 700;
   pointer-events: none;
+  transform: rotate(var(--map-heading));
 }
-.map-key i {
-  font-style: normal;
-  font-weight: 750;
+.map-compass span {
+  transform: rotate(calc(-1 * var(--map-heading)));
+}
+.map-compass::before {
+  grid-area: needle;
+  width: 10px;
+  height: 21px;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: linear-gradient(var(--accent) 50%, var(--text-muted) 50%);
+  content: '';
 }
 .mgs-bottom {
   grid-column: 1 / -1;

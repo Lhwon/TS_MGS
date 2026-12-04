@@ -9,10 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 })
@@ -232,7 +229,7 @@ try {
     ),
     registered.hash,
   )
-  await page.getByTestId('floor-file').setInputFiles('public/models/ceram-mp5/crate.glb')
+  await page.getByTestId('floor-file').setInputFiles('public/models/default-equipment/crate.glb')
   await page.getByTestId('glb-register').waitFor({ state: 'visible' })
   await page.waitForFunction(() => !document.querySelector('[data-testid="glb-register"]').disabled)
   await page.getByTestId('glb-register').click()

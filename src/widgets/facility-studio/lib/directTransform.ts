@@ -1,17 +1,19 @@
 /**
- * 파일명: directTransform.ts
- * 설명: 선택한 삼차원 설비를 화면에서 직접 변형하는 조작 핸들
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: directTransform.ts
+  ● 설명: 선택한 삼차원 설비를 화면에서 직접 변형하는 조작 핸들
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
  */
 import * as THREE from 'three'
 import type { FacilityInstance, facilityScaleLimits, Point3 } from '@bem/map3d'
 import { projectSelectionHandles, type SelectionProjection } from '@/widgets/facility-studio/lib/selectionHandles.ts'
-import { snapToStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
+import { roundPosition, snapToStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
 
 type Handle = 'uniform' | 'x' | 'y' | 'z' | 'rotate'
 type Pose = { position: Point3; rotation: number; scale: Point3 }
 type ScaleLimits = ReturnType<typeof facilityScaleLimits>
+// 같은 비율을 적용할 배치 목록과 대상 전체의 공통 배율 범위
+type GroupTarget = { instances: FacilityInstance[]; minimum: number; maximum: number }
 
 const identityScale = { x: 1, y: 1, z: 1 }
 const verticalAxis = new THREE.Vector3(0, 0, 1)
@@ -25,7 +27,7 @@ const modelAxes = ['x', 'y', 'z'] as const
  * @param limits 원본 모델과 벽 부착물에 맞는 축별 배율 범위
  * @returns 편집 가능한 범위로 보정한 배치 배율
  */
-const resizeScale = (scale: Point3, handle: Exclude<Handle, 'rotate'>, factor: number, limits: ScaleLimits) => {
+const resizeScale = (scale: Point3, handle: Exclude<Handle, 'rotate'>, factor: number, limits: ScaleLimits, baseSize: Point3) => {
   const { minimum, maximum } = limits
   const next = { ...scale }
   const axes = handle === 'uniform' ? modelAxes : [handle]
@@ -36,8 +38,14 @@ const resizeScale = (scale: Point3, handle: Exclude<Handle, 'rotate'>, factor: n
         Math.min(...axes.map((axis) => maximum[axis] / scale[axis])),
       )
     : factor
-  for (const axis of axes)
+  for (const axis of axes) {
     next[axis] = THREE.MathUtils.clamp(scale[axis] * ratio, minimum[axis], maximum[axis])
+    const size = baseSize[axis] * 1000
+    const minMm = Math.ceil(size * minimum[axis] - 1e-9)
+    const maxMm = Math.floor(size * maximum[axis] + 1e-9)
+    if (size > 0 && minMm <= maxMm && next[axis] !== scale[axis])
+      next[axis] = THREE.MathUtils.clamp(Math.round(size * next[axis]), minMm, maxMm) / size
+  }
   return next
 }
 
@@ -56,12 +64,14 @@ const anchoredPose = (instance: FacilityInstance, anchor: THREE.Vector3, scale: 
   const after = anchor.clone().multiply(scale)
     .applyAxisAngle(verticalAxis, THREE.MathUtils.degToRad(rotation))
   const offset = before.sub(after).multiplyScalar(1000)
+  const position = {
+    x: instance.position.x + offset.x,
+    y: instance.position.y + offset.y,
+    z: instance.position.z + offset.z,
+  }
   return {
-    position: {
-      x: instance.position.x + offset.x,
-      y: instance.position.y + offset.y,
-      z: instance.position.z + offset.z,
-    },
+    position: modelAxes.every((axis) => scale[axis] === previousScale[axis])
+      ? position : roundPosition(position),
     scale,
     rotation,
   }
@@ -73,10 +83,13 @@ export const createDirectTransform = (
   camera: THREE.PerspectiveCamera,
   events: {
     target(): FacilityInstance | undefined
+    group(): GroupTarget | undefined
     scaleLimits(instance: FacilityInstance): ScaleLimits
     snapStep(): number
+    snapLength(instance: FacilityInstance, pose: Pose, positive: boolean): Pose
     update(instance: FacilityInstance, pose: Pose, commit: boolean): void
     restore(instance: FacilityInstance): void
+    resizeGroup(group: GroupTarget, anchor: Point3, factor: number, commit: boolean): void
   },
 ) => {
   const frame = document.createElement('div')
@@ -87,53 +100,104 @@ export const createDirectTransform = (
   frame.setAttribute('aria-label', '객체 직접 편집')
   host.append(frame)
   let handlesProjection: ReturnType<typeof projectSelectionHandles>
-  let gesture: {
+
+  // 그룹 크기 조절에서 고정할 선택 범위의 최저 높이
+  let groupBase: number | undefined
+
+  // 조작 도중 화면이 갱신되어도 유지하는 입력 시작점과 외곽 기준
+  type Gesture = {
     id: number
     handle: Handle
-    instance: FacilityInstance
-    scale: Point3
-    limits: ScaleLimits
+    positiveX: boolean
     anchor: THREE.Vector3
     center: THREE.Vector2
     origin: THREE.Vector2
     outward: THREE.Vector2
     baseSize: THREE.Vector3
     pointer?: PointerEvent
-    pose?: Pose
-  } | undefined
+    changed?: boolean
+  }
 
-  /** 조작을 시작한 배치와 화면 기준점 및 배율 제한 기록 */
+  // 단일 배치와 그룹 중 현재 조작을 시작한 대상
+  let gesture: (Gesture & (
+    { instance: FacilityInstance; scale: Point3; limits: ScaleLimits } |
+    { group: GroupTarget }
+  )) | undefined
+
+  /**
+   * 선택 영역의 반대 모서리와 바닥 높이를 기준으로 그룹 배율 반영
+   *
+   * @param group 공통 배율을 적용할 선택 대상
+   * @param anchor 화면에서 고정한 월드 좌표 기준점
+   * @param factor 입력에서 계산한 크기 변경 비율
+   * @param commit 문서 반영 또는 미리보기 여부
+   */
+  const scaleGroup = (group: GroupTarget, anchor: THREE.Vector3, factor: number, commit: boolean) => {
+    const bounded = THREE.MathUtils.clamp(factor, group.minimum, group.maximum)
+    events.resizeGroup(group, { x: anchor.x * 1000, y: anchor.y * 1000, z: anchor.z * 1000 }, bounded, commit)
+  }
+
+  /**
+   * 조작을 시작한 배치와 화면 기준점 및 배율 제한 기록
+   *
+   * @param event 편집 핸들의 포인터 누름 이벤트
+   * @param handle 크기 또는 회전 조작 방식
+   * @param placement 화면에 투영한 핸들의 식별자
+   */
   const start = (event: PointerEvent, handle: Handle, placement: string) => {
     const instance = events.target()
+    const group = groupBase !== undefined && events.group()
     const point = handlesProjection?.points.get(placement)
-    if (event.button !== 0 || !instance || !point || !handlesProjection || gesture) return
+    if (event.button !== 0 || (!instance && !group) || !point || !handlesProjection || gesture) return
     event.preventDefault()
     const button = event.currentTarget as HTMLButtonElement
     button.focus()
     button.setPointerCapture(event.pointerId)
     const { left, top } = host.getBoundingClientRect()
-    gesture = {
+    const anchor = point.anchor.clone()
+    if (groupBase !== undefined) anchor.z = groupBase
+
+    // 포인터 이동 중에 바뀌는 투영 위치 대신 시작 시점의 값 사용
+    const startState = {
       id: event.pointerId,
       handle,
-      instance,
-      scale: instance.scale ?? identityScale,
-      limits: events.scaleLimits(instance),
-      anchor: point.anchor,
+      positiveX: placement === 'x',
+      anchor,
       center: handlesProjection.center.clone().add(new THREE.Vector2(left, top)),
       origin: new THREE.Vector2(event.clientX, event.clientY),
       outward: point.outward,
       baseSize: handlesProjection.baseSize,
     }
+    if (group) gesture = { ...startState, group }
+    else if (instance) gesture = { ...startState, instance, scale: instance.scale ?? identityScale, limits: events.scaleLimits(instance) }
   }
 
-  /** 마우스 이동을 비율 또는 Z축 회전으로 바꾸고 렌더링에만 우선 적용 */
+  /**
+   * 포인터 이동을 크기 변경 또는 Z축 회전으로 변환해 미리보기나 문서에 적용
+   *
+   * @param event 편집 중인 포인터 이동 또는 완료 이벤트
+   * @param free 격자 스냅 대신 밀리미터 단위를 적용할지 여부
+   * @param commit 결과를 문서에 확정할지 여부
+   */
   const applyPointer = (event: PointerEvent, free = event.altKey, commit = false) => {
     const drag = gesture
     if (!drag || event.pointerId !== drag.id) return
     const pointer = new THREE.Vector2(event.clientX, event.clientY)
     const offset = pointer.clone().sub(drag.origin)
-    if (!drag.pose && offset.length() < 2) return
+    if (!drag.changed && offset.length() < 2) return
     drag.pointer = event
+    drag.changed = true
+
+    // 여러 방향으로 배치된 객체가 비틀리지 않도록 그룹 조절에는 공통 배율 적용
+    if ('group' in drag) {
+      const movement = offset.dot(drag.outward.clone().normalize())
+      let factor = 1 + movement / Math.max(28, drag.outward.length())
+      const size = Math.max(drag.baseSize.x, drag.baseSize.y, drag.baseSize.z) * 1000
+      const step = free ? 1 : events.snapStep()
+      if (size > 0 && movement !== 0) factor = Math.max(step, snapToStep(size * factor, step)) / size
+      scaleGroup(drag.group, drag.anchor, factor, commit)
+      return
+    }
     let scale = drag.scale
     let rotation = drag.instance.rotation
     if (drag.handle === 'rotate') {
@@ -152,22 +216,25 @@ export const createDirectTransform = (
         const step = events.snapStep()
         if (length > 0) factor = Math.max(step, snapToStep(length * factor, step)) / length
       }
-      scale = resizeScale(scale, drag.handle, factor, drag.limits)
+      scale = resizeScale(scale, drag.handle, factor, drag.limits, drag.baseSize)
     }
+    let pose = anchoredPose(drag.instance, drag.anchor, scale, rotation)
+    if (!free && drag.handle === 'x') pose = events.snapLength(drag.instance, pose, drag.positiveX)
     if (commit && (rotation - drag.instance.rotation) % 360 === 0 &&
-      modelAxes.every((axis) => scale[axis] === drag.scale[axis])) {
+      modelAxes.every((axis) => pose.scale[axis] === drag.scale[axis])) {
       events.restore(drag.instance)
       return
     }
-    drag.pose = anchoredPose(drag.instance, drag.anchor, scale, rotation)
-    events.update(drag.instance, drag.pose, commit)
+    events.update(drag.instance, pose, commit)
   }
 
   /** 확정되지 않은 변경을 해제하고 시작 배치로 복원 */
   const cancel = () => {
     const drag = gesture
     gesture = undefined
-    if (drag?.pose) events.restore(drag.instance)
+    if (!drag?.changed) return
+    if ('group' in drag) scaleGroup(drag.group, drag.anchor, 1, false)
+    else events.restore(drag.instance)
   }
 
   const handles = [
@@ -195,7 +262,7 @@ export const createDirectTransform = (
     button.addEventListener('pointermove', (event) => applyPointer(event))
     button.addEventListener('pointerup', (event) => {
       if (event.pointerId !== gesture?.id) return
-      if (gesture.pose) applyPointer(event, event.altKey, true)
+      if (gesture.changed) applyPointer(event, event.altKey, true)
       gesture = undefined
     })
     button.addEventListener('lostpointercapture', cancel)
@@ -209,29 +276,44 @@ export const createDirectTransform = (
       const direction = ['ArrowUp', 'ArrowRight'].includes(event.key)
         ? 1 : ['ArrowDown', 'ArrowLeft'].includes(event.key) ? -1 : 0
       const instance = events.target()
+      const group = groupBase !== undefined && events.group()
       const point = handlesProjection?.points.get(placement)
-      if (!direction || !instance || !point || gesture || event.ctrlKey || event.altKey || event.metaKey) return
+      if (!direction || (!instance && !group) || !point || !handlesProjection || gesture || event.ctrlKey || event.altKey || event.metaKey) return
       event.preventDefault()
-      const previousScale = instance.scale ?? identityScale
       const factor = 1 + direction * (event.shiftKey ? 0.1 : 0.02)
+      if (group && groupBase !== undefined) {
+        const anchor = point.anchor.clone()
+        anchor.z = groupBase
+        scaleGroup(group, anchor, factor, true)
+        return
+      }
+      if (!instance) return
+      const previousScale = instance.scale ?? identityScale
       const scale = handle === 'rotate'
         ? previousScale
-        : resizeScale(previousScale, handle, factor, events.scaleLimits(instance))
+        : resizeScale(previousScale, handle, factor, events.scaleLimits(instance), handlesProjection.baseSize)
       const rotation = instance.rotation + (handle === 'rotate' ? direction * (event.shiftKey ? 15 : 1) : 0)
       events.update(instance, anchoredPose(instance, point.anchor, scale, rotation), true)
     })
     frame.append(button)
-    return { button, placement }
+    return { button, placement, handle }
   })
 
-  /** 카메라와 모델 변형을 반영한 실제 바깥 변의 중앙에 편집 핸들 배치 */
-  const draw = (selection?: SelectionProjection) => {
+  /**
+   * 카메라와 모델 변형을 반영해 선택 외곽에 편집 핸들 배치
+   *
+   * @param selection 화면에 투영할 선택 객체의 경계와 변환 행렬
+   * @param group 공통 배율 조절용 모서리 핸들만 표시할지 여부
+   */
+  const draw = (selection?: SelectionProjection, group = false) => {
     const { clientWidth, clientHeight } = host
+    groupBase = group ? selection?.bounds.min.z : undefined
     handlesProjection = selection && projectSelectionHandles(selection, camera, clientWidth, clientHeight)
     frame.hidden = !handlesProjection
-    for (const { button, placement } of buttons) {
+    for (const { button, placement, handle } of buttons) {
       const point = handlesProjection?.points.get(placement)?.screen
-      button.hidden = !point || point.x < 0 || point.x > clientWidth || point.y < 0 || point.y > clientHeight
+      button.hidden = (group && handle !== 'uniform') ||
+        !point || point.x < 0 || point.x > clientWidth || point.y < 0 || point.y > clientHeight
       if (!button.hidden && point) {
         button.style.left = `${point.x}px`
         button.style.top = `${point.y}px`

@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 try {
   const page = await browser.newPage({ viewport: { width: 1720, height: 1080 } })

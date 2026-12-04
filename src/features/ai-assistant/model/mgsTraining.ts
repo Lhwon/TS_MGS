@@ -1,8 +1,8 @@
 /**
- * 파일명: mgsTraining.ts
- * 설명: 교육 슬라이드와 실습 영상에서 확인한 작업 근거의 폐쇄망 검색
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: mgsTraining.ts
+  ● 설명: 교육 슬라이드와 실습 영상에서 확인한 작업 근거의 폐쇄망 검색
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const sources = import.meta.glob('/agent-knowledge/*.md', {
   eager: true,

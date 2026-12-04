@@ -1,8 +1,8 @@
 /**
- * 파일명: realIds.ts
- * 설명: 선택 범위의 실제 식별자 정렬과 삽입 및 중복 검증과 Offset 참조 동기화
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: realIds.ts
+  ● 설명: 선택 범위의 실제 식별자 정렬과 삽입 및 중복 검증과 Offset 참조 동기화
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 /** 실제 식별자를 순서대로 부여하고 기존 범위 삽입을 지원하는 Real ID 편집 */

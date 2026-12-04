@@ -1,6 +1,5 @@
 import type { Ref } from 'vue'
 import {
-  exportFacilityFiles,
   normalizeCargoDocument,
   parseEquipmentLibrary,
   parseFacilitySceneFile,
@@ -9,9 +8,14 @@ import {
   type FacilityDocument,
   type FacilityPort,
 } from '@bem/map3d'
-import { defaultModelLabel } from '@/entities/facility/model/catalog.ts'
+import {
+  chooseBrowserSceneTarget,
+  openBrowserSceneFolder,
+  saveBrowserSceneProject,
+} from '@/features/facility-editor/api/browserSceneProject.ts'
+import { registerBrowserSceneResources } from '@/entities/facility/api/sceneResources.ts'
 import { fillLegacyStainlessPipe } from '@/entities/facility/interiorModels.ts'
-import { downloadJson, pickMapFile } from '@/shared/lib/files/fileDialogs.ts'
+import { pickMapFile } from '@/shared/lib/files/fileDialogs.ts'
 
 /** 파일 처리의 완료와 취소 및 다운로드 요청을 구분하는 공통 결과 정의 */
 interface SceneFileResult {
@@ -51,7 +55,7 @@ export const useFacilityFiles = ({
    * 저장하지 않은 설계의 교체 여부를 확인하고 단일 설계 프로젝트를 여는 비동기 파일 작업
    * @returns 파일 로딩 완료 또는 사용자 취소와 오류 결과
    */
-  const open = async (): Promise<SceneFileResult> => {
+  const open = async (folder = false): Promise<SceneFileResult> => {
     if (
       busy.value ||
       (dirty.value && !window.confirm('저장하지 않은 3D 설계를 버리고 여시겠습니까?'))
@@ -59,9 +63,25 @@ export const useFacilityFiles = ({
       return { status: 'cancelled' }
     busy.value = true
     try {
-      const file = window.desktop ? await window.desktop.openScene() : await pickMapFile()
+      const project = folder ? await openBrowserSceneFolder() : undefined
+      const file = folder
+        ? project?.file
+        : window.desktop
+          ? await window.desktop.openScene()
+          : await pickMapFile()
       if (file) {
-        loadDocument(parseFacilitySceneFile(file), file.name)
+        const parsed = parseFacilitySceneFile(file)
+        if (project) registerBrowserSceneResources(parsed, project.reader)
+        else if (!window.desktop && parsed.version === 2) {
+          const header = JSON.parse(file.content.replace(/^\uFEFF/, ''))
+          if (
+            header.editorCatalog ||
+            parsed.assets.some(({ glb }) => glb?.uri) ||
+            parsed.floors?.some(({ texture }) => texture)
+          )
+            throw new Error('모델과 이미지가 포함된 설계는 File → 3D 폴더 열기를 사용하세요.')
+        }
+        loadDocument(parsed, file.name)
         return { status: 'completed', message: file.name }
       }
       return { status: 'cancelled' }
@@ -82,10 +102,15 @@ export const useFacilityFiles = ({
     busy.value = true
     const snapshot = document.value
     try {
+      const target = window.desktop ? undefined : await chooseBrowserSceneTarget()
+      if (target === null) return { status: 'cancelled' }
       const checked = validateFileSnapshot(snapshot)
-      const content = JSON.stringify(checked, null, 2)
       if (window.desktop) {
-        const result = await window.desktop.saveScene(content, filename.value, projectToken)
+        const result = await window.desktop.saveScene(
+          JSON.stringify(checked, null, 2),
+          filename.value,
+          projectToken,
+        )
         if (result) {
           const persisted = typeof result === 'string' ? checked : parseFacilitySceneFile(result)
           const name = typeof result === 'string' ? result : result.name
@@ -95,16 +120,18 @@ export const useFacilityFiles = ({
           message.value = '현재 프로젝트에 저장했습니다. ' + name
           return { status: 'completed', message: message.value }
         }
-      } else {
-        /** 이미지 원본 없이 구성 파일만 내려받는 불완전한 저장 방지 */
-        if (
-          checked.version === 2 ||
-          checked.assets.some(({ glb }) => glb?.uri) ||
-          checked.floors?.some(({ texture }) => texture)
-        )
-          throw new Error('외부 리소스가 포함된 설계는 데스크톱 앱에서 저장해 주세요.')
-        downloadJson(content, filename.value)
-        message.value = '호환용 내장 형식의 설계 파일을 다운로드합니다.'
+      } else if (target) {
+        const project = await saveBrowserSceneProject(target, checked)
+        if (project) {
+          const persisted = parseFacilitySceneFile(project.file)
+          registerBrowserSceneResources(persisted, project.reader)
+          saved.value = persisted
+          if (document.value === snapshot) document.value = persisted
+          filename.value = project.file.name
+          message.value = '현재 프로젝트에 저장했습니다. 3D/' + project.file.name
+          return { status: 'completed', message: message.value }
+        }
+        message.value = '3D-project.zip을 다운로드합니다. 프로젝트 MAP 폴더에서 압축을 푸세요.'
         return { status: 'download_requested', message: message.value }
       }
       return { status: 'cancelled' }
@@ -130,6 +157,8 @@ export const useFacilityFiles = ({
     if (busy.value) return { status: 'cancelled' }
     busy.value = true
     try {
+      const target = window.desktop ? undefined : await chooseBrowserSceneTarget()
+      if (target === null) return { status: 'cancelled' }
       const snapshot = structuredClone(document.value)
       snapshot.instances = snapshot.instances.map((instance) => {
         // 기존 포트 메타데이터를 현재 절대 위치와 포트 좌표의 차이로 변환하는 실제 포트 연결
@@ -153,21 +182,13 @@ export const useFacilityFiles = ({
           message.value = '삼차원 운영 파일을 추출했습니다. ' + folder
           return { status: 'completed', message: message.value }
         }
-      } else {
-        /** 외부 바닥 이미지가 누락되는 브라우저 운영 파일 추출 방지 */
-        if (
-          snapshot.version === 2 ||
-          snapshot.assets.some(({ glb }) => glb?.uri) ||
-          snapshot.floors?.some(({ texture }) => texture)
-        )
-          throw new Error('외부 리소스가 포함된 설계는 데스크톱 앱에서 추출해 주세요.')
-        const { library, layout } = exportFacilityFiles(snapshot)
-        const libraryJson = JSON.stringify(library, null, 2)
-        const layoutJson = JSON.stringify(layout, null, 2)
-        downloadJson(libraryJson, 'equipment.json')
-        downloadJson(layoutJson, 'map3d.json')
-        message.value =
-          'equipment.json과 map3d.json 다운로드를 요청했습니다. 두 파일을 함께 보관하세요.'
+      } else if (target) {
+        const project = await saveBrowserSceneProject(target, validateFileSnapshot(snapshot), true)
+        if (project) {
+          message.value = '삼차원 운영 파일을 추출했습니다. 3D/' + project.file.name
+          return { status: 'completed', message: message.value }
+        }
+        message.value = '3D-export.zip을 다운로드합니다. 프로젝트 MAP 폴더에서 압축을 푸세요.'
         return { status: 'download_requested', message: message.value }
       }
       return { status: 'cancelled' }
@@ -198,8 +219,6 @@ export const useFacilityFiles = ({
       commit((doc) => {
         if (!doc.mapRef.geometryKey) doc.mapRef = mapRef
         for (const asset of library.assets.map(fillLegacyStainlessPipe)) {
-          if (asset.id.startsWith('ceram-mp5-'))
-            asset.name = defaultModelLabel(asset.name) || '기본 모델'
           const old = doc.assets.find((a) => a.id === asset.id)
           if (old && JSON.stringify(old) !== JSON.stringify(asset))
             throw new Error(`같은 ID의 다른 모델이 있습니다: ${asset.name}`)
@@ -215,5 +234,5 @@ export const useFacilityFiles = ({
     }
   }
 
-  return { open, save, exportRuntime, importModels }
+  return { open, openFolder: () => open(true), save, exportRuntime, importModels }
 }

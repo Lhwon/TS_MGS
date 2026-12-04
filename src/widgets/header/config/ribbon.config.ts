@@ -23,6 +23,12 @@ export const facilityRibbon = {
           testId: 'scene-open',
         },
         {
+          id: 'scene.project-open-folder',
+          label: '3D 폴더 열기',
+          icon: 'folder',
+          testId: 'scene-open-folder',
+        },
+        {
           id: 'scene.project-save',
           label: '설계 프로젝트 저장',
           icon: 'save',

@@ -1,8 +1,8 @@
 /**
- * 파일명: check-teaching.mjs
- * 설명: 실제 XLSX 압축 읽기와 원본 Teaching 열의 검증 및 지도와 제어값 적용 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: check-teaching.mjs
+  ● 설명: 실제 XLSX 압축 읽기와 원본 Teaching 열의 검증 및 지도와 제어값 적용 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -12,7 +12,7 @@ import path from 'node:path'
 const require = createRequire(import.meta.url),
   {
     chromium,
-  } = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+  } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..'),
   server = await createServer({
     root,

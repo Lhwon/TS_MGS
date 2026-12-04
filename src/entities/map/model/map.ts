@@ -1,8 +1,8 @@
 /**
- * 파일명: map.ts
- * 설명: 지도 데이터 계약과 형식 검증 및 초기 문서와 샘플 데이터 구성
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: map.ts
+  ● 설명: 지도 데이터 계약과 형식 검증 및 초기 문서와 샘플 데이터 구성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
@@ -782,7 +782,7 @@ export const emptyDocument = (): MapDocument => {
  */
 export const demoDocument = (): MapDocument => {
   const map = emptyDocument()
-  map.name = 'BEM · 물류 이송 라인'
+  map.name = '물류 이송 라인'
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 7; col++) {
       const id = row * 7 + col + 1

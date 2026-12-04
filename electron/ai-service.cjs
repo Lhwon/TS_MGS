@@ -1,8 +1,8 @@
 /**
- * 파일명: ai-service.cjs
- * 설명: 내부망 추론 서버 연결과 제한된 지도 작업 제안 생성 및 취소 처리
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: ai-service.cjs
+  ● 설명: 내부망 추론 서버 연결과 제한된 지도 작업 제안 생성 및 취소 처리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')

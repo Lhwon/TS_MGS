@@ -2,18 +2,40 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const output = path.resolve(process.env.TS_MGS_GLB_TEST_OUT || 'artifacts/glb-e2e')
 await fs.mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const errors = []
+const readSceneDownload = async (download, name = 'project.map3d.json') => {
+  const entries = unzipSync(await fs.readFile(await download.path()))
+  const read = (uri) => Buffer.from(entries['3D/' + uri])
+  const project = JSON.parse(read(name).toString('utf8'))
+  assert.equal(project.version, 2)
+  for (const asset of project.assets) if (asset.glb) assert.ok(read(asset.glb.uri).length > 20)
+  return { project, read }
+}
+const embeddedFixture = ({ project, read }) => {
+  const { editorCatalog, ...document } = project
+  const additional = editorCatalog ? JSON.parse(read(editorCatalog)).assets : []
+  const assets = [...document.assets, ...additional].map((asset) => {
+    if (!asset.glb) return asset
+    const { uri, size, sourceName } = asset.glb
+    return { ...asset, glb: { data: read(uri).toString('base64'), size, sourceName } }
+  })
+  return { ...document, version: 1, assets }
+}
 try {
   const page = await browser.newPage({
     viewport: { width: 1536, height: 960 },
     acceptDownloads: true,
+  })
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'showDirectoryPicker', { value: undefined, configurable: true })
   })
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
@@ -213,7 +235,7 @@ try {
   )
   assert.equal(await page.locator('.facility-library').count(), 0)
   await page.getByTestId('default-catalog').click()
-  await page.getByTestId('catalog-model-ceram-mp5-storage-rack').click()
+  await page.getByTestId('catalog-model-builtin-storage-rack').click()
   await page.getByTestId('placement-port').selectOption('PORT-1')
   await page.getByTestId('place-port').click()
   await page.getByTestId('direct-transform').waitFor()
@@ -331,8 +353,7 @@ try {
     await page.getByTestId(`instance-${field}`).locator('input').fill(value)
   await page
     .locator('.facility-form')
-    .getByText('Z축 회전 °', { exact: true })
-    .locator('input')
+    .getByLabel('Z축 회전 °', { exact: true })
     .fill('90')
   await page.getByTestId('instance-apply').click()
   const first = await page.evaluate(async () =>
@@ -357,7 +378,7 @@ try {
   const chooseGlb = async (file) => {
     await page.getByTestId('glb-import').click()
     await dialog.waitFor()
-    await page.getByTestId('glb-file').setInputFiles(path.resolve(`public/models/ceram-mp5/${file}.glb`))
+    await page.getByTestId('glb-file').setInputFiles(path.resolve(`public/models/default-equipment/${file}.glb`))
     await dialog.getByTestId('glb-preview-canvas').waitFor()
   }
   await chooseGlb('robot')
@@ -456,26 +477,26 @@ try {
   assert.ok(snapshot.assets.every((asset) => asset.glb?.data))
   await page.getByTestId('scene-fit').click()
   await page.screenshot({ path: path.join(output, 'ts-mgs-glb-editor.png') })
-  const downloads = []
-  page.on('download', (download) => downloads.push(download))
-  await ribbonCommand('File', 'scene-save')
-  for (let count = 0; downloads.length < 1 && count < 50; count++) await page.waitForTimeout(100)
-  assert.equal(downloads.length, 1)
-  await downloads[0].saveAs(path.join(output, 'project.map3d.json'))
-  const project = JSON.parse(await fs.readFile(path.join(output, 'project.map3d.json'), 'utf8'))
+  const sceneDownload = async (testId) => {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      ribbonCommand('File', testId),
+    ])
+    return download
+  }
+  const savedDownload = await sceneDownload('scene-save')
+  assert.equal(savedDownload.suggestedFilename(), '3D-project.zip')
+  const project = embeddedFixture(await readSceneDownload(savedDownload))
+  await fs.writeFile(path.join(output, 'project.map3d.json'), JSON.stringify(project))
   assert.equal(project.format, 'bem-map3d')
   assert.equal(project.instances.length, 2)
-  downloads.length = 0
-  await ribbonCommand('File', 'scene-export')
-  for (let count = 0; downloads.length < 2 && count < 50; count++) await page.waitForTimeout(100)
-  assert.equal(downloads.length, 2)
-  await Promise.all(
-    downloads.map((download) => download.saveAs(path.join(output, download.suggestedFilename()))),
-  )
-  const layout = JSON.parse(await fs.readFile(path.join(output, 'map3d.json'), 'utf8'))
-  const library = JSON.parse(await fs.readFile(path.join(output, 'equipment.json'), 'utf8'))
+  const deployment = await sceneDownload('scene-export')
+  assert.equal(deployment.suggestedFilename(), '3D-export.zip')
+  await deployment.saveAs(path.join(output, deployment.suggestedFilename()))
+  const { project: layout } = await readSceneDownload(deployment, 'map3d.json')
   assert.deepEqual(layout.instances[0].scale, first.scale)
-  assert.equal(library.assets.length, 24)
+  assert.equal(layout.editorCatalog, undefined)
+  assert.deepEqual(layout.assets.map(({ id }) => id).sort(), [...new Set(layout.instances.map(({ assetId }) => assetId))].sort())
   await fs.writeFile(
     path.join(output, 'expected.json'),
     JSON.stringify({ firstId: first.id, center: [-465, 72.3, 120], size: [60, 138.6, 112.5] }),
@@ -582,6 +603,7 @@ try {
   const fixedBottom = (placement) => placement.position.z + 150 * placement.scale.z
   assert.ok(Math.abs(fixedBottom(resized) - fixedBottom(beforeQuickResize)) < 0.001)
   assert.equal(resized.rotation, beforeQuickResize.rotation)
+  assert.ok(Object.values(resized.position).every(Number.isInteger))
   assert.ok(Math.abs(Number(await page.getByTestId('instance-size-z').locator('input').inputValue()) - resized.scale.z * 1000) < 0.001)
   await page.getByTestId('scene-undo').click()
   await page
@@ -601,6 +623,23 @@ try {
   await page.keyboard.press('Escape')
   await page.mouse.up()
   assert.equal((await placed()).scale.z, 1.1)
+
+  const beforeFreeResize = await placed()
+  await page.keyboard.down('Alt')
+  await dragHandle('se', 31, 19)
+  await page.keyboard.up('Alt')
+  const freeResize = await placed()
+  assert.notDeepEqual(freeResize.scale, beforeFreeResize.scale)
+  assert.ok(Object.values(freeResize.position).every(Number.isInteger))
+  for (const [axis, base] of [['x', 2500], ['y', 1000], ['z', 1000]]) {
+    const savedSize = freeResize.scale[axis] * base
+    assert.ok(Math.abs(savedSize - Math.round(savedSize)) < 0.000001)
+    const displayed = Number(await page.getByTestId(`instance-size-${axis}`).locator('input').inputValue())
+    assert.equal(displayed, Math.round(savedSize))
+  }
+  await page.getByTestId('scene-undo').click()
+  await page.locator('.facility-explorer').getByRole('button', { name: /사용자 모델 치수 검증/ }).click()
+  assert.deepEqual(await placed(), beforeFreeResize)
 
   const worldCenter = (placement) => {
     const angle = placement.rotation * Math.PI / 180
@@ -650,14 +689,14 @@ try {
     page.waitForEvent('download'),
     ribbonCommand('File', 'scene-save'),
   ])
-  const emptyProject = JSON.parse(await fs.readFile(await emptyDownload.path(), 'utf8'))
+  const { project: emptyProject } = await readSceneDownload(emptyDownload)
   assert.deepEqual(emptyProject.assets, [])
   assert.deepEqual(emptyProject.instances, [])
 
   await replaceLibrary(emptyProject.assets)
   await catalog.getByTestId('catalog-select').click()
   await page.getByTestId('scene-fit').click()
-  const builtInId = 'ceram-mp5-storage-rack'
+  const builtInId = 'builtin-storage-rack'
   assert.equal((await dragModelTo(21000, 11900, builtInId)).assetId, builtInId)
   assert.equal(await assetCount(), 1)
   await page.getByTestId('scene-undo').click()
@@ -683,7 +722,7 @@ try {
     page.waitForEvent('download'),
     ribbonCommand('File', 'scene-save'),
   ])
-  const correctedProject = JSON.parse(await fs.readFile(await correctedDownload.path(), 'utf8'))
+  const { project: correctedProject } = await readSceneDownload(correctedDownload)
   assert.ok(Math.abs(correctedProject.instances[0].scale.z * correctedProject.assets[0].glb.size.z - 2750) < 0.0001)
 
   const door = {
@@ -785,9 +824,105 @@ try {
   assert.equal(await page.getByTestId('instance-count').textContent(), '0')
   await page.getByTestId('scene-redo').click()
   assert.equal(await page.getByTestId('instance-count').textContent(), '1')
+
+  // 가까운 끝점에서 시작한 직각 벽의 생성과 이동 및 길이 조절 접합 검증
+  const wallJoin = { x: wall.position.x + wall.scale.x * 1500, y: wall.position.y }
+  const joinedStart = (instance) => instance.position.y - instance.scale.x * 1500
+  await page.evaluate(async () => {
+    const studio = (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+    window.__wallSnapBaseline = JSON.stringify(studio.document)
+  })
+  await drawWall.click()
+  const nearWall = await screenPoint([wallJoin.x + 120, wallJoin.y + 120, 0])
+  await page.mouse.move(...nearWall)
+  await page.waitForFunction(() => window.__facilityView.scene.getObjectByName('facility-wall-preview').visible)
+  await page.keyboard.down('Alt')
+  await page.waitForFunction(() => !window.__facilityView.scene.getObjectByName('facility-wall-preview').visible)
+  await page.keyboard.up('Alt')
+  await page.mouse.click(...nearWall)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(...await screenPoint([wallJoin.x + 220, wallJoin.y + 2600, 0]))
+  await page.keyboard.up('Shift')
+  await drawWall.click()
+  const joined = await placed()
+  assert.equal(joined.rotation, 90)
+  assert.ok(Math.abs(joined.position.x - wallJoin.x) < 0.01)
+  assert.ok(Math.abs(joinedStart(joined) - wallJoin.y) < 0.01)
+
+  await page.evaluate(async (joined) => {
+    const studio = (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+    studio.applyPlacementPose(joined.id, { position: { ...joined.position, y: joined.position.y + 950 } }, [])
+  }, joined)
+  await page.getByTestId('direct-x-min').waitFor()
+  let wallBodyDrag
+  for (const offset of [650, -650, 850, -850]) {
+    const from = await screenPoint([joined.position.x, joined.position.y + 950 + offset, 3000])
+    if (await page.evaluate(([x, y]) => document.elementFromPoint(x, y) instanceof HTMLCanvasElement, from)) {
+      wallBodyDrag = {
+        from,
+        to: await screenPoint([joined.position.x + 130, joined.position.y + 150 + offset, 3000]),
+      }
+      break
+    }
+  }
+  assert.ok(wallBodyDrag, 'Wall body outside the transform handles')
+  await page.mouse.move(...wallBodyDrag.from)
+  await page.mouse.down()
+  await page.mouse.move(...wallBodyDrag.to, { steps: 8 })
+  await page.mouse.up()
+  const movedWall = await placed()
+  assert.ok(Math.abs(movedWall.position.x - wallJoin.x) < 0.01)
+  assert.ok(Math.abs(joinedStart(movedWall) - wallJoin.y) < 0.01)
+
+  await page.evaluate(async (joined) => {
+    const studio = (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+    studio.applyPlacementPose(joined.id, {
+      position: { ...joined.position, y: joined.position.y + 360 },
+      scale: { ...joined.scale, x: joined.scale.x - 720 / 3000 },
+    }, [])
+  }, joined)
+  await page.getByTestId('direct-x-min').waitFor()
+  const resizeFrom = await screenPoint([wallJoin.x, wallJoin.y + 720, 3000])
+  const resizeTo = await screenPoint([wallJoin.x, wallJoin.y + 100, 3000])
+  await dragHandle('x-min', resizeTo[0] - resizeFrom[0], resizeTo[1] - resizeFrom[1])
+  const resizedWall = await placed()
+  assert.ok(Math.abs(joinedStart(resizedWall) - wallJoin.y) < 0.01)
+  assert.ok(Math.abs(resizedWall.position.y + resizedWall.scale.x * 1500 -
+    (joined.position.y + joined.scale.x * 1500)) < 0.01)
+
+  await page.evaluate(async () => {
+    const studio = (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+    studio.load(window.__wallSnapBaseline, 'fixtures.map3d.json')
+    delete window.__wallSnapBaseline
+  })
   await page.getByTestId('interior-door').click()
+  await page.getByTestId('place-door-open').getByRole('checkbox').check()
   await page.mouse.click(...await screenPoint([wall.position.x, wall.position.y, 3000]))
   assert.equal((await placed()).wallDoors.length, 1)
+  assert.equal((await placed()).wallDoors[0].open, true)
+  assert.equal(await page.getByTestId('building-structure-view').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByTestId('wall-elevation-board').count(), 0)
+
+  // 3D 화면에서 문짝만 닫고 다시 열어도 기존 개구부의 치수와 선택 유지
+  const opened = (await placed()).wallDoors[0]
+  const toggleDoor = page.getByTestId('toggle-door-open')
+  await toggleDoor.click()
+  const { open: openState, ...closed } = opened
+  assert.deepEqual((await placed()).wallDoors[0], closed)
+  await toggleDoor.click()
+  assert.equal((await placed()).wallDoors[0].open, openState)
+  assert.equal(await page.getByTestId('wall-elevation-board').count(), 0)
+
+  // 명시적인 상세 편집에서만 벽 정면을 열고 열림 상태 편집
+  await page.getByTestId('edit-wall-opening').click()
+  const openInEditor = page.getByTestId('wall-door-open').getByRole('checkbox')
+  assert.ok(await openInEditor.isChecked())
+  await openInEditor.uncheck()
+  await page.getByTestId('wall-door-apply').click()
+  assert.deepEqual((await placed()).wallDoors[0], closed)
+  await openInEditor.check()
+  await page.getByTestId('wall-door-apply').click()
+  assert.deepEqual((await placed()).wallDoors[0], opened)
   const dragElement = async (locator, dx, dy) => {
     const rect = await locator.boundingBox()
     assert.ok(rect)
@@ -827,7 +962,7 @@ try {
     page.waitForEvent('download'),
     ribbonCommand('File', 'scene-save'),
   ])
-  const wallProject = await fs.readFile(await wallDownload.path(), 'utf8')
+  const wallProject = JSON.stringify(embeddedFixture(await readSceneDownload(wallDownload)))
   const restoredWall = await page.evaluate(async (content) => {
     const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
     const studio = useFacilityEditor()
@@ -859,11 +994,12 @@ try {
     page.waitForEvent('download'),
     ribbonCommand('File', 'scene-save'),
   ])
-  const epoxyProject = JSON.parse(await fs.readFile(await epoxyDownload.path(), 'utf8'))
+  const { project: epoxyProject, read: image } = await readSceneDownload(epoxyDownload)
   assert.equal(epoxyProject.floors[0].material, 'showroom-epoxy')
   assert.equal(epoxyProject.floors[0].color, '#c9c9c9')
   assert.equal(epoxyProject.floors[0].repeatMm, 4800)
   assert.equal(epoxyProject.floors[0].points.length, 4)
+  assert.equal(image(epoxyProject.floors[0].texture.uri).toString('ascii', 8, 12), 'WEBP')
 
   await page.getByTestId('building-structure-view').click()
   await page.getByTestId('place-ceiling').click()
@@ -1031,6 +1167,91 @@ try {
     assert.equal(groupMoved[1][axis] - groupMoved[0][axis], initialPositions[1][axis] - initialPositions[0][axis])
   await page.getByTestId('scene-undo').click()
   assert.deepEqual(await groupPositions(), initialPositions)
+
+  /**
+   * 화면의 동일한 두 설비를 Shift 클릭으로 다시 선택
+   *
+   * @returns 다중 선택과 크기 조절 핸들의 표시를 기다리는 작업
+   */
+  const selectFixtureGroup = async () => {
+    await page.mouse.click(...groupStart)
+    await page.keyboard.down('Shift')
+    await page.mouse.click(...await screenPoint([8500, 5600, 600]))
+    await page.keyboard.up('Shift')
+    await page.getByTestId('direct-se').waitFor()
+  }
+
+  /**
+   * 실행 취소와 선택 표시를 검증할 현재 배치 및 선택 이력 조회
+   *
+   * @returns 배치 목록과 선택 식별자 및 실행 취소 이력 개수
+   */
+  const groupState = () => page.evaluate(async () => {
+    const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+    const studio = useFacilityEditor()
+    return structuredClone({ instances: studio.document.instances, selected: [...studio.selectedIds], past: studio.past.length })
+  })
+
+  // 단축키로 붙여넣을 때 상대 배치와 회전을 유지하고 한 번의 편집 이력에 기록
+  await selectFixtureGroup()
+  assert.ok(await page.getByTestId('direct-rotate').isHidden())
+  const groupBeforeCopy = await groupState()
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  const pastedGroup = await groupState()
+  assert.equal(pastedGroup.past, groupBeforeCopy.past + 1)
+  const copiedGroup = pastedGroup.instances.slice(2)
+  assert.equal(copiedGroup.length, 2)
+  assert.deepEqual(pastedGroup.selected, copiedGroup.map(({ id }) => id))
+  const copyOffset = copiedGroup[0].position.x - initialPositions[0].x
+  assert.ok(copyOffset > 2000)
+  copiedGroup.forEach((instance, index) => {
+    const original = initialGroup[index]
+    assert.notEqual(instance.id, original.id)
+    assert.equal(instance.assetId, original.assetId)
+    assert.equal(instance.rotation, original.rotation)
+    assert.deepEqual(instance.position, { ...original.position, x: original.position.x + copyOffset })
+  })
+  await page.keyboard.press('Control+v')
+  const secondPaste = (await groupState()).instances.slice(-2)
+  assert.equal(secondPaste[0].position.x - copiedGroup[0].position.x, copyOffset)
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  assert.deepEqual((await groupState()).instances, groupBeforeCopy.instances)
+
+  // 그룹 크기 조절 미리보기의 취소와 일괄 확정 및 실행 이력 검증
+  await selectFixtureGroup()
+  const groupBeforeResize = await groupState()
+  const corner = await page.getByTestId('direct-se').boundingBox()
+  const cornerX = corner.x + corner.width / 2
+  const cornerY = corner.y + corner.height / 2
+  await page.mouse.move(cornerX, cornerY)
+  await page.mouse.down()
+  await page.mouse.move(cornerX + 34, cornerY + 24)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  assert.deepEqual(await groupState(), groupBeforeResize)
+  await dragHandle('se', 34, 24)
+  const groupAfterResize = await groupState()
+  assert.equal(groupAfterResize.past, groupBeforeResize.past + 1)
+  const groupRatio = groupAfterResize.instances[0].scale.x
+  assert.ok(groupRatio > 1)
+  groupAfterResize.instances.forEach((instance, index) => {
+    assert.deepEqual(instance.scale, { x: groupRatio, y: groupRatio, z: groupRatio })
+    assert.equal(instance.rotation, initialGroup[index].rotation)
+    assert.ok(Object.values(instance.position).every(Number.isInteger))
+  })
+  for (const axis of ['x', 'y', 'z']) {
+    const beforeDistance = initialPositions[1][axis] - initialPositions[0][axis]
+    const afterDistance = groupAfterResize.instances[1].position[axis] - groupAfterResize.instances[0].position[axis]
+    assert.ok(Math.abs(afterDistance - beforeDistance * groupRatio) <= 1)
+  }
+  await page.keyboard.press('Control+z')
+  assert.deepEqual((await groupState()).instances, groupBeforeResize.instances)
+  await page.keyboard.press('Control+Shift+z')
+  assert.deepEqual((await groupState()).instances, groupAfterResize.instances)
+  await page.keyboard.press('Control+z')
+
   await page.mouse.click(...groupStart)
   await page.mouse.move(...groupStart)
   await page.mouse.down()
@@ -1039,6 +1260,7 @@ try {
   await page.mouse.up()
   await page.keyboard.up('Alt')
   const freePosition = (await groupPositions())[0]
+  assert.ok(Object.values(freePosition).every(Number.isInteger))
   assert.ok(Math.abs(freePosition.x - 7472) < 35)
   assert.ok(freePosition.x % 50 !== 0 || freePosition.y % 50 !== 0)
   await page.getByTestId('direct-rotate').waitFor()
@@ -1131,7 +1353,7 @@ try {
     page.waitForEvent('download'),
     ribbonCommand('File', 'scene-save'),
   ])
-  const lightingProject = JSON.parse(await fs.readFile(await lightingDownload.path(), 'utf8'))
+  const lightingProject = embeddedFixture(await readSceneDownload(lightingDownload))
   const defaultAngles = { direction: 0, tilt: 0, beamAngle: 80, penumbra: 0.65 }
   assert.deepEqual(lightingProject.assets.find((asset) => asset.id === 'light-0').light, {
     kind: 'spot',
@@ -1232,9 +1454,77 @@ try {
     assert.ok(Math.abs(surface[1] + 195) < 0.001)
     const mountedRow = wallBranch.getByRole('button', { name: /Wall attachment fixture/ })
     assert.equal(await mountedRow.getAttribute('aria-pressed'), 'true')
+    await page.getByTestId('edit-wall-mounted-object').click()
+    const wallBoard = page.getByTestId('wall-elevation-board')
+    const mountedMarker = wallBoard.getByTestId('wall-mounted-object').filter({ hasText: 'Wall attachment fixture' })
+    await mountedMarker.waitFor()
+    assert.equal(await mountedMarker.getAttribute('aria-pressed'), 'true')
+    const elevationBox = await wallBoard.boundingBox()
+    const readMounted = () => page.evaluate(async (id) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      return structuredClone(useFacilityEditor().document.instances.find((instance) => instance.id === id))
+    }, mounted.id)
+    await dragElement(mountedMarker, elevationBox.width * 0.1, -elevationBox.height * 0.04)
+    const dragged = await readMounted()
+    const draggedLocal = toLocal(dragged.position, 13000, 9000, 28)
+    assert.equal(dragged.attachedTo, 'wall-host')
+    assert.equal(dragged.rotation, mounted.rotation)
+    assert.ok(Math.abs(draggedLocal[1] - surface[1]) < 0.001)
+    assert.ok(draggedLocal[0] > surface[0] + 400)
+    assert.ok(dragged.position.z > mounted.position.z + 50)
+    await page.getByTestId('scene-undo').click()
+    assert.deepEqual((await readMounted()).position, mounted.position)
+    await page.getByTestId('scene-redo').click()
+    assert.deepEqual((await readMounted()).position, dragged.position)
+    await page.keyboard.down('Alt')
+    await dragElement(mountedMarker, -elevationBox.width * 0.06, elevationBox.height * 0.05)
+    await page.keyboard.up('Alt')
+    const freeDrag = await readMounted()
+    const freeLocal = toLocal(freeDrag.position, 13000, 9000, 28)
+    assert.ok(freeLocal[0] < draggedLocal[0] - 250)
+    assert.ok(freeDrag.position.z < dragged.position.z - 80)
+    assert.ok(Math.abs(freeLocal[0] - Math.round(freeLocal[0] / 100) * 100) > 15)
+    await page.getByTestId('scene-undo').click()
+    await page.getByTestId('scene-undo').click()
+    const markerBox = await mountedMarker.boundingBox()
+    await page.mouse.move(markerBox.x + markerBox.width / 2, markerBox.y + markerBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(markerBox.x - 30, markerBox.y + 30)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    assert.deepEqual((await readMounted()).position, mounted.position)
+    await page.getByTestId('building-structure-view').click()
     await page.getByTestId('wall-mounted-z').locator('input').fill('1300')
     await page.getByTestId('instance-apply').click()
     assert.equal((await placed()).position.z, 1300)
+    await page.evaluate(async (id) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      useFacilityEditor().attachInstances([id], undefined)
+    }, mounted.id)
+    assert.equal((await placed()).attachedTo, undefined)
+    await page.getByTestId('create-mounted-opening').click()
+    assert.equal(await page.getByTestId('wall-elevation-board').count(), 0)
+    assert.equal((await placed()).id, mounted.id)
+    await page.getByTestId('edit-linked-opening').waitFor()
+    const converted = await page.evaluate(async (id) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      const { instanceParts } = await import('/src/entities/facility/index.ts')
+      const { instances, assets } = useFacilityEditor().document
+      const model = instances.find((instance) => instance.id === id)
+      const wall = instances.find((instance) => instance.id === model.attachedTo)
+      const parts = instanceParts(assets.find(({ id }) => id === wall.assetId), wall)
+      return { opening: wall.wallDoors[0], bottom: model.position.z, onlyWallParts: parts.every(({ wall }) => wall) }
+    }, mounted.id)
+    assert.equal(converted.opening.modelId, mounted.id)
+    assert.ok(Math.abs(converted.opening.offset - surface[0]) < 0.001)
+    assert.equal(converted.bottom, 0)
+    assert.equal(converted.onlyWallParts, true)
+    await page.getByTestId('scene-undo').click()
+    await page.getByTestId('building-structure-view').click()
+    await page.evaluate(async (id) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      useFacilityEditor().attachInstances([id], 'wall-host')
+    }, mounted.id)
     await ceilingBranch.locator('summary').click({ position: { x: 4, y: 8 } })
     await page.evaluate(async () => {
       const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
@@ -1276,6 +1566,19 @@ try {
     mountedState = await readWall()
     const edited = mountedState.instances.find(({ id }) => id === linked.id)
     assert.ok(Math.abs(toLocal(edited.position, 13000, 9000, 28)[0] - mountedState.wall.wallDoors[0].offset) < 0.001)
+    const horizontalOffset = mountedState.wall.wallDoors[0].offset
+    await dragElement(linkedDoor, 0, -elevationBox.height / 10)
+    mountedState = await readWall()
+    const raisedOpening = mountedState.wall.wallDoors[0]
+    const raisedModel = mountedState.instances.find(({ id }) => id === linked.id)
+    assert.equal(raisedOpening.offset, horizontalOffset)
+    assert.ok(raisedOpening.sill > 100)
+    assert.equal(raisedModel.attachedTo, 'wall-host')
+    assert.equal(raisedModel.position.z, raisedOpening.sill)
+    assert.equal(mountedState.parts.find(({ name }) => name === '하부 벽체').size.z, raisedOpening.sill)
+    assert.deepEqual(mountedState.restored.wallDoors, mountedState.wall.wallDoors)
+    await page.getByTestId('wall-door-apply').click()
+    assert.deepEqual((await readWall()).wall.wallDoors, mountedState.wall.wallDoors)
     await page.getByTestId('wall-mount-tool').click()
     await page.getByTestId('wall-mount-kind').selectOption('window')
     const board = page.getByTestId('wall-elevation-board')
@@ -1288,6 +1591,43 @@ try {
     const windowOpening = (await readWall()).wall.wallDoors.find(({ kind }) => kind === 'window')
     assert.equal(windowOpening.modelId, windowPlacement.id)
     assert.ok(windowOpening.sill > 0)
+
+    // 구조물의 복사와 일괄 크기 조절에서 연결된 개구부의 소유자와 배치 복원 검증
+    const structureEdit = await page.evaluate(async () => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      const studio = useFacilityEditor()
+      const original = studio.document.instances
+      const selection = ['wall-host', 'ceiling-host']
+      studio.selectedIds = selection
+      studio.copySelection([])
+      studio.pasteSelection()
+      const copies = studio.document.instances.slice(original.length)
+      const copiedWall = copies.find((instance) => instance.cutawayRole === 'wall')
+      const connectedToCopy = copiedWall.wallDoors.every(({ modelId }) =>
+        copies.some((instance) => instance.id === modelId && instance.attachedTo === copiedWall.id),
+      )
+      studio.undo()
+      const restoredCopy = studio.document.instances === original
+
+      studio.selectedIds = selection
+      studio.resizeSelection({ x: 0, y: 0, z: 0 }, 1.25, [])
+      const wall = studio.document.instances.find(({ id }) => id === 'wall-host')
+      const openings = wall.wallDoors.map(({ modelId, sill, height, width }) => {
+        const model = studio.document.instances.find(({ id }) => id === modelId)
+        return { modelId, sill, height, width, parent: model.attachedTo, z: model.position.z }
+      })
+      studio.undo()
+      return { connectedToCopy, restoredCopy, restoredResize: studio.document.instances === original, openings }
+    })
+    assert.ok(structureEdit.connectedToCopy && structureEdit.restoredCopy && structureEdit.restoredResize)
+    assert.equal(structureEdit.openings.length, 2)
+    for (const [resized, original] of [[structureEdit.openings[0], windowOpening], [structureEdit.openings[1], raisedOpening]]) {
+      assert.equal(resized.modelId, original.modelId)
+      assert.equal(resized.width, original.width * 1.25)
+      assert.equal(resized.height, original.height * 1.25)
+      assert.equal(resized.z, original.sill * 1.25)
+      assert.equal(resized.parent, 'wall-host')
+    }
     await page.evaluate(async () => {
       const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
       useFacilityEditor().updateInstance('wall-host', { position: { x: 13500, y: 9400, z: 12 }, rotation: 58 })
@@ -1326,6 +1666,7 @@ try {
       meshSelectionOutline: true,
       transformSnappingAndFootprints: true,
       wallDrawingFromPlan: true,
+      wallEndSnapping: true,
       wallMountHierarchyAndGlbOpening: true,
       showroomEpoxyFloor: true,
       showroomFixtureLighting: true,

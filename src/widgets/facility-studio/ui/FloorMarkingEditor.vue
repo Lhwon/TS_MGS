@@ -58,8 +58,8 @@ const guide = computed(() => {
   >
     <h3 class="text-subtitle-2">바닥 페인트</h3>
     <template v-if="!drawing && markings.length">
-      <label>
-        적용된 표식
+      <label class="app-form-field">
+        <span class="app-form-field-label">적용된 표식</span>
         <select
           v-model="selectedId"
           data-testid="floor-marking-select"
@@ -83,8 +83,11 @@ const guide = computed(() => {
       />
     </template>
     <template v-if="style">
-      <label v-if="drawing">
-        도형
+      <label
+        v-if="drawing"
+        class="app-form-field"
+      >
+        <span class="app-form-field-label">도형</span>
         <select
           v-model="style.shape"
           data-testid="floor-marking-shape"
@@ -99,8 +102,8 @@ const guide = computed(() => {
           </option>
         </select>
       </label>
-      <label class="d-flex align-center justify-space-between">
-        색상
+      <label class="app-form-field">
+        <span class="app-form-field-label">색상</span>
         <input
           v-model="style.color"
           type="color"
@@ -109,8 +112,11 @@ const guide = computed(() => {
           :disabled="busy"
         />
       </label>
-      <label v-if="style.shape !== 'line'">
-        표현
+      <label
+        v-if="style.shape !== 'line'"
+        class="app-form-field"
+      >
+        <span class="app-form-field-label">표현</span>
         <select
           v-model="style.filled"
           data-testid="floor-marking-fill"
@@ -120,8 +126,11 @@ const guide = computed(() => {
           <option :value="false">테두리</option>
         </select>
       </label>
-      <label v-if="style.shape === 'line' || !style.filled">
-        폭 (mm)
+      <label
+        v-if="style.shape === 'line' || !style.filled"
+        class="app-form-field"
+      >
+        <span class="app-form-field-label">폭 (mm)</span>
         <v-text-field
           v-model.number="style.widthMm"
           type="number"

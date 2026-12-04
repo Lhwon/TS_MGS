@@ -1,8 +1,8 @@
 /**
- * 파일명: view.ts
- * 설명: 지도 표시 옵션과 식별 라벨 및 원본 색상과 테마 설정 해석
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: view.ts
+  ● 설명: 지도 표시 옵션과 식별 라벨 및 원본 색상과 테마 설정 해석
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { systemPalette } from '@/shared/theme/palette.ts'
 import type { MapNode, MapDocument, MapPort } from '@/entities/map/model/map.ts'

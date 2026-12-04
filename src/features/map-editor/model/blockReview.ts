@@ -1,8 +1,8 @@
 /**
- * 파일명: blockReview.ts
- * 설명: 원본 FMD와 BLK 레코드의 검토 열과 지도 참조 추출
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: blockReview.ts
+  ● 설명: 원본 FMD와 BLK 레코드의 검토 열과 지도 참조 추출
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
  */
 export type BlockReviewType = 'fmd' | 'blk'
 const blockingTypes = ['NONE', 'PRE_O', 'OPPOSITE', 'SIGNAL', 'DEPTH', 'AVOID']

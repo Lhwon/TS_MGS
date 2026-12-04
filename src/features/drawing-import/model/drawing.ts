@@ -1,8 +1,8 @@
 /**
- * 파일명: drawing.ts
- * 설명: 원본 도면의 첨부 준비와 워커 실행 및 편집 가능한 맵과 축척 변환
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: drawing.ts
+  ● 설명: 원본 도면의 첨부 준비와 워커 실행 및 편집 가능한 맵과 축척 변환
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import { emptyDocument, parseDocument } from '@/entities/map/model/map.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'

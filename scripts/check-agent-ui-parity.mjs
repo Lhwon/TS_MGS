@@ -1,8 +1,8 @@
 /**
- * 파일명: check-agent-ui-parity.mjs
- * 설명: 동일 초기 문서에서 수동 편집과 AI 도구의 지도 및 설비 결과 비교
- * 작성자: 이희원
- * 작성일자: 2026-11-23
+ ● 파일명: check-agent-ui-parity.mjs
+  ● 설명: 동일 초기 문서에서 수동 편집과 AI 도구의 지도 및 설비 결과 비교
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-23
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -12,10 +12,7 @@ import path from 'node:path'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const cacheDir = await mkdtemp(path.join(tmpdir(), 'ts-mgs-agent-parity-'))
 const server = await createServer({
@@ -176,7 +173,7 @@ try {
   await page.getByTestId('object-apply').click()
   const uiPort = await readMap()
   assert.equal(uiPort.ports[0].x, 1750)
-  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await call('history', { direction: 'undo' })
   await page.evaluate(() => {
     window.agentParity.editor.selectedPortId = 'P1'

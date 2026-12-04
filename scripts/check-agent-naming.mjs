@@ -8,10 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
-const { chromium } = require(
-  process.env.MGS_PLAYWRIGHT ??
-    'C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
-)
+const { chromium } = require('./playwright.cjs')
 const { aiPropose, cancelAi } = require('../electron/ai-service.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const cacheDir = await mkdtemp(path.join(tmpdir(), 'mgs-agent-naming-'))

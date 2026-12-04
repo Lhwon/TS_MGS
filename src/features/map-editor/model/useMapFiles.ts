@@ -1,8 +1,8 @@
 /**
- * 파일명: useMapFiles.ts
- * 설명: 실행 환경별 지도 파일 열기와 저장 및 변경 폐기 보호
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: useMapFiles.ts
+  ● 설명: 실행 환경별 지도 파일 열기와 저장 및 변경 폐기 보호
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { serializeAreas } from '@/entities/map/model/areas.ts'
 import { serializeLegacy } from '@/entities/map/model/legacyWriter.ts'

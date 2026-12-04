@@ -1,8 +1,8 @@
 /**
- * 파일명: types.ts
- * 설명: 도면 첨부와 색상 경로 추출 결과의 데이터 계약
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: types.ts
+  ● 설명: 도면 첨부와 색상 경로 추출 결과의 데이터 계약
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 export type RouteColor = 'green' | 'magenta' | 'cyan' | 'blue' | 'red' | 'black'
 import type { DrawingVision } from '@/entities/map/model/map.ts'

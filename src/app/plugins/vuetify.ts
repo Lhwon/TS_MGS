@@ -1,8 +1,8 @@
 /**
- * 파일명: vuetify.ts
- * 설명: 공통 컴포넌트 기본값과 프로젝트 색상을 정의하는 화면 테마 구성
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: vuetify.ts
+  ● 설명: 공통 컴포넌트 기본값과 프로젝트 색상을 정의하는 화면 테마 구성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { mgsIcons } from '@/shared/ui/mgsIcons.ts'
 import { vuetifyColors } from '@/shared/theme/palette.ts'
@@ -15,13 +15,34 @@ import {
   VTextField,
   VDialog,
   VCard,
+  VCardItem,
+  VCardTitle,
   VCardText,
   VCardActions,
+  VDivider,
   VSelect,
   VBtnToggle,
   VSpacer,
   VAlert,
+  VAutocomplete,
   VCheckbox,
+  VChip,
+  VCol,
+  VContainer,
+  VDefaultsProvider,
+  VFileInput,
+  VImg,
+  VList,
+  VListItem,
+  VPagination,
+  VProgressCircular,
+  VProgressLinear,
+  VRow,
+  VSlider,
+  VTab,
+  VTable,
+  VTabs,
+  VTextarea,
 } from 'vuetify/components'
 import { aliases } from 'vuetify/iconsets/mdi-svg'
 
@@ -36,13 +57,34 @@ export const vuetify = createVuetify({
     VTextField,
     VDialog,
     VCard,
+    VCardItem,
+    VCardTitle,
     VCardText,
     VCardActions,
+    VDivider,
     VSelect,
     VBtnToggle,
     VSpacer,
     VAlert,
+    VAutocomplete,
     VCheckbox,
+    VChip,
+    VCol,
+    VContainer,
+    VDefaultsProvider,
+    VFileInput,
+    VImg,
+    VList,
+    VListItem,
+    VPagination,
+    VProgressCircular,
+    VProgressLinear,
+    VRow,
+    VSlider,
+    VTab,
+    VTable,
+    VTabs,
+    VTextarea,
   },
   defaults: {
     VBtn: { variant: 'text', size: 'small', minWidth: 0 },

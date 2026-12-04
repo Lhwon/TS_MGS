@@ -1,8 +1,8 @@
 /**
- * 파일명: layout.ts
- * 설명: 원본 MGS의 자르기와 폭 및 투명도를 사용하는 독립 편집용 도면 배경
- * 작성자: 이희원
- * 작성일자: 2026-11-16
+ ● 파일명: layout.ts
+  ● 설명: 원본 MGS의 자르기와 폭 및 투명도를 사용하는 독립 편집용 도면 배경
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
  */
 import { parseDocument, type MapDocument, type MapLayout } from '@/entities/map/model/map.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'

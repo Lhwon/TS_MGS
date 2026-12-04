@@ -1,8 +1,8 @@
 /**
- * 파일명: selection.ts
- * 설명: 선택 노드와 연결 정보를 요약하고 위치 계산 및 복제와 삭제를 원자적으로 적용하는 편집
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: selection.ts
+  ● 설명: 선택 노드와 연결 정보를 요약하고 위치 계산 및 복제와 삭제를 원자적으로 적용하는 편집
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import { expandCurveSelection } from '@/entities/map/model/curveSelection.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'

@@ -1,9 +1,9 @@
 <!--
 /**
- * 파일명: NodeInspector.vue
- * 설명: 선택한 노드의 속성과 경로 및 포트 연결을 편집하는 속성 패널
- * 작성자: 이희원
- * 작성일자: 2026-11-04
+ ● 파일명: NodeInspector.vue
+  ● 설명: 선택한 노드의 속성과 경로 및 포트 연결을 편집하는 속성 패널
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-04
  */
 -->
 <script setup lang="ts">
@@ -147,26 +147,28 @@ const select = (id: number) => {
               >미적용 변경</span
             >
           </div>
-          <label
-            >노드 이름<input
+          <label class="app-form-field">
+            <span class="app-form-field-label">노드 이름</span>
+            <input
               v-model="draft.name"
               maxlength="300"
-              :disabled="
-                editor.readOnly || !!editor.legacySource || editor.sourceName.endsWith('.jmapx')
-              "
+              :disabled="editor.readOnly || !!editor.legacySource || editor.sourceName.endsWith('.jmapx')"
               data-testid="node-name"
-          /></label>
-          <label
-            >노드 ID
+            />
+          </label>
+          <label class="app-form-field">
+            <span class="app-form-field-label">노드 ID</span>
             <div class="locked-input position-relative">
               <input
                 :value="editor.selectedId"
                 disabled
-              /><v-icon
+              />
+              <v-icon
                 icon="mgs:lock"
                 :size="14"
-              /></div
-          ></label>
+              />
+            </div>
+          </label>
           <div
             v-if="editor.selectedNode.realId !== undefined"
             class="legacy-identifiers mt-5"
@@ -199,34 +201,40 @@ const select = (id: number) => {
             <h3>위치 좌표</h3>
             <span class="unit-tag">{{ editor.document.units }}</span>
           </div>
-          <label class="coordinate-field"
-            ><span class="coordinate-symbol x-symbol position-absolute">X</span
-            ><input
-              v-model.number="draft.x"
-              type="number"
-              step="any"
-              required
-              aria-label="X 좌표"
-              :disabled="editor.readOnly"
-              data-testid="node-x"
-            /><span class="coordinate-unit position-absolute">{{
-              editor.document.units
-            }}</span></label
-          >
-          <label class="coordinate-field"
-            ><span class="coordinate-symbol y-symbol position-absolute">Y</span
-            ><input
-              v-model.number="draft.y"
-              type="number"
-              step="any"
-              required
-              aria-label="Y 좌표"
-              :disabled="editor.readOnly"
-              data-testid="node-y"
-            /><span class="coordinate-unit position-absolute">{{
-              editor.document.units
-            }}</span></label
-          >
+          <label class="app-form-field coordinate-field">
+            <span class="app-form-field-label">
+              <span class="coordinate-symbol x-symbol">X</span>
+            </span>
+            <span class="coordinate-value position-relative">
+              <input
+                v-model.number="draft.x"
+                type="number"
+                step="any"
+                required
+                aria-label="X 좌표"
+                :disabled="editor.readOnly"
+                data-testid="node-x"
+              />
+              <span class="coordinate-unit position-absolute">{{ editor.document.units }}</span>
+            </span>
+          </label>
+          <label class="app-form-field coordinate-field">
+            <span class="app-form-field-label">
+              <span class="coordinate-symbol y-symbol">Y</span>
+            </span>
+            <span class="coordinate-value position-relative">
+              <input
+                v-model.number="draft.y"
+                type="number"
+                step="any"
+                required
+                aria-label="Y 좌표"
+                :disabled="editor.readOnly"
+                data-testid="node-y"
+              />
+              <span class="coordinate-unit position-absolute">{{ editor.document.units }}</span>
+            </span>
+          </label>
           <p class="field-help d-flex align-center">
             <v-icon
               icon="mgs:target"
@@ -568,18 +576,13 @@ kbd {
   margin-bottom: 10px;
 }
 .coordinate-field input {
-  padding-left: 38px;
+  padding-left: 12px;
   padding-right: 48px;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 .coordinate-symbol {
-  left: 12px;
-  top: 12px;
   font: 11px var(--font-mono);
-  width: 18px;
-  border-right: 1px solid var(--border);
-  pointer-events: none;
 }
 .x-symbol {
   color: var(--app-danger);

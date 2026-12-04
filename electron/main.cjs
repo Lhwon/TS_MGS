@@ -1,8 +1,8 @@
 /**
- * 파일명: main.cjs
- * 설명: 데스크톱 창과 신뢰 경계 및 지도와 설비 파일 입출력 관리
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: main.cjs
+  ● 설명: 데스크톱 창과 신뢰 경계 및 지도와 설비 파일 입출력 관리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron')
 const { readFile, writeFile, rename, unlink, mkdir } = require('node:fs/promises')
@@ -265,7 +265,7 @@ ipcMain.handle('scene:open', async (event) => {
   const result = await dialog.showOpenDialog(window, {
     title: '3D 시설·설비 JSON 열기',
     properties: ['openFile'],
-    filters: [{ name: 'BEM 3D JSON', extensions: ['json'] }],
+    filters: [{ name: '3D JSON', extensions: ['json'] }],
   })
   return result.canceled ? null : sceneAccess.register(await openSceneFile(result.filePaths[0], true))
 })

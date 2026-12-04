@@ -1,8 +1,8 @@
 /**
- * 파일명: trace.worker.ts
- * 설명: 색상 마스크와 세선화 및 연결 추적으로 중심선 그래프를 생성하는 도면 워커
- * 작성자: 이희원
- * 작성일자: 2026-11-17
+ ● 파일명: trace.worker.ts
+  ● 설명: 색상 마스크와 세선화 및 연결 추적으로 중심선 그래프를 생성하는 도면 워커
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-17
  */
 import type { DrawingGraph, RouteColor } from '@/features/drawing-import/model/types.ts'
 const scope = self as unknown as {

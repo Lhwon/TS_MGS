@@ -1,8 +1,8 @@
 /**
- * 파일명: test-map-rendering.mjs
- * 설명: 대량 지도 노드 치수와 평면 레이어 및 라벨 캐시와 고해상도 표시 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: test-map-rendering.mjs
+  ● 설명: 대량 지도 노드 치수와 평면 레이어 및 라벨 캐시와 고해상도 표시 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -14,7 +14,7 @@ import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-render-'))
 /** 방향 표식 검증에서 무관한 반응형 화면과 모델 카탈로그 시나리오 제외 */
@@ -679,7 +679,7 @@ try {
   let glbBounds
   if (!directionsOnly) {
     const catalog = JSON.parse(
-      await fs.readFile(path.join(root, 'src/entities/facility/ceram-mp5.equipment.json'), 'utf8'),
+      await fs.readFile(path.join(root, 'src/entities/facility/default-equipment.json'), 'utf8'),
     )
     const glbAsset = catalog.assets.find((asset) => asset.glb)
     assert.ok(glbAsset)

@@ -92,7 +92,7 @@ const main = async () => {
   const operator = createSceneAccess()
   try {
     for (const company of ['site-a', 'site-b']) {
-      const folder = path.join(temporary, '!BEM_SOFT', company, 'RCS', 'Line A', 'MAP')
+      const folder = path.join(temporary, 'deployment', company, 'RCS', 'Line A', 'MAP')
       await fs.mkdir(folder, { recursive: true })
       const map = path.join(folder, document.mapRef.name)
       await fs.writeFile(map, 'Ver.25\\n')
@@ -142,10 +142,14 @@ const main = async () => {
       assert.deepEqual(await fs.readFile(modelPath), model)
 
       /** 고객사와 공정 이름이 달라진 배포본의 운영 리소스 조회 */
-      const copiedRoot = path.join(temporary, '!BEM_SOFT', company + '-copy', 'RCS', 'Line B', 'MAP')
+      const copiedRoot = path.join(temporary, 'deployment', company + '-copy', 'RCS', 'Line B', 'MAP')
       await fs.cp(folder, copiedRoot, { recursive: true })
       const copied = operator.register(await openNamedMapScene(temporary, company + '-copy', 'Line B'))
       assert(!copied.catalog)
+      const configured = operator.register(
+        await openNamedMapScene(path.join(temporary, 'deployment'), company + '-copy', 'Line B'),
+      )
+      assert.equal(configured.content, copied.content)
       const ref = v2.assets[0].glb
       assert.deepEqual(await operator.read(ref, copied.grant), model)
       assert.ok((await operator.read(texture, copied.grant, true)).length > 12)
@@ -220,6 +224,10 @@ const main = async () => {
       /프로젝트/,
     )
     await assert.rejects(() => openNamedMapScene(temporary, '../site-a', 'Line A'), /이름/)
+    await fs.mkdir(path.join(temporary, 'other-deployment', 'site-a', 'RCS', 'Line A', 'MAP'), {
+      recursive: true,
+    })
+    await assert.rejects(() => openNamedMapScene(temporary, 'site-a', 'Line A'), /여러 개/)
     console.log('Scene project storage: Version 1 backup, Version 2, dedup, textures, renamed deployment, integrity, junction, rollback and tokens passed')
   } finally {
     await fs.rm(temporary, { recursive: true, force: true })

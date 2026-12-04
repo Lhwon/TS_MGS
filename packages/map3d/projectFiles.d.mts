@@ -1,0 +1,23 @@
+import type { FacilityAsset, FacilityDocument } from './index'
+import type { SceneResource } from './sceneResources'
+
+type Bytes = Uint8Array<ArrayBuffer>
+type Resource = Bytes | Promise<Bytes>
+
+interface ProjectFileStorage {
+  decodeModel: (data: string) => Bytes
+  reference: (value: unknown, image: boolean, catalog?: boolean) => SceneResource
+  hash: (bytes: Bytes) => string | Promise<string>
+  read: (reference: SceneResource, image: boolean) => Resource
+  has: (uri: string, hash: string) => boolean | Promise<boolean>
+  put: (uri: string, hash: string, bytes: () => Resource) => Promise<void>
+  builtInTexture?: () => Resource
+}
+
+export function prepareProjectFiles(
+  document: FacilityDocument,
+  storage: ProjectFileStorage,
+  deployment?: boolean,
+): Promise<string>
+
+export function quickShutterState(asset: FacilityAsset | undefined): 'open' | 'closed' | undefined

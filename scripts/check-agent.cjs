@@ -1,8 +1,8 @@
 /**
- * 파일명: check-agent.cjs
- * 설명: 외부 추론 없이 대화와 도구 호출 및 관찰 응답 계약을 확인하는 점검
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: check-agent.cjs
+  ● 설명: 외부 추론 없이 대화와 도구 호출 및 관찰 응답 계약을 확인하는 점검
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 const assert = require('node:assert/strict')
 const { aiPropose, aiStatus } = require('../electron/ai-service.cjs')

@@ -14,11 +14,13 @@ import {
   type FacilityAsset,
   type FacilityCutawayRole,
   type FacilityInstance,
+  type Point3,
 } from '@bem/map3d'
 import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
 import type { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { displaySize } from '@/widgets/facility-studio/model/sceneExplorer.ts'
+import { roundPosition } from '@/widgets/facility-studio/lib/transformSnap.ts'
 
 export const sizeFields = [
   { axis: 'x', label: '가로' },
@@ -51,6 +53,7 @@ export const useFacilityPose = ({
   const baseSize = computed(() => selectedModel.value && facilityModelSize(selectedModel.value))
   const wallPart = computed(() => selectedModel.value?.parts.find((part) => part.wall))
   const wallTransparencyDraft = ref<number>()
+  const mountedPositionDraft = ref<Point3>()
 
   /** 조작 중 백분율을 우선 표시하고 저장된 불투명도를 투명도로 환산 */
   const wallTransparency = computed(
@@ -95,6 +98,7 @@ export const useFacilityPose = ({
 
   /** 확정 배치와 드래그 미리보기의 위치 및 실측 치수를 같은 입력 필드에 동기화 */
   const syncPose = (instance?: FacilityInstance) => {
+    mountedPositionDraft.value = undefined
     const size = baseSize.value
     const asset = instance && studio.document.assets.find(({ id }) => id === instance.assetId)
     const light = asset && facilityLight(asset)
@@ -104,17 +108,17 @@ export const useFacilityPose = ({
           name: instance.name,
           cutawayRole: instance.cutawayRole ?? 'auto',
           attachedTo: instance.attachedTo ?? '',
-          ...resolveFacilityInstance(instance, map.document.ports).position,
+          ...roundPosition(resolveFacilityInstance(instance, map.document.ports).position),
           rotation: instance.rotation,
           light: light
             ? resolveFacilityLightAngles(light, instance.light)
             : { ...defaultFacilityLightAngles },
           carrierRotation: instance.carrierRotation ?? '',
-          size: {
-            x: displaySize((size?.x ?? 0) * (instance.scale?.x ?? 1)),
-            y: displaySize((size?.y ?? 0) * (instance.scale?.y ?? 1)),
-            z: displaySize((size?.z ?? 0) * (instance.scale?.z ?? 1)),
-          },
+          size: roundPosition({
+            x: (size?.x ?? 0) * (instance.scale?.x ?? 1),
+            y: (size?.y ?? 0) * (instance.scale?.y ?? 1),
+            z: (size?.z ?? 0) * (instance.scale?.z ?? 1),
+          }),
           portId: instance.portId ?? '',
           nodeId: instance.nodeId === undefined ? '' : String(instance.nodeId),
         }),
@@ -137,7 +141,7 @@ export const useFacilityPose = ({
     for (const { axis, label } of sizeFields) {
       const value = Number(pose.size[axis])
       const current = studio.selected?.scale?.[axis] ?? 1
-      const ratio = value === displaySize(size[axis] * current) ? current : value / size[axis]
+      const ratio = value === Math.round(size[axis] * current) ? current : value / size[axis]
       const doorMinimum = minimumDoorSize(axis)
       if (doorMinimum > 0 && ratio * size[axis] < doorMinimum - 0.000001)
         throw new Error(
@@ -152,6 +156,16 @@ export const useFacilityPose = ({
       scale[axis] = Math.max(min, Math.min(max, ratio))
     }
     return scale
+  }
+
+  /** 정수로 표시한 기존 위치는 관련 없는 속성의 편집에서 원본 좌표 보존 */
+  const positionFromDraft = (instance: FacilityInstance) => {
+    const current = mountedPositionDraft.value ?? resolveFacilityInstance(instance, map.document.ports).position
+    const position = { x: Number(pose.x), y: Number(pose.y), z: Number(pose.z) }
+    for (const { axis } of sizeFields) {
+      if (position[axis] === Math.round(current[axis])) position[axis] = current[axis]
+    }
+    return position
   }
 
   /** 부착한 문의 위치와 크기를 유지하는 데 필요한 벽의 축별 최소 치수 */
@@ -207,7 +221,7 @@ export const useFacilityPose = ({
           name: pose.name,
           cutawayRole: posedCutawayRole.value,
           attachedTo: selectedStructure.value ? undefined : pose.attachedTo || undefined,
-          position: { x: Number(pose.x), y: Number(pose.y), z: Number(pose.z) },
+          position: positionFromDraft(studio.selected!),
           rotation: Number(pose.rotation),
           ...(selectedLight.value ? { light: placementLightPatch() } : {}),
           carrierRotation: pose.carrierRotation === '' ? undefined : Number(pose.carrierRotation),
@@ -251,19 +265,22 @@ export const useFacilityPose = ({
   const mountedOffset = computed(() => {
     const frame = selectedMountFrame.value
     if (!frame) return
-    const local = wallLocalPoint(frame.instance, { x: pose.x, y: pose.y, z: pose.z })
-    return { x: displaySize(local.x - frame.center.x), z: displaySize(local.z - frame.center.z) }
+    if (!studio.selected) return
+    const local = wallLocalPoint(frame.instance, positionFromDraft(studio.selected))
+    return { x: Math.round(local.x - frame.center.x), z: Math.round(local.z - frame.center.z) }
   })
 
   /** 부착면까지의 거리를 유지하면서 벽 기준 위치와 높이 변경 */
   const setMountedOffset = (axis: 'x' | 'z', value: string) => {
     const frame = selectedMountFrame.value
 
-    if (!frame || !value.trim() || !Number.isFinite(Number(value))) return
+    if (!frame || !studio.selected || !value.trim() || !Number.isFinite(Number(value))) return
 
-    const local = wallLocalPoint(frame.instance, { x: pose.x, y: pose.y, z: pose.z })
-    local[axis] = frame.center[axis] + Number(value)
-    Object.assign(pose, wallWorldPoint(frame.instance, local))
+    const local = wallLocalPoint(frame.instance, positionFromDraft(studio.selected))
+    local[axis] = frame.center[axis] + Math.round(Number(value))
+    const position = wallWorldPoint(frame.instance, local)
+    mountedPositionDraft.value = position
+    Object.assign(pose, roundPosition(position))
   }
 
   const selectedLight = computed(() => selectedModel.value && facilityLight(selectedModel.value))

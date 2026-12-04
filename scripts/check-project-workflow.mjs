@@ -1,8 +1,8 @@
 /**
- * 파일명: check-project-workflow.mjs
- * 설명: 프로젝트 시작과 명시적 저장 및 쇼룸 설계 알고리즘 회귀 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: check-project-workflow.mjs
+  ● 설명: 프로젝트 시작과 명시적 저장 및 쇼룸 설계 알고리즘 회귀 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -15,7 +15,7 @@ import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const {
   chromium,
-} = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+} = require('./playwright.cjs')
 const { openMapFolder } = require('../electron/map-files.cjs')
 const { saveMapVersion, backupMapVersion } = require('../electron/save-map.cjs')
 const root = path.resolve(import.meta.dirname, '..')

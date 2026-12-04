@@ -1,8 +1,8 @@
 /**
- * 파일명: dev.mjs
- * 설명: 로컬 개발 서버와 데스크톱 프로세스의 시작 및 종료 연결
- * 작성자: 이희원
- * 작성일자: 2026-10-20
+ ● 파일명: dev.mjs
+  ● 설명: 로컬 개발 서버와 데스크톱 프로세스의 시작 및 종료 연결
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-20
  */
 import { createServer } from 'vite'
 import { spawn } from 'node:child_process'

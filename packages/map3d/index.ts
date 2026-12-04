@@ -1,3 +1,9 @@
+/**
+ ● 파일명: index.ts
+  ● 설명: 편집기와 사용자 화면이 공유하는 설비 모델 계약과 파일 검증 및 형상 생성
+  ● 작성자: 이희원
+  ● 작성일자: 2026-10-20
+ */
 import { decodeEmbeddedGlb, embeddedGlbPartCount } from './glbData'
 import { normalizeCargoDocument } from './cargo'
 import { parseFloorAreas, type FloorArea } from './floorAreas'
@@ -19,14 +25,9 @@ export * from './floorAreas'
 export * from './floorMarkings'
 export * from './facilityLights'
 export { normalizeCargoDocument, standardCargoAsset } from './cargo'
-export { decodeEmbeddedGlb, MAX_GLB_BYTES } from './glbData'
+export { decodeEmbeddedGlb, embeddedGlbPartCount, MAX_GLB_BYTES, validateGlbBytes } from './glbData'
 export * from './surfaceMaterials'
-/**
- * 파일명: index.ts
- * 설명: 편집기와 사용자 화면이 공유하는 설비 모델 계약과 파일 검증 및 형상 생성
- * 작성자: 이희원
- * 작성일자: 2026-10-20
- */
+
 // 편집기와 사용자 화면이 공유하는 평면 좌표 및 높이와 밀리미터 단위 계약
 import { surfaceMaterials, type SurfaceMaterial } from './surfaceMaterials'
 
@@ -88,6 +89,7 @@ export interface FacilityInstance {
   attachedTo?: string
   wallOpacity?: number
   wallDoors?: WallDoor[]
+  doorOpen?: boolean
   carrierRotation?: number
   portId?: string
   // 실제 포트 연결을 위한 상대 위치이며 구버전 포트 식별자만 있는 경우에는 메타데이터로 유지하는 정보
@@ -97,6 +99,7 @@ export interface FacilityInstance {
 
 export const facilityLight = (asset: FacilityAsset) =>
   asset.glb ? (asset.light ?? legacyFacilityLight(asset.glb.sourceName)) : undefined
+
 export const facilityCutawayRole = (instance: FacilityInstance, asset?: FacilityAsset) => {
   if (instance.cutawayRole === 'independent') return undefined
   if (instance.cutawayRole) return instance.cutawayRole
@@ -119,8 +122,10 @@ export interface FacilityDocument {
   floors?: FloorArea[]
   floorMarkings?: FloorMarking[]
 }
+
 export const MAX_SCENE_BYTES = 32 * 1024 * 1024
 export const MAX_PART_INSTANCES = 100000
+
 const minModelSizeMm = 1
 const maxModelSizeMm = 100000
 const minPlacementScale = 0.001
@@ -145,6 +150,7 @@ export const facilityScaleLimits = (glbSize?: Point3) => {
     maximum: { x: max(glbSize.x), y: max(glbSize.y), z: max(glbSize.z) },
   }
 }
+
 /**
  * 단위와 좌표계를 고정한 빈 설비 설계 문서를 만드는 초기 데이터 생성
  * @returns 모델과 배치가 비어 있는 기본 설계 문서
@@ -160,6 +166,7 @@ export const emptyFacilityDocument = (): FacilityDocument => {
     instances: [],
   }
 }
+
 // 레코드 순서와 분기 중복을 제외하고 노드 위치를 대조하기 위한 맵 연결 식별값
 /**
  * 고유 노드 식별자와 좌표를 정렬하여 기준 맵 식별값을 만드는 연결 키 생성
@@ -260,6 +267,7 @@ const validateFacilityDocument = (
       throw new Error('3D 지도 객체가 잘못되었습니다.')
     return v as Record<string, any>
   }
+
   /**
    * 문자열 자료형과 최대 길이를 확인하는 공유 데이터 문자열 검증
    *
@@ -270,6 +278,7 @@ const validateFacilityDocument = (
     if (typeof v !== 'string' || v.length > 300) throw new Error('3D 지도 문자열이 잘못되었습니다.')
     return v
   }
+
   /**
    * 유한한 숫자와 허용 범위를 확인하여 잘못된 치수 및 좌표를 거부하는 수치 검증
    *
@@ -283,6 +292,7 @@ const validateFacilityDocument = (
       throw new Error('치수·좌표 범위를 확인하세요.')
     return v
   }
+
   /**
    * 유한 범위 검증에 정수 조건을 추가하는 칸수 및 단수 검증
    *
@@ -296,6 +306,7 @@ const validateFacilityDocument = (
     if (!Number.isInteger(n)) throw new Error('칸수·단수는 정수여야 합니다.')
     return n
   }
+
   /**
    * 색상 문자열의 길이와 채널 표현을 확인하는 부품 색상 검증
    *
@@ -307,6 +318,7 @@ const validateFacilityDocument = (
     if (!/^#[0-9a-f]{6}$/i.test(s)) throw new Error('색상은 #RRGGBB 형식이어야 합니다.')
     return s
   }
+
   /**
    * 좌표와 크기의 서로 다른 허용 범위를 적용하는 공간 벡터 검증
    *
@@ -322,6 +334,7 @@ const validateFacilityDocument = (
       z: num(p.z, size ? minModelSizeMm : -1e9, size ? maxModelSizeMm : 1e9),
     }
   }
+
   /**
    * 배열 자료형과 최대 항목 수를 확인하는 설비 목록 검증
    *
@@ -334,6 +347,7 @@ const validateFacilityDocument = (
       throw new Error('3D 지도 항목 수가 제한을 초과했습니다.')
     return v
   }
+
   /**
    * 비어 있거나 허용 범위를 벗어난 식별자를 거부하는 참조 식별자 검증
    *
@@ -345,6 +359,7 @@ const validateFacilityDocument = (
     if (!s) throw new Error('3D ID가 비어 있습니다.')
     return s
   }
+
   /**
    * 동일 식별자가 여러 항목에 사용되는 것을 방지하는 중복 검증
    *
@@ -360,7 +375,7 @@ const validateFacilityDocument = (
     data.units !== 'mm' ||
     data.coordinates !== 'mgs-xy-z-up'
   )
-    throw new Error('지원하는 BEM 3D 설계 파일이 필요합니다.')
+    throw new Error('지원하는 3D 설계 파일이 필요합니다.')
   const reference = data.mapRef === undefined ? {} : record(data.mapRef)
   const result = emptyFacilityDocument()
   result.version = data.version
@@ -487,6 +502,7 @@ const validateFacilityDocument = (
     }
     const doors = parseWallDoors(i.wallDoors, instance, asset)
     if (doors?.length) instance.wallDoors = doors
+    if (i.doorOpen === true && asset.glb) instance.doorOpen = true
     if (i.wallOpacity !== undefined) instance.wallOpacity = num(i.wallOpacity, 0, 1)
     if (i.portId !== undefined) instance.portId = str(i.portId)
     if (i.carrierRotation !== undefined) instance.carrierRotation = num(i.carrierRotation)
@@ -525,6 +541,8 @@ const validateFacilityDocument = (
       }
     }
   }
+  // 유효한 문 개구부에 연결된 열린 GLB의 식별자 수집
+  const openLinkedDoors = new Set<string>()
   /** 연결된 모델을 삭제하거나 분리하면 대응 개구부도 정리 */
   if (result.instances.some((instance) => instance.wallDoors?.some((opening) => opening.modelId))) {
     const byId = new Map(result.instances.map((instance) => [instance.id, instance]))
@@ -541,10 +559,15 @@ const validateFacilityDocument = (
         )
           return false
         linked.add(model.id)
+        if (model.doorOpen && opening.kind !== 'window') openLinkedDoors.add(model.id)
         return true
       })
       if (!wall.wallDoors.length) delete wall.wallDoors
     }
+  }
+  // 창문과 분리된 배치에는 문짝 열림 상태 적용 제외
+  for (const instance of result.instances) {
+    if (instance.doorOpen && !openLinkedDoors.has(instance.id)) delete instance.doorOpen
   }
   if (
     result.instances.reduce((sum, instance) => {
@@ -882,7 +905,7 @@ const readRuntimeJson = (content: string): Record<string, any> => {
     data.units !== 'mm' ||
     data.coordinates !== 'mgs-xy-z-up'
   )
-    throw new Error('BEM 3D v1 파일이 필요합니다.')
+    throw new Error('3D v1 파일이 필요합니다.')
   return data
 }
 /**

@@ -1,8 +1,8 @@
 /**
- * 파일명: cropLayoutImage.ts
- * 설명: 지도 배경용 도면의 원본 크롭 범위와 로딩된 이미지 해상도를 일치시키는 처리
- * 작성자: 이희원
- * 작성일자: 2026-11-19
+ ● 파일명: cropLayoutImage.ts
+  ● 설명: 지도 배경용 도면의 원본 크롭 범위와 로딩된 이미지 해상도를 일치시키는 처리
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-19
  */
 import type { MapLayout } from '@/entities/map/model/map.ts'
 

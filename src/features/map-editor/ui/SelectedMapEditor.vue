@@ -1,10 +1,12 @@
 <!--
- * 파일명: SelectedMapEditor.vue
- * 설명: 원본 선택 목록과 탭별 설정을 유지하는 노드 및 경로와 포트 일괄 편집 화면
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: SelectedMapEditor.vue
+  ● 설명: 원본 선택 목록과 탭별 설정을 유지하는 노드 및 경로와 포트 일괄 편집 화면
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import FormField from '@/shared/ui/FormField.vue'
+import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { legacyColor } from '@/entities/map/model/view.ts'
 import { MAX_PORTS } from '@/entities/map/model/map.ts'
@@ -28,6 +30,33 @@ const tabs = {
   path: ['Main', 'Advanced', 'ODS Field'],
   port: ['Main', 'Shape', 'Setting', 'Bay'],
 }
+// Direction Num은 원본 지도 형식의 수치값을 유지하는 선택 항목
+const directionOptions = [
+  { title: '0 · 단방향', value: 0 },
+  { title: '1 · 양방향', value: 1 },
+]
+
+// 플래그 설정의 공통 선택 항목
+const flagOptions = [
+  { title: '설정', value: 1 },
+  { title: '해제', value: 0 },
+]
+
+// 현재 팝업의 입력 컨트롤에만 적용하는 공통 스타일
+const inputDefaults = {
+  density: 'compact',
+  variant: 'outlined',
+  hideDetails: 'auto',
+} as const
+
+const formDefaults = {
+  VTextField: inputDefaults,
+  VSelect: inputDefaults,
+  VCheckbox: { density: 'compact', hideDetails: true },
+}
+
+const portSettingTabs = ['Basic', 'Height', 'Depth', 'CMD']
+
 const tab = ref(''),
   side = ref<'all' | 'forward' | 'backward'>('all')
 const portSetting = ref('Basic')
@@ -112,7 +141,7 @@ const fields = computed<Field[]>(() => {
     return tab.value === 'Node Shift'
       ? []
       : [
-          { key: 'direction', label: 'Direction Num · 단방향 0 / 양방향 1' },
+          { key: 'direction', label: 'Direction Num' },
           { key: 'drivingType', label: 'Driving Type · 1–9' },
           { key: 'virtual', label: 'Virtual Node', kind: 'flag' },
           ...NODE_FLAGS.map(({ key, label }) => ({ key, label, kind: 'flag' as const })),
@@ -161,15 +190,20 @@ const fields = computed<Field[]>(() => {
     return !command && !mainPort.has(field.key) && !/^lu_(height|depth)/.test(field.key)
   })
 })
-watch(mode, (value) => {
-  if (!value) return
-  tab.value = tabs[value][0]
-  side.value = 'all'
-  portSetting.value = 'Basic'
-  excluded.value = new Set()
-  Object.keys(values).forEach((key) => delete values[key])
-  message.value = error.value = ''
-})
+watch(
+  mode,
+  (value) => {
+    if (!value) return
+
+    tab.value = tabs[value][0]
+    side.value = 'all'
+    portSetting.value = 'Basic'
+    excluded.value = new Set()
+    Object.keys(values).forEach((key) => delete values[key])
+    message.value = error.value = ''
+  },
+  { immediate: true },
+)
 const speedMetres = computed(() =>
   values.controlSpeed == null || values.controlSpeed === ''
     ? ''
@@ -427,324 +461,468 @@ const openDetails = () => {
 </script>
 
 <template>
-  <v-dialog
+  <AppDialog
     :model-value="mode !== null"
-    max-width="760"
-    scrollable
-    persistent
-    no-click-animation
-    :scrim="false"
+    :title="mode ? titles[mode] : ''"
+    max-width="860"
     :retain-focus="false"
     :content-props="{ style: { marginInlineStart: 'auto' } }"
+    card-test-id="selected-map-editor"
+    cancel-label="닫기"
+    :show-apply="false"
     @update:model-value="mode = null"
   >
-    <v-card
-      v-if="mode"
-      :title="titles[mode]"
-      data-testid="selected-map-editor"
-      @keydown.esc.stop="mode = null"
-    >
-      <v-card-text class="selected-editor">
-        <aside
-          class="selection-list"
-          aria-label="선택 목록"
+    <v-defaults-provider :defaults="formDefaults">
+      <v-container v-if="mode" fluid class="pa-0">
+        <!-- 현재 편집 대상의 설정 탭 -->
+        <v-tabs
+          v-model="tab"
+          color="primary"
+          density="compact"
+          grow
+          show-arrows
         >
-          <div class="d-flex align-center justify-space-between ga-2">
-            <strong>선택 {{ rows.length }}개</strong>
-            <v-btn @click="clear">목록 비우기</v-btn>
-          </div>
-          <p
-            v-if="!rows.length"
-            class="text-caption my-2"
+          <v-tab
+            v-for="name in tabs[mode]"
+            :key="name"
+            :value="name"
+            class="text-none"
           >
-            지도에서 {{ mode === 'path' ? '경로 양 끝의 노드를' : '대상 객체를' }} 선택하세요.
-          </p>
-          <div
-            v-for="row in rows"
-            :key="row.id"
-            class="d-flex align-center"
-          >
-            <v-btn
-              class="justify-start flex-grow-1"
-              @click="focus(row.nodeId)"
-            >
-              {{ row.label }}
-            </v-btn>
-            <v-btn
-              v-if="mode === 'port'"
-              title="선택 목록에서만 제외"
-              @click="excluded.add(row.id)"
-            >
-              제외
-            </v-btn>
-          </div>
-        </aside>
-        <section class="edit-fields">
-          <div class="d-flex flex-wrap ga-1 mb-3">
-            <v-btn
-              v-for="name in tabs[mode]"
-              :key="name"
-              :color="tab === name ? 'primary' : undefined"
-              :variant="tab === name ? 'tonal' : 'text'"
-              @click="tab = name"
-            >
-              {{ name }}
-            </v-btn>
-          </div>
-          <div
-            v-if="mode === 'path'"
-            class="d-flex align-center flex-wrap ga-2 mb-4"
-          >
-            <span class="text-caption">Applied Direction Type</span>
-            <v-btn-toggle
-              v-model="side"
-              mandatory
-              color="primary"
-              aria-label="Applied Direction Type"
-            >
-              <v-btn value="all">ALL</v-btn>
-              <v-btn value="forward">RIGHT</v-btn>
-              <v-btn value="backward">OPPOSITE</v-btn>
-            </v-btn-toggle>
-          </div>
-          <div
-            v-if="mode === 'port' && tab === 'Main'"
-            class="port-create pa-3 mb-4"
-          >
-            <div class="text-subtitle-2 mb-2">선택 노드에 포트 추가</div>
-            <div class="field-row flex-wrap">
-              <v-text-field
-                v-model="portCreate.prefix"
-                label="Port ID 접두사"
-              />
-              <v-select
-                v-model="portCreate.suffix"
-                label="접미사"
-                :items="[
-                  { title: 'Use Number', value: 'number' },
-                  { title: 'Use Real ID', value: 'real' },
-                  { title: 'Use Port UID', value: 'uid' },
-                ]"
-              />
-              <v-text-field
-                v-if="portCreate.suffix === 'number'"
-                v-model="portCreate.start"
-                type="number"
-                label="Start Num."
-              />
-              <v-btn
-                variant="tonal"
-                :disabled="!nodes.length || editor.readOnly"
-                @click="addPorts"
-              >
-                포트 추가
-              </v-btn>
-            </div>
-          </div>
-          <div
-            v-if="mode === 'port' && tab === 'Setting'"
-            class="d-flex flex-wrap ga-1 mb-3"
-          >
-            <v-btn
-              v-for="name in ['Basic', 'Height', 'Depth', 'CMD']"
-              :key="name"
-              :variant="portSetting === name ? 'tonal' : 'text'"
-              :color="portSetting === name ? 'primary' : undefined"
-              @click="portSetting = name"
-            >
-              {{ name }}
-            </v-btn>
-          </div>
-          <div
-            v-if="mode === 'node' && tab === 'Node Shift'"
-            class="d-flex flex-column ga-3"
-          >
-            <div class="field-row">
-              <v-text-field
-                v-model.number="shift.x"
-                type="number"
-                label="X Offset mm"
-              />
-              <v-text-field
-                v-model.number="shift.y"
-                type="number"
-                label="Y Offset mm"
-              />
-              <v-btn
-                variant="tonal"
-                :disabled="!rows.length || editor.readOnly"
-                @click="move()"
-              >
-                Run
-              </v-btn>
-            </div>
-            <div class="field-row">
-              <v-text-field
-                v-model="shift.target"
-                type="number"
-                label="맞출 좌표 mm"
-              />
-              <v-btn
-                :disabled="!rows.length || editor.readOnly"
-                @click="move('x')"
-              >
-                X Move
-              </v-btn>
-              <v-btn
-                :disabled="!rows.length || editor.readOnly"
-                @click="move('y')"
-              >
-                Y Move
-              </v-btn>
-            </div>
-            <v-checkbox
-              v-model="shift.clear"
-              hide-details
-              label="이동 후 선택 목록 비우기"
-            />
-          </div>
-          <div
-            v-else
-            class="d-flex flex-column ga-2"
-          >
-            <div
-              v-for="field in fields"
-              :key="field.key"
-              class="field-row"
-              :data-field="field.key"
-            >
-              <v-text-field
-                v-if="field.key === 'controlSpeed'"
-                :model-value="speedMetres"
-                type="number"
-                label="Speed m/min"
-                @update:model-value="assignSpeedMetres"
-              />
-              <v-select
-                v-if="field.kind === 'flag'"
-                v-model="values[field.key]"
-                :label="field.label"
-                :items="[
-                  { title: '설정', value: 1 },
-                  { title: '해제', value: 0 },
-                ]"
-              />
-              <v-text-field
-                v-else
-                v-model="values[field.key]"
-                :label="field.label"
-                :type="field.kind === 'text' ? 'text' : field.kind === 'color' ? 'color' : 'number'"
-              />
-              <v-btn
-                variant="tonal"
-                :disabled="!rows.length || editor.readOnly"
-                @click="apply(field)"
-              >
-                Set
-              </v-btn>
-              <v-btn
-                v-if="field.additive"
-                :disabled="!rows.length || editor.readOnly"
-                @click="apply(field, 'add')"
-              >
-                Add
-              </v-btn>
-              <template v-if="field.key === 'bays'">
-                <v-btn
-                  :disabled="!rows.length || editor.readOnly"
-                  @click="apply(field, 'remove')"
-                >
-                  Remove
-                </v-btn>
-                <v-btn
-                  :disabled="!rows.length || editor.readOnly"
-                  @click="apply(field, 'clear')"
-                >
-                  Clear
-                </v-btn>
-              </template>
-            </div>
-          </div>
-          <p
-            v-if="error"
-            class="text-error mt-3"
-            role="alert"
-          >
-            {{ error }}
-          </p>
-          <p
-            v-if="message"
-            class="text-body-2 mt-3"
-            role="status"
-          >
-            {{ message }}
-          </p>
-        </section>
-      </v-card-text>
-      <v-card-actions>
-        <v-btn
-          v-if="mode !== 'path'"
-          color="error"
-          :disabled="!rows.length || editor.readOnly"
-          @click="remove"
-        >
-          선택 삭제
-        </v-btn>
-        <v-btn
-          v-if="mode === 'port' && portGroups.length"
-          :disabled="editor.readOnly"
-          @click="removeGroups"
-        >
-          포트 그룹 삭제
-        </v-btn>
-        <v-spacer />
-        <v-btn @click="openDetails">
-          {{ mode === 'node' ? '지도 일괄 편집' : '개별 객체 편집' }}
-        </v-btn>
-        <v-btn @click="mode = null">닫기</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-</template>
+            {{ name }}
+          </v-tab>
+        </v-tabs>
 
-<style scoped lang="scss">
-.selected-editor {
-  display: grid;
-  grid-template-columns: minmax(150px, 0.8fr) minmax(0, 2fr);
-  gap: 16px;
-}
-.selection-list {
-  border-radius: 8px;
-  background: var(--surface-muted);
-  padding: 8px;
-  max-height: 58vh;
-  overflow: auto;
-}
-.edit-fields {
-  min-width: 0;
-}
-.port-create {
-  border-radius: 8px;
-  background: var(--surface-muted);
-}
-.port-create .field-row :deep(.v-input) {
-  min-width: 110px;
-}
-.field-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.field-row :deep(.v-input) {
-  flex: 1 1 0;
-  min-width: 0;
-}
-@media (max-width: 620px) {
-  .selected-editor {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .selection-list {
-    max-height: 140px;
-  }
-}
-</style>
+        <v-divider />
+
+        <v-row dense class="mt-2">
+          <!-- 지도 선택 목록 및 포커스 이동 -->
+          <v-col cols="12" md="4">
+            <v-card variant="outlined" height="100%">
+              <v-card-item class="pa-3">
+                <v-card-title class="text-subtitle-2 font-weight-bold">
+                  선택 {{ rows.length }}개
+                </v-card-title>
+
+                <template #append>
+                  <v-btn size="small" variant="text" @click="clear">
+                    목록 비우기
+                  </v-btn>
+                </template>
+              </v-card-item>
+
+              <v-divider />
+
+              <v-list
+                v-if="rows.length"
+                density="compact"
+                max-height="58vh"
+                class="overflow-y-auto"
+                nav
+                aria-label="선택 목록"
+              >
+                <v-list-item
+                  v-for="row in rows"
+                  :key="row.id"
+                  rounded="sm"
+                  @click="focus(row.nodeId)"
+                >
+                  <v-list-item-title class="text-caption text-wrap">
+                    {{ row.label }}
+                  </v-list-item-title>
+
+                  <template v-if="mode === 'port'" #append>
+                    <v-btn
+                      size="x-small"
+                      variant="text"
+                      title="선택 목록에서만 제외"
+                      @click.stop="excluded.add(row.id)"
+                    >
+                      제외
+                    </v-btn>
+                  </template>
+                </v-list-item>
+              </v-list>
+
+              <v-card-text v-else class="text-caption text-medium-emphasis text-center py-6">
+                지도에서 {{ mode === 'path' ? '경로 양 끝의 노드를' : '대상 객체를' }} 선택하세요.
+              </v-card-text>
+            </v-card>
+          </v-col>
+
+          <!-- 선택한 탭의 상세 설정 및 개별 필드 적용 -->
+          <v-col cols="12" md="8">
+            <v-card variant="outlined" height="100%">
+              <v-card-item class="pa-3">
+                <v-card-title class="text-subtitle-2 font-weight-bold">
+                  {{ tab }} 설정
+                </v-card-title>
+
+                <template #append>
+                  <v-chip size="small" color="primary" variant="tonal">
+                    대상 {{ rows.length }}개
+                  </v-chip>
+                </template>
+              </v-card-item>
+
+              <v-divider />
+
+              <v-sheet color="transparent" max-height="58vh" class="overflow-y-auto">
+                <v-card-text class="pa-3">
+                  <!-- 경로 제어값의 적용 방향 -->
+                  <template v-if="mode === 'path'">
+                    <FormField
+                      label="Applied Direction Type"
+                      v-slot="{ id: fieldId }"
+                    >
+                      <v-btn-toggle
+                        :id="fieldId"
+                        v-model="side"
+                        mandatory
+                        color="primary"
+                        density="compact"
+                        aria-label="Applied Direction Type"
+                      >
+                        <v-btn value="all" size="small">ALL</v-btn>
+                        <v-btn value="forward" size="small">RIGHT</v-btn>
+                        <v-btn value="backward" size="small">OPPOSITE</v-btn>
+                      </v-btn-toggle>
+                    </FormField>
+
+                    <v-divider class="my-3" />
+                  </template>
+
+                  <!-- 선택 노드에 포트 생성 -->
+                  <template v-if="mode === 'port' && tab === 'Main'">
+                    <v-row dense align="center" class="mb-1">
+                      <v-col>
+                        <p class="text-subtitle-2 font-weight-bold">선택 노드에 포트 추가</p>
+                      </v-col>
+
+                      <v-col cols="auto">
+                        <v-btn
+                          size="small"
+                          color="primary"
+                          variant="tonal"
+                          :disabled="!nodes.length || editor.readOnly"
+                          @click="addPorts"
+                        >
+                          포트 추가
+                        </v-btn>
+                      </v-col>
+                    </v-row>
+
+                    <v-row dense>
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="Port ID 접두사"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            v-model="portCreate.prefix"
+                          />
+                        </FormField>
+                      </v-col>
+                    </v-row>
+
+                    <v-row dense>
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="접미사"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-select
+                            :id="fieldId"
+                            v-model="portCreate.suffix"
+                            :items="[
+                              { title: 'Use Number', value: 'number' },
+                              { title: 'Use Real ID', value: 'real' },
+                              { title: 'Use Port UID', value: 'uid' },
+                            ]"
+                          />
+                        </FormField>
+                      </v-col>
+                    </v-row>
+
+                    <v-row v-if="portCreate.suffix === 'number'" dense>
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="Start Num."
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            v-model="portCreate.start"
+                            type="number"
+                          />
+                        </FormField>
+                      </v-col>
+                    </v-row>
+
+                    <v-divider class="my-3" />
+                  </template>
+
+                  <!-- 포트 설정의 하위 분류 탭 -->
+                  <template v-if="mode === 'port' && tab === 'Setting'">
+                    <v-tabs
+                      v-model="portSetting"
+                      color="primary"
+                      density="compact"
+                      grow
+                      show-arrows
+                    >
+                      <v-tab
+                        v-for="name in portSettingTabs"
+                        :key="name"
+                        :value="name"
+                        class="text-none"
+                      >
+                        {{ name }}
+                      </v-tab>
+                    </v-tabs>
+
+                    <v-divider class="mb-3" />
+                  </template>
+
+                  <!-- 노드 상대 이동 및 축 정렬 -->
+                  <template v-if="mode === 'node' && tab === 'Node Shift'">
+                    <p class="text-caption font-weight-bold mb-2">상대 위치 이동</p>
+
+                    <v-row dense>
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="X Offset mm"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            v-model.number="shift.x"
+                            type="number"
+                          />
+                        </FormField>
+                      </v-col>
+                    </v-row>
+
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="Y Offset mm"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            v-model.number="shift.y"
+                            type="number"
+                          />
+                        </FormField>
+                      </v-col>
+
+                      <v-col cols="12" sm="4" class="d-flex justify-end justify-sm-start">
+                        <v-btn
+                          size="small"
+                          color="primary"
+                          variant="tonal"
+                          :disabled="!rows.length || editor.readOnly"
+                          @click="move()"
+                        >
+                          Run
+                        </v-btn>
+                      </v-col>
+                    </v-row>
+
+                    <v-divider class="my-3" />
+
+                    <p class="text-caption font-weight-bold mb-2">축 좌표 맞춤</p>
+
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="8">
+                        <FormField
+                          label="맞출 좌표 mm"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            v-model="shift.target"
+                            type="number"
+                          />
+                        </FormField>
+                      </v-col>
+
+                      <v-col cols="12" sm="4" class="d-flex flex-wrap ga-1 justify-end justify-sm-start">
+                        <v-btn
+                          size="small"
+                          variant="tonal"
+                          :disabled="!rows.length || editor.readOnly"
+                          @click="move('x')"
+                        >
+                          X Move
+                        </v-btn>
+
+                        <v-btn
+                          size="small"
+                          variant="tonal"
+                          :disabled="!rows.length || editor.readOnly"
+                          @click="move('y')"
+                        >
+                          Y Move
+                        </v-btn>
+                      </v-col>
+                    </v-row>
+
+                    <v-divider class="my-3" />
+
+                    <FormField
+                      label="이동 후 선택 목록 비우기"
+                      v-slot="{ id: fieldId }"
+                    >
+                      <v-checkbox
+                        :id="fieldId"
+                        v-model="shift.clear"
+                        hide-details
+                      />
+                    </FormField>
+                  </template>
+
+                  <!-- 선택한 객체의 설정 필드 및 설정 적용 -->
+                  <template v-else>
+                    <v-row
+                      v-for="field in fields"
+                      :key="field.key"
+                      :data-field="field.key"
+                      dense
+                      align="center"
+                    >
+                      <v-col cols="12" sm="8" class="d-flex flex-column ga-2">
+                        <FormField
+                          v-if="field.key === 'controlSpeed'"
+                          label="Speed m/min"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-text-field
+                            :id="fieldId"
+                            :model-value="speedMetres"
+                            type="number"
+                            @update:model-value="assignSpeedMetres"
+                          />
+                        </FormField>
+
+                        <FormField
+                          :label="field.label"
+                          v-slot="{ id: fieldId }"
+                        >
+                          <v-select
+                            v-if="field.key === 'direction' || field.kind === 'flag'"
+                            :id="fieldId"
+                            v-model="values[field.key]"
+                            :items="field.key === 'direction' ? directionOptions : flagOptions"
+                            placeholder="선택"
+                          />
+
+                          <v-text-field
+                            v-else
+                            :id="fieldId"
+                            v-model="values[field.key]"
+                            :type="field.kind === 'text' ? 'text' : field.kind === 'color' ? 'color' : 'number'"
+                          />
+                        </FormField>
+                      </v-col>
+
+                      <v-col
+                        cols="12"
+                        sm="4"
+                        class="d-flex flex-wrap align-center ga-1 justify-end justify-sm-start"
+                      >
+                        <v-btn
+                          size="small"
+                          color="primary"
+                          variant="tonal"
+                          :disabled="!rows.length || editor.readOnly"
+                          @click="apply(field)"
+                        >
+                          Set
+                        </v-btn>
+
+                        <v-btn
+                          v-if="field.additive"
+                          size="small"
+                          variant="text"
+                          :disabled="!rows.length || editor.readOnly"
+                          @click="apply(field, 'add')"
+                        >
+                          Add
+                        </v-btn>
+
+                        <template v-if="field.key === 'bays'">
+                          <v-btn
+                            size="small"
+                            variant="text"
+                            :disabled="!rows.length || editor.readOnly"
+                            @click="apply(field, 'remove')"
+                          >
+                            Remove
+                          </v-btn>
+
+                          <v-btn
+                            size="small"
+                            variant="text"
+                            :disabled="!rows.length || editor.readOnly"
+                            @click="apply(field, 'clear')"
+                          >
+                            Clear
+                          </v-btn>
+                        </template>
+                      </v-col>
+                    </v-row>
+                  </template>
+                </v-card-text>
+              </v-sheet>
+            </v-card>
+          </v-col>
+
+          <!-- 적용 결과 및 검증 오류 -->
+          <v-col v-if="error" cols="12">
+            <v-alert
+              type="error"
+              density="compact"
+              variant="tonal"
+              :text="error"
+            />
+          </v-col>
+
+          <v-col v-if="message" cols="12">
+            <v-alert
+              type="success"
+              density="compact"
+              variant="tonal"
+              role="status"
+              :text="message"
+            />
+          </v-col>
+        </v-row>
+      </v-container>
+    </v-defaults-provider>
+
+    <template #actions>
+      <v-btn
+        v-if="mode !== 'path'"
+        color="error"
+        :disabled="!rows.length || editor.readOnly"
+        @click="remove"
+      >
+        선택 삭제
+      </v-btn>
+
+      <v-btn
+        v-if="mode === 'port' && portGroups.length"
+        :disabled="editor.readOnly"
+        @click="removeGroups"
+      >
+        포트 그룹 삭제
+      </v-btn>
+
+      <v-btn @click="openDetails">
+        {{ mode === 'node' ? '지도 일괄 편집' : '개별 객체 편집' }}
+      </v-btn>
+    </template>
+  </AppDialog>
+</template>

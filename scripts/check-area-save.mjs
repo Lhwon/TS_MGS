@@ -1,8 +1,8 @@
 /**
- * 파일명: check-area-save.mjs
- * 설명: 영역 데이터의 원본 형식과 새 지도 버전 묶음 저장 및 실패 복구 검증
- * 작성자: 이희원
- * 작성일자: 2026-11-18
+ ● 파일명: check-area-save.mjs
+  ● 설명: 영역 데이터의 원본 형식과 새 지도 버전 묶음 저장 및 실패 복구 검증
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { createServer } from 'vite'
 const require = createRequire(import.meta.url),
   {
     chromium,
-  } = require('C:/Users/BEM/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+  } = require('./playwright.cjs')
 const { saveMapVersion } = require('../electron/save-map.cjs'),
   { readMapFile } = require('../electron/map-files.cjs')
 const root = path.resolve(import.meta.dirname, '..'),
@@ -155,7 +155,7 @@ try {
   })
   const areaDialog = page.getByTestId('area-editor')
   await areaDialog.getByRole('button', { name: '삭제', exact: true }).click()
-  await areaDialog.getByRole('button', { name: '지도에 적용', exact: true }).click()
+  await areaDialog.getByRole('button', { name: '적용', exact: true }).click()
   const refs = await page.evaluate(async () => {
     const e = (await import('/src/features/map-editor/index.ts')).useEditor()
     const result = { edges: e.document.edges[0].bays, ports: e.document.ports[0].bays }

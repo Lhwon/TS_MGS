@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { VTab, VTabs } from 'vuetify/components'
 import {
   facilityMenus as menus,
   type FacilityMenu,

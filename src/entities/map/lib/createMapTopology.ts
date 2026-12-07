@@ -1,5 +1,5 @@
 /**
- ● 파일명: createMapTopology.ts
+  ● 파일명: createMapTopology.ts
   ● 설명: 평면과 삼차원 화면에서 재사용하는 지도 도형과 선택 식별 정보 생성
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

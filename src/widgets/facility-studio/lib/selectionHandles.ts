@@ -1,5 +1,5 @@
 /**
- ● 파일명: selectionHandles.ts
+  ● 파일명: selectionHandles.ts
   ● 설명: 모델의 바깥 모서리를 화면으로 투영하여 편집 핸들 위치 계산
   ● 작성자: 이희원
   ● 작성일자: 2026-11-24

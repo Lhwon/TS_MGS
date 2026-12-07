@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-agent-ui-parity.mjs
+  ● 파일명: check-agent-ui-parity.mjs
   ● 설명: 동일 초기 문서에서 수동 편집과 AI 도구의 지도 및 설비 결과 비교
   ● 작성자: 이희원
   ● 작성일자: 2026-11-23

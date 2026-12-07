@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-mgs-workspace.mjs
+  ● 파일명: check-mgs-workspace.mjs
   ● 설명: 기존 MGS 작업 영역의 구성과 작은 화면 배치 및 지도 도구 이관 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-23

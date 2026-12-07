@@ -1,5 +1,5 @@
 <!--
- ● 파일명: SelectedMapEditor.vue
+  ● 파일명: SelectedMapEditor.vue
   ● 설명: 원본 선택 목록과 탭별 설정을 유지하는 노드 및 경로와 포트 일괄 편집 화면
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

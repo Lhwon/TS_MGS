@@ -1,5 +1,5 @@
 /**
- ● 파일명: generate-equipment-models.mjs
+  ● 파일명: generate-equipment-models.mjs
   ● 설명: 기본 설비와 보관 랙의 재현 가능한 GLB 모델 및 라이브러리 생성
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

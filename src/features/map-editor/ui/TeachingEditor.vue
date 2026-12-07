@@ -1,5 +1,5 @@
 <!--
- ● 파일명: TeachingEditor.vue
+  ● 파일명: TeachingEditor.vue
   ● 설명: 원본 Teaching 시트의 검증 결과와 선택 행을 지도에 적용하는 가져오기 창
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

@@ -1,5 +1,5 @@
 <!--
- ● 파일명: BlockReview.vue
+  ● 파일명: BlockReview.vue
   ● 설명: 원본 Block과 Blocking 검토 자료의 조회 및 지도 노드 표시
   ● 작성자: 이희원
   ● 작성일자: 2026-11-23

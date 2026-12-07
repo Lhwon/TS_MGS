@@ -1,5 +1,5 @@
 /**
- ● 파일명: featureBoundaries.ts
+  ● 파일명: featureBoundaries.ts
   ● 설명: 원본 Feature 분할 조건에 따른 경계 노드 조회
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

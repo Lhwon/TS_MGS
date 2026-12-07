@@ -1,5 +1,5 @@
 /**
- ● 파일명: preload.cjs
+  ● 파일명: preload.cjs
   ● 설명: 허용한 파일 명령만 렌더러에 전달하는 격리된 데스크톱 브리지
   ● 작성자: 이희원
   ● 작성일자: 2026-11-16
@@ -68,6 +68,9 @@ const cancelAi = (id) => ipcRenderer.send('ai:cancel', id)
 contextBridge.exposeInMainWorld('desktop', {
   apiVersion: 2,
   aiStatus,
+  ollamaSettings: () => ipcRenderer.invoke('ai:ollama-settings'),
+  ollamaTest: (address) => ipcRenderer.invoke('ai:ollama-test', address),
+  ollamaApply: (address) => ipcRenderer.invoke('ai:ollama-apply', address),
   aiPropose,
   aiAnalyzeDrawing,
   aiReadCad,

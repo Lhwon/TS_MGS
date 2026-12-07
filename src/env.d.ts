@@ -1,5 +1,5 @@
 /**
- ● 파일명: env.d.ts
+  ● 파일명: env.d.ts
   ● 설명: 파일 입출력과 문서 변경 상태를 전달하는 데스크톱 브리지 타입 선언
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
@@ -18,6 +18,12 @@ interface Window {
   desktop?: {
     apiVersion?: number
     aiStatus?(): Promise<import('@/features/ai-assistant/model/transport.ts').AssistantStatus>
+    ollamaSettings?(): Promise<{ address: string; defaultAddress: string }>
+    ollamaTest?(address: string): Promise<import('@/features/ai-assistant/model/transport.ts').AssistantStatus>
+    ollamaApply?(address: string): Promise<{
+      address: string
+      status: import('@/features/ai-assistant/model/transport.ts').AssistantStatus
+    }>
     aiPropose?(payload: {
       id: string
       prompt: string

@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-teaching.mjs
+  ● 파일명: check-teaching.mjs
   ● 설명: 실제 XLSX 압축 읽기와 원본 Teaching 열의 검증 및 지도와 제어값 적용 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

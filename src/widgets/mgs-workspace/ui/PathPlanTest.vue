@@ -1,77 +1,122 @@
 <!--
- ● 파일명: PathPlanTest.vue
-  ● 설명: 지도에서 출발과 도착 노드를 선택하고 계획 경로와 차량 Bay를 확인하는 작업창
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-23
+ * 파일명: PathPlanTest.vue
+ * 설명: 지도에서 출발과 도착 노드를 선택하고 계획 경로와 차량 Bay를 확인하는 작업창
+ * 작성자: 이희원
+ * 작성일자: 2026-11-23
 -->
 <script setup lang="ts">
-import FormField from '@/shared/ui/FormField.vue'
-import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { mdiArrowRight, mdiDeleteOutline, mdiPlus, mdiSkipNext } from '@mdi/js'
+import AppDialog from '@/shared/ui/AppDialog.vue'
+import FormField from '@/shared/ui/FormField.vue'
 import { shortestMapPath } from '@/features/map-editor/model/operations.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 
+// 지도 편집 상태 및 경로 시험 기능
 const editor = useEditor()
+
+// 가상 노드 및 곡선 노드의 결과 목록 표시 여부
 const showVirtual = ref(false)
 const showCurve = ref(false)
+
+// 경로 자동 재생 및 단계별 표시 여부
 const animate = ref(true)
 const stepByStep = ref(false)
-const bay = ref<number>()
+
+// 차량 Bay 입력값과 시험에 적용할 Bay 목록
+const bay = ref<string | number | null>(null)
 const vehicleBays = ref<number[]>([])
+
+// 현재 지도에 표시된 경로 노드 수
 const shownNodes = ref(0)
 
+// 식별자 기준 지도 노드 조회 정보
 const nodesById = computed(() => new Map(editor.document.nodes.map((node) => [node.id, node])))
+
+// 출발 및 도착 노드와 차량 Bay를 기준으로 계산한 경로 시험 결과
 const result = computed(() => {
   const [start, goal] = editor.pathPlanTargets
+
   if (start === undefined || goal === undefined) return null
+
   try {
     if (start === goal) throw new Error('출발 노드와 도착 노드가 같습니다.')
+
     return { path: shortestMapPath(editor.document, start, goal, vehicleBays.value), error: '' }
   } catch (cause) {
     return { path: null, error: cause instanceof Error ? cause.message : String(cause) }
   }
 })
+
+// 가상 노드와 곡선 노드 표시 설정을 반영한 결과 목록
 const rows = computed(() =>
   (result.value?.path?.nodes ?? []).flatMap((id) => {
     const node = nodesById.value.get(id)
-    if (!node || (node.curve && !showCurve.value) || (node.virtual && !node.curve && !showVirtual.value))
+
+    if (!node || (node.curve && !showCurve.value) || (node.virtual && !node.curve && !showVirtual.value)) {
       return []
+    }
+
     return [node]
   }),
 )
 
-/** 시험용 노드와 화면 경로를 함께 초기화 */
+// Bay 입력 범위 및 중복 여부 검증
+const canAddBay = computed(() => {
+  const value = Number(bay.value)
+
+  return Number.isSafeInteger(value) && value >= 1 && value <= 999 && !vehicleBays.value.includes(value)
+})
+
+/**
+ * 경로 시험에 선택한 노드 및 지도에 표시한 경로 초기화
+ */
 const clear = () => {
   editor.pathPlanTargets = []
   editor.pathPlanPreview = []
 }
 
-/** 지정한 차량 Bay를 중복 없이 시험 범위에 추가 */
+/**
+ * 유효한 차량 Bay 번호를 숫자로 변환하여 중복 없이 시험 범위에 추가
+ */
 const addBay = () => {
-  if (!Number.isSafeInteger(bay.value) || bay.value! < 1 || bay.value! > 999) return
-  if (!vehicleBays.value.includes(bay.value!))
-    vehicleBays.value = [...vehicleBays.value, bay.value!].sort((a, b) => a - b)
+  if (!canAddBay.value) return
+
+  vehicleBays.value = [...vehicleBays.value, Number(bay.value)].sort((a, b) => a - b)
 }
 
+// 경로 계산 결과와 재생 설정에 따른 지도 표시 범위 및 타이머 갱신
 watch(
   [() => editor.pathPlanOpen, result, animate, stepByStep],
   ([open, route], _, onCleanup) => {
-    const nodes = open ? route?.path?.nodes ?? [] : []
+    const nodes = open ? (route?.path?.nodes ?? []) : []
+
     shownNodes.value = animate.value || stepByStep.value ? Math.min(nodes.length, 1) : nodes.length
+
+    // 단계별 표시가 아닌 자동 재생 모드에서만 경로 노드를 순차적으로 표시
     if (!stepByStep.value && animate.value && nodes.length > shownNodes.value) {
       const timer = window.setInterval(() => {
         shownNodes.value++
+
         if (shownNodes.value >= nodes.length) window.clearInterval(timer)
       }, 85)
+
+      // 재생 설정 변경 또는 팝업 종료 시 이전 타이머 해제
       onCleanup(() => window.clearInterval(timer))
     }
   },
   { immediate: true },
 )
+
+// 현재 재생 단계에 해당하는 경로 노드를 지도 미리보기에 반영
 watch([result, shownNodes, () => editor.pathPlanOpen], ([route, count, open]) => {
   editor.pathPlanPreview = open ? (route?.path?.nodes.slice(0, count) ?? []) : []
 })
+
+// 지도 변경 시 이전 경로 시험 결과 초기화
 watch(() => editor.mapRevision, clear)
+
+// 컴포넌트 해제 시 경로 시험 종료 및 지도 표시 초기화
 onBeforeUnmount(() => {
   editor.pathPlanOpen = false
   clear()
@@ -90,145 +135,231 @@ onBeforeUnmount(() => {
     cancel-label="Close"
     :show-apply="false"
   >
-    <div class="planning-content mt-3">
-      <div class="planning-result">
-        <p class="mb-3 text-body-2">
-          {{ editor.pathPlanTargets.length === 1 ? '지도에서 도착 노드를 선택하세요.' : '지도에서 출발 노드와 도착 노드를 차례대로 선택하세요.' }}
-        </p>
-        <p v-if="editor.pathPlanTargets.length" class="mb-2">
-          Start N{{ editor.pathPlanTargets[0] }}
-          <span v-if="editor.pathPlanTargets.length > 1"> → N{{ editor.pathPlanTargets[1] }}</span>
-        </p>
-        <p v-if="result?.error" class="text-error" role="alert">{{ result.error }}</p>
-        <div v-if="result?.path" class="planning-table">
-          <p class="mb-2">{{ Math.round(result.path.distance).toLocaleString() }} {{ result.path.units }}</p>
-          <table>
-            <thead><tr><th>Order</th><th>Node ID</th><th>Real ID</th></tr></thead>
-            <tbody>
-              <tr v-for="(node, index) in rows" :key="node.id">
-                <td>{{ index + 1 }}</td><td>{{ node.id }}</td><td>{{ node.realId ?? '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="planning-options d-flex flex-column ga-2">
-        <label
-          title="원본 Block PP 엔진 이관 중"
-          class="app-form-field"
-        >
-          <span class="app-form-field-label">Use Block PP</span>
-          <input
-            type="checkbox"
-            disabled
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Use Animation</span>
-          <input
-            v-model="animate"
-            type="checkbox"
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">One step by step</span>
-          <input
-            v-model="stepByStep"
-            type="checkbox"
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Show Virtual Node</span>
-          <input
-            v-model="showVirtual"
-            type="checkbox"
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Show Curve Node</span>
-          <input
-            v-model="showCurve"
-            type="checkbox"
-          />
-        </label>
-        <v-btn
-          v-if="stepByStep"
-          size="small"
-          :disabled="!result?.path || shownNodes >= result.path.nodes.length"
-          @click="shownNodes++"
-        >Next</v-btn>
-        <fieldset class="vehicle-bay pa-2">
-          <legend>Vehicle Bay</legend>
-          <p class="text-caption">{{ vehicleBays.join(', ') || 'All' }}</p>
-          <form class="d-flex ga-1 my-1" @submit.prevent="addBay">
-            <FormField
-              label="Vehicle Bay"
-              v-slot="{ id: fieldId }"
+    <v-container fluid class="pa-0">
+      <!-- 출발 및 도착 노드 선택 상태 -->
+      <v-sheet border rounded="lg" color="transparent" class="pa-3 mb-2">
+        <v-row no-gutters align="center">
+          <v-col class="pa-0">
+            <v-list-item
+              :subtitle="editor.pathPlanTargets[0] !== undefined ? `N${editor.pathPlanTargets[0]}` : '미선택'"
+              density="compact"
+              class="pa-0"
             >
-              <input
-                :id="fieldId"
-                v-model.number="bay"
-                type="number"
-                min="1"
-                max="999"
-                aria-label="Vehicle Bay"
-              />
-            </FormField>
-            <v-btn type="submit" size="x-small">Add</v-btn>
-          </form>
-          <v-btn size="x-small" :disabled="!vehicleBays.length" @click="vehicleBays = []">Clear</v-btn>
-        </fieldset>
-        <v-btn size="small" @click="clear">Path Clear</v-btn>
-      </div>
-    </div>
+              <template #title>
+                <span class="text-caption text-medium-emphasis">Start Node</span>
+              </template>
+            </v-list-item>
+          </v-col>
+
+          <v-col cols="auto" class="px-3">
+            <v-icon :icon="[mdiArrowRight]" class="text-medium-emphasis" size="20" />
+          </v-col>
+
+          <v-col class="pa-0">
+            <v-list-item
+              :subtitle="editor.pathPlanTargets[1] !== undefined ? `N${editor.pathPlanTargets[1]}` : '미선택'"
+              density="compact"
+              class="pa-0"
+            >
+              <template #title>
+                <span class="text-caption text-medium-emphasis">End Node</span>
+              </template>
+            </v-list-item>
+          </v-col>
+        </v-row>
+
+        <v-divider class="my-2" />
+
+        <v-card-text class="pa-0 text-caption text-medium-emphasis">
+          {{
+            editor.pathPlanTargets.length === 0
+              ? '지도에서 출발 노드와 도착 노드를 차례대로 선택하세요.'
+              : editor.pathPlanTargets.length === 1
+                ? '지도에서 도착 노드를 선택하세요.'
+                : '경로 결과를 확인하세요.'
+          }}
+        </v-card-text>
+      </v-sheet>
+
+      <v-row no-gutters>
+        <!-- 경로 계산 결과 및 노드 목록 -->
+        <v-col cols="12" sm="7" class="pa-1">
+          <v-card variant="outlined" rounded="lg" height="100%">
+            <v-card-item class="px-3 py-2">
+              <v-card-title class="text-caption font-weight-bold">Path Result</v-card-title>
+
+              <template #append>
+                <v-chip v-if="result?.path" size="x-small" variant="tonal" color="primary">
+                  {{ rows.length }} Nodes
+                </v-chip>
+              </template>
+            </v-card-item>
+
+            <v-divider />
+
+            <v-card-text v-if="result?.error" class="pa-3">
+              <v-alert type="error" variant="tonal" density="compact" :text="result.error" />
+            </v-card-text>
+
+            <template v-else-if="result?.path">
+              <v-card-text class="pa-3">
+                <v-sheet color="transparent" class="d-flex align-center justify-space-between flex-wrap ga-1">
+                  <span class="text-caption text-medium-emphasis">Total Distance</span>
+                  <span class="text-body-2 font-weight-bold text-primary">
+                    {{ Math.round(result.path.distance).toLocaleString() }} {{ result.path.units }}
+                  </span>
+                </v-sheet>
+              </v-card-text>
+
+              <v-divider />
+
+              <v-table density="compact" fixed-header height="220" class="text-caption">
+                <thead>
+                  <tr>
+                    <th class="text-center">Order</th>
+                    <th class="text-center">Node ID</th>
+                    <th class="text-center">Real ID</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(node, index) in rows" :key="node.id">
+                    <td class="text-center">{{ index + 1 }}</td>
+                    <td class="text-center">{{ node.id }}</td>
+                    <td class="text-center">{{ node.realId ?? '—' }}</td>
+                  </tr>
+                  <tr v-if="!rows.length">
+                    <td colspan="3" class="text-center text-medium-emphasis">표시할 노드가 없습니다.</td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </template>
+
+            <v-sheet v-else min-height="160" color="transparent" class="d-flex align-center justify-center pa-4">
+              <v-card-text class="pa-0 text-center text-caption text-medium-emphasis">
+                출발 및 도착 노드를 선택하면<br />경로 결과가 표시됩니다.
+              </v-card-text>
+            </v-sheet>
+          </v-card>
+        </v-col>
+
+        <!-- 경로 시험 옵션 및 차량 Bay 설정 -->
+        <v-col cols="12" sm="5" class="pa-1">
+          <v-card variant="outlined" rounded="lg">
+            <v-card-item class="px-3 py-2">
+              <v-card-title class="text-caption font-weight-bold">Planning Options</v-card-title>
+            </v-card-item>
+
+            <v-divider />
+
+            <v-card-text class="pa-2">
+              <v-defaults-provider :defaults="{ VCheckbox: { density: 'compact', hideDetails: true, color: 'primary' } }">
+                <v-checkbox label="Use Block PP" title="원본 Block PP 엔진 이관 중" disabled />
+                <v-checkbox v-model="animate" label="Use Animation" />
+                <v-checkbox v-model="stepByStep" label="One step by step" />
+                <v-checkbox v-model="showVirtual" label="Show Virtual Node" />
+                <v-checkbox v-model="showCurve" label="Show Curve Node" />
+              </v-defaults-provider>
+
+              <v-sheet v-if="stepByStep" color="transparent" class="d-flex align-center ga-2 mt-2">
+                <v-chip size="small" variant="text">
+                  {{ shownNodes }} / {{ result?.path?.nodes.length ?? 0 }}
+                </v-chip>
+                <v-spacer />
+                <v-btn
+                  :prepend-icon="[mdiSkipNext]"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  :disabled="!result?.path || shownNodes >= result.path.nodes.length"
+                  @click="shownNodes++"
+                >
+                  Next
+                </v-btn>
+              </v-sheet>
+            </v-card-text>
+
+            <v-divider />
+
+            <v-card-item class="px-3 py-2">
+              <v-card-title class="text-caption font-weight-bold">Vehicle Bay</v-card-title>
+
+              <template #append>
+                <v-btn
+                  :icon="[mdiDeleteOutline]"
+                  size="small"
+                  density="compact"
+                  variant="text"
+                  title="Clear Vehicle Bay"
+                  aria-label="Clear Vehicle Bay"
+                  :disabled="!vehicleBays.length"
+                  @click="vehicleBays = []"
+                />
+              </template>
+            </v-card-item>
+
+            <v-card-text class="px-3 pt-0 pb-3">
+              <v-sheet color="transparent" class="d-flex flex-wrap ga-1 mb-2">
+                <v-chip v-if="!vehicleBays.length" size="small" variant="tonal">All</v-chip>
+                <v-chip v-for="id in vehicleBays" :key="id" size="small" variant="tonal" color="primary">
+                  {{ id }}
+                </v-chip>
+              </v-sheet>
+
+              <FormField label="Bay No." :label-width="56" v-slot="{ id: fieldId }">
+                <v-text-field
+                  :id="fieldId"
+                  v-model="bay"
+                  type="number"
+                  min="1"
+                  max="999"
+                  step="1"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  placeholder="1–999"
+                  @keydown.enter.prevent="addBay"
+                >
+                  <template #append-inner>
+                    <v-btn
+                      :icon="[mdiPlus]"
+                      size="small"
+                      density="compact"
+                      variant="text"
+                      color="primary"
+                      title="Add Vehicle Bay"
+                      aria-label="Add Vehicle Bay"
+                      :disabled="!canAddBay"
+                      @click="addBay"
+                    />
+                  </template>
+                </v-text-field>
+              </FormField>
+            </v-card-text>
+          </v-card>
+        </v-col>
+      </v-row>
+    </v-container>
+
+    <!-- 경로 초기화 버튼을 공통 팝업 하단 액션 영역에 배치 -->
+    <template #actions>
+      <v-btn
+        :prepend-icon="[mdiDeleteOutline]"
+        size="small"
+        variant="text"
+        :disabled="!editor.pathPlanTargets.length && !editor.pathPlanPreview.length"
+        @click="clear"
+      >
+        Path Clear
+      </v-btn>
+    </template>
   </AppDialog>
 </template>
 
 <style scoped lang="scss">
+// 지도 선택을 위한 기존 경로 시험 팝업 위치 유지
 :global(.mgs-path-plan-overlay) {
   align-self: flex-end;
   inset-inline-start: 0;
   margin-block-end: 36px;
 }
-
-.planning-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(144px, 176px);
-  gap: 12px;
-  max-height: min(58vh, 360px);
-  overflow: auto;
-  font-size: 12px;
-}
-
-.planning-table {
-  max-height: 230px;
-  overflow: auto;
-}
-
-.planning-table table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.planning-table :is(th, td) {
-  border-bottom: 1px solid var(--border);
-  padding: 4px 6px;
-  text-align: start;
-}
-
-.vehicle-bay {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.vehicle-bay input {
-  width: 60px;
-  min-width: 0;
-  padding-inline: 4px;
-  background: var(--input-bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
 </style>
-

@@ -1,5 +1,5 @@
 /**
- ● 파일명: draggablePopups.ts
+  ● 파일명: draggablePopups.ts
   ● 설명: 팝업 제목 표시줄 드래그와 앱 화면 경계 처리
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

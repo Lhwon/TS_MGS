@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-project-workflow.mjs
+  ● 파일명: check-project-workflow.mjs
   ● 설명: 프로젝트 시작과 명시적 저장 및 쇼룸 설계 알고리즘 회귀 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

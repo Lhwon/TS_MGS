@@ -1,5 +1,5 @@
 <!--
- ● 파일명: AiAssistant.vue
+  ● 파일명: AiAssistant.vue
   ● 설명: 자연스러운 대화와 관찰 기반 도구 실행을 제공하는 비모달 에이전트 채팅
   ● 작성자: 이희원
   ● 작성일자: 2026-11-17
@@ -13,14 +13,14 @@ import {
   mdiClose,
   mdiChatPlusOutline,
   mdiCreation,
-  mdiCubeOutline,
+  mdiCogOutline,
   mdiImageEditOutline,
   mdiFileImageOutline,
 } from '@mdi/js'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
-import { checkAssistant, type AssistantModel } from '@/features/ai-assistant/model/transport.ts'
-import AssistantModelPicker from '@/features/ai-assistant/ui/AssistantModelPicker.vue'
+import { checkAssistant, type AssistantModel, type AssistantStatus } from '@/features/ai-assistant/model/transport.ts'
+import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
 import { runAgent } from '@/features/ai-assistant/model/agent.ts'
 import AgentQuestionCard from '@/features/ai-assistant/ui/AgentQuestionCard.vue'
 import {
@@ -533,10 +533,10 @@ const error = ref('')
 const checking = ref(false)
 // 서비스에서 응답한 사용 가능한 AI 추론 모델 목록
 const connected = ref(false)
-// AI 추론 모델 선택 팝업 표시 여부
+// Ollama에서 확인한 사용 가능한 AI 추론 모델 목록
 const models = ref<AssistantModel[]>([])
-// 모델 선택 팝업에 표시할 모델 조회 오류
-const modelPickerOpen = ref(false)
+// 공통 AI 설정 팝업의 표시 여부와 모델 조회 오류
+const settingsOpen = ref(false)
 const modelError = ref('')
 
 /**
@@ -601,31 +601,39 @@ let pendingAnswer:
 let controller: AbortController | undefined
 
 /**
+ * 조회 또는 주소 적용으로 확인한 서비스 상태와 모델 선택 동기화
+ * @param status Ollama 모델 목록과 연결 상태
+ */
+const syncAssistantStatus = (status: AssistantStatus) => {
+  models.value = status.models
+  connected.value = status.ready
+  error.value = ''
+  modelError.value = ''
+
+  // 새 서버에서 현재 모델을 제공하지 않으면 서버의 기본 모델 우선 적용
+  if (!models.value.some(({ name }) => name === selectedModel.value))
+    selectModel(
+      models.value.find(({ name }) => name === status.defaultModel)?.name ??
+        models.value[0]?.name ??
+        '',
+    )
+}
+
+/**
  * AI 서비스 연결 상태 및 사용 가능한 모델 목록 조회
  * 현재 선택된 모델이 목록에 없으면 서비스 기본 모델 또는 첫 번째 모델로 교체하고 오류 상태 갱신
  *
  * @returns 서비스 연결 및 모델 목록 갱신이 완료되는 비동기 작업
  */
 const connect = async () => {
+  if (checking.value) return
   // 서비스 연결 확인 시작과 이전 오류 초기화
   checking.value = true
   error.value = ''
   modelError.value = ''
   try {
     // AI 서비스의 준비 여부와 설치된 모델 정보를 비동기 조회
-    const status = await checkAssistant()
-    // 모델 목록이 제공되지 않는 경우 빈 목록 사용
-    models.value = status.models ?? []
-    // 서비스 준비 상태를 패널 연결 표시와 동기화
-    connected.value = status.ready
-    // 현재 선택 모델이 더 이상 제공되지 않는 경우 기본 모델 선택 처리
-    if (!models.value.some((model) => model.name === selectedModel.value))
-      selectModel(
-        // 서비스가 지정한 기본 모델을 우선하고 없으면 목록 첫 번째 모델 또는 빈 설정 사용
-        models.value.find((model) => model.name === status.defaultModel)?.name ??
-          models.value[0]?.name ??
-          '',
-      )
+    syncAssistantStatus(await checkAssistant())
   } catch (cause) {
     // 연결 실패 상태와 원인을 채팅 영역 및 모델 선택 팝업에 함께 반영
     connected.value = false
@@ -638,13 +646,11 @@ const connect = async () => {
 }
 
 /**
- * 모델 선택 팝업을 열고 기존 연결 확인 작업이 진행 중이지 않을 때 최신 모델 목록 조회
+ * 공통 설정 팝업 표시 및 최신 AI 모델 목록 조회
  */
-const openModelPicker = () => {
-  // 모델 선택 팝업 표시 상태 활성화
-  modelPickerOpen.value = true
-  // 중복 서비스 조회를 방지하면서 모델 목록 갱신 요청
-  if (!checking.value) void connect()
+const openSettings = () => {
+  settingsOpen.value = true
+  void connect()
 }
 
 /**
@@ -1325,7 +1331,7 @@ onBeforeUnmount(() => cancel())
         </span>
       </v-sheet>
       <v-sheet class="d-flex align-center ga-1 flex-shrink-0" color="transparent">
-        <!-- 모델 선택 및 새 대화 시작 버튼 -->
+        <!-- 공통 AI 설정 및 새 대화 시작 버튼 -->
         <v-sheet
           class="header-actions d-flex align-center ga-1 pa-1"
           color="transparent"
@@ -1341,11 +1347,12 @@ onBeforeUnmount(() => cancel())
             size="small"
             width="36"
             height="36"
-            :icon="[mdiCubeOutline]"
-            title="AI 모델 선택"
-            aria-label="AI 모델 선택"
-            data-testid="ai-models"
-            @click="openModelPicker"
+            :icon="[mdiCogOutline]"
+            title="AI 에이전트 설정"
+            aria-label="AI 에이전트 설정"
+            data-testid="ai-settings"
+            :disabled="sending"
+            @click="openSettings"
           />
           <v-btn
             class="assistant-button"
@@ -1752,14 +1759,16 @@ onBeforeUnmount(() => cancel())
       </v-sheet>
     </v-sheet>
   </v-sheet>
-  <!-- 헤더의 모델 선택 버튼과 연동하는 모델 목록 팝업 -->
-  <AssistantModelPicker
-    v-model="modelPickerOpen"
+  <!-- 헤더 설정 버튼과 연결하는 공통 AI 설정 팝업 -->
+  <AssistantSettings
+    v-if="settingsOpen"
+    v-model="settingsOpen"
     :models="models"
     :selected="selectedModel"
     :loading="checking"
-    :error="modelError"
+    :model-error="modelError"
     @select="selectModel"
+    @server-applied="syncAssistantStatus"
   />
 </template>
 

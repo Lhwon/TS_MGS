@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-wall-overlap.mjs
+  ● 파일명: check-wall-overlap.mjs
   ● 설명: 실제 WebGL 픽셀을 읽어 두 앱의 반투명 벽 중첩과 유리 재질을 점검
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

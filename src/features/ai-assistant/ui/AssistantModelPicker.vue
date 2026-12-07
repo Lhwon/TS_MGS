@@ -1,35 +1,26 @@
 <!--
- ● 파일명: AssistantModelPicker.vue
-  ● 설명: 설치된 Ollama 대화 모델을 검색하고 선택하는 팝업
+  ● 파일명: AssistantModelPicker.vue
+  ● 설명: 설치된 Ollama 대화 모델을 검색하고 선택하는 설정 콘텐츠
   ● 작성자: 이희원
   ● 작성일자: 2026-11-17
 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { mdiCheckCircle, mdiCubeOutline, mdiMagnify } from '@mdi/js'
-import AppDialog from '@/shared/ui/AppDialog.vue'
 import type { AssistantModel } from '@/features/ai-assistant/model/transport.ts'
 
-// 부모 컴포넌트와 동기화하는 모델 선택 팝업 표시 상태
-const open = defineModel<boolean>({ default: false })
+// 공통 설정 화면과 동기화하는 모델 선택 초안
+const draftModel = defineModel<string>({ required: true })
 
 // 설치 모델 목록과 현재 선택 모델 및 조회 상태
 const props = defineProps<{
   models: AssistantModel[]
-  selected: string
   loading: boolean
   error: string
 }>()
 
-// 선택한 모델 이름을 부모 컴포넌트에 전달하는 이벤트
-const emit = defineEmits<{ select: [name: string] }>()
-
-// 모델 이름 검색어 및 팝업에서 적용할 모델 선택 초안
+// 모델 이름 검색어
 const search = ref<string | null>('')
-const draftModel = ref('')
-
-// 선택한 모델이 설치 목록에 존재하는지 확인하는 적용 가능 여부
-const canApply = computed(() => props.models.some(({ name }) => name === draftModel.value))
 
 // 대소문자와 앞뒤 공백을 무시하여 검색어에 일치하는 모델 목록 추출
 const filtered = computed(() => {
@@ -54,38 +45,10 @@ const sizeLabel = (size: number): string => (size > 0 ? `${(size / 1024 ** 3).to
  */
 const modelDetails = (model: AssistantModel): string =>
   [model.parameterSize, model.quantization, sizeLabel(model.size)].filter(Boolean).join(' · ')
-
-/**
- * 선택한 모델 이름을 전달하고 모델 선택 팝업 종료
- */
-const apply = () => {
-  if (!canApply.value || props.loading) return
-
-  emit('select', draftModel.value)
-  open.value = false
-}
-
-// 팝업이 열릴 때 현재 적용된 모델을 선택 초안에 동기화
-watch(
-  open,
-  (value) => {
-    if (value) draftModel.value = props.selected
-  },
-  { immediate: true },
-)
 </script>
 
 <template>
-  <AppDialog
-    v-model="open"
-    title="AI 모델 선택"
-    max-width="480"
-    card-test-id="ai-model-dialog"
-    close-label="모델 목록 닫기"
-    :apply-disabled="!canApply || loading"
-    apply-test-id="ai-model-apply"
-    @apply="apply"
-  >
+  <div>
     <!-- 설치 모델 수와 모델 적용 시점 안내 -->
     <v-sheet
       class="d-flex align-center justify-space-between ga-2 mb-3"
@@ -231,5 +194,5 @@ watch(
     >
       선택한 모델은 다음 요청부터 적용됩니다.
     </v-sheet>
-  </AppDialog>
+  </div>
 </template>

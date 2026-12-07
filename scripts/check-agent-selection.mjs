@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-agent-selection.mjs
+  ● 파일명: check-agent-selection.mjs
   ● 설명: 경로 잡음과 실제 교차 구조 및 선택 편집과 첨부 전송 상태의 회귀 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-17

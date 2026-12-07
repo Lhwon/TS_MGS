@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-agent-desktop.mjs
+  ● 파일명: check-agent-desktop.mjs
   ● 설명: 실제 Electron 격리 브리지에서 반응형 대화 이력과 도구 응답의 연속 전송 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-17
@@ -30,6 +30,7 @@ try {
     `const {app,BrowserWindow,ipcMain}=require('electron');
 let count=0;global.payloads=[];ipcMain.handle('ai:status',()=>({ready:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
 ipcMain.handle('ai:propose',(_event,payload)=>{global.payloads.push(payload);count++;return {role:'assistant',content:'desktop reply '+count}});
+ipcMain.handle('ai:ollama-settings',()=>({address:'http://127.0.0.1:11434',defaultAddress:'http://127.0.0.1:11434'}));
 app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
   )
   const env = { ...process.env }
@@ -42,13 +43,15 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.getByTestId('open-ai').click()
-  await page.getByTestId('ai-models').click()
+  await page.getByTestId('ai-settings').click()
+  await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
   await page.locator('[data-model="model-b"]').click()
-  await page.getByTestId('ai-model-dialog').getByRole('button', { name: '취소', exact: true }).click()
+  await page.getByTestId('ai-settings-dialog').getByRole('button', { name: '취소', exact: true }).click()
   assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'model-a')
-  await page.getByTestId('ai-models').click()
+  await page.getByTestId('ai-settings').click()
+  await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
   await page.locator('[data-model="model-b"]').click()
-  await page.getByTestId('ai-model-apply').click()
+  await page.getByTestId('ai-settings-apply').click()
   assert.equal(
     await page
       .getByTestId('ai-selected-model')

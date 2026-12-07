@@ -1,5 +1,5 @@
 /**
- ● 파일명: check-facility-selection.mjs
+  ● 파일명: check-facility-selection.mjs
   ● 설명: 실제 캔버스의 복수 선택과 포트에 연결한 배치의 평면 이동 검증
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

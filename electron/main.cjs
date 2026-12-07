@@ -1,5 +1,5 @@
 /**
- ● 파일명: main.cjs
+  ● 파일명: main.cjs
   ● 설명: 데스크톱 창과 신뢰 경계 및 지도와 설비 파일 입출력 관리
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
@@ -14,7 +14,11 @@ const { saveMapVersion, backupMapVersion } = require('./save-map.cjs')
 const { openSceneFile, openMapScene, saveMapScene, createSceneAccess } = require('../packages/map3d/localFiles.cjs')
 const sceneAccess = createSceneAccess()
 const builtInTexture = path.join(__dirname, '../packages/map3d/showroom-epoxy.webp')
-const { aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing } = require('./ai-service.cjs')
+const {
+  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing,
+  aiAddress, normalizeAiAddress, setAiAddress,
+} = require('./ai-service.cjs')
+const ollamaSettingsPath = path.join(app.getPath('userData'), 'ollama.json')
 const { readCadDrawing } = require('./cad-drawing.cjs')
 const mapLocations = new Map()
 const MAX_BYTES = 32 * 1024 * 1024
@@ -43,6 +47,29 @@ const trusted = (event) => {
 ipcMain.handle('ai:status', async (event) => {
   trusted(event)
   return aiStatus()
+})
+ipcMain.handle('ai:ollama-settings', (event) => {
+  trusted(event)
+  return aiAddress()
+})
+ipcMain.handle('ai:ollama-test', (event, address) => {
+  trusted(event)
+  return aiStatus(normalizeAiAddress(address))
+})
+ipcMain.handle('ai:ollama-apply', async (event, input) => {
+  trusted(event)
+  const address = normalizeAiAddress(input)
+  const status = await aiStatus(address)
+  const temporary = `${ollamaSettingsPath}.${randomUUID()}`
+  try {
+    await mkdir(path.dirname(ollamaSettingsPath), { recursive: true })
+    await writeFile(temporary, JSON.stringify({ address }), { flag: 'wx' })
+    await rename(temporary, ollamaSettingsPath)
+    setAiAddress(address)
+  } finally {
+    await unlink(temporary).catch(() => {})
+  }
+  return { address, status }
 })
 ipcMain.handle('ai:propose', async (event, payload) => {
   trusted(event)
@@ -328,6 +355,14 @@ ipcMain.handle('scene:export', async (event, content, token) => {
 })
 app.on('will-quit', () => { void sceneAccess.dispose().catch(console.error) })
 app.whenReady().then(async () => {
+  // 사용자 설정에서 Ollama 주소 복원 및 환경 기본 주소로의 대체
+  try {
+    const { address } = JSON.parse(await readFile(ollamaSettingsPath, 'utf8'))
+    setAiAddress(address)
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('Ollama 주소 설정을 읽을 수 없습니다.')
+  }
+
   Menu.setApplicationMenu(null)
   window = new BrowserWindow({
     title: 'TS_MGS · Map Studio',

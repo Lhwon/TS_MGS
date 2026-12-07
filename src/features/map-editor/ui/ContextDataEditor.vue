@@ -1,6 +1,6 @@
 <!--
 /**
- ● 파일명: ContextDataEditor.vue
+  ● 파일명: ContextDataEditor.vue
   ● 설명: 우클릭한 노드 또는 포트의 원본 부가 데이터를 편집하고 내보내는 창
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

@@ -1,5 +1,5 @@
 /**
- ● 파일명: ai-service.cjs
+  ● 파일명: ai-service.cjs
   ● 설명: 내부망 추론 서버 연결과 제한된 지도 작업 제안 생성 및 취소 처리
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
@@ -22,7 +22,8 @@ const localSettings = readLocalSettings()
 /** 프로세스 재정의와 로컬 설정 파일 및 기본값의 순서로 값을 선택하는 설정 조회 */
 const setting = (name, fallback) =>
   process.env[name]?.trim() || localSettings[name]?.trim() || fallback
-const BASE_URL = setting('TS_MGS_AI_URL', 'http://127.0.0.1:11434')
+const defaultAddress = setting('TS_MGS_AI_URL', 'http://127.0.0.1:11434')
+let serverAddress = defaultAddress
 const VISION_MODEL = setting('TS_MGS_VISION_MODEL', 'qwen2.5vl:7b')
 const MODEL = setting('TS_MGS_AI_MODEL', 'gpt-oss:20b')
 const requests = new Map()
@@ -195,11 +196,35 @@ const prepareChatMessages = (
  * @param pathname 서버 API 경로
  * @returns 검증한 서버 요청 주소
  */
-const endpoint = (pathname) => {
-  const url = new URL(BASE_URL)
+const endpoint = (pathname, address) => {
+  const url = new URL(address)
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('AI 서비스 주소 설정을 확인해 주세요.')
   return new URL(pathname, url)
+}
+
+/** Ollama 서버 주소의 프로토콜과 입력 범위를 검증하고 표준 주소 반환 */
+const normalizeAiAddress = (address) => {
+  const message = 'Ollama 서버 주소를 http:// 또는 https://로 시작하는 호스트 주소로 입력하세요.'
+  if (typeof address !== 'string' || address.length > 512) throw new Error(message)
+  const source = address.trim()
+  let url
+  try {
+    url = new URL(source)
+  } catch {
+    throw new Error(message)
+  }
+  if (!/^https?:\/\/[^/\\?#\s]+\/?$/i.test(source) || url.username || url.password)
+    throw new Error(message)
+  return url.origin
+}
+
+/** 화면에서 조회할 현재 주소와 환경 기본 주소 반환 */
+const aiAddress = () => ({ address: serverAddress, defaultAddress })
+
+/** 검증된 Ollama 서버 주소를 후속 AI 요청에 반영 */
+const setAiAddress = (address) => {
+  serverAddress = normalizeAiAddress(address)
 }
 
 /**
@@ -208,11 +233,11 @@ const endpoint = (pathname) => {
  * @param options 요청 본문과 취소 신호 및 제한 시간
  * @returns 정상 응답의 JSON 데이터
  */
-const requestJson = async (pathname, { signal, timeout = 120000, ...options } = {}) => {
+const requestJson = async (pathname, { signal, timeout = 120000, address = serverAddress, ...options } = {}) => {
   const signals = [AbortSignal.timeout(timeout)]
   if (signal) signals.push(signal)
   try {
-    const response = await fetch(endpoint(pathname), {
+    const response = await fetch(endpoint(pathname, address), {
       ...options,
       signal: AbortSignal.any(signals),
       redirect: 'error',
@@ -250,10 +275,11 @@ const requestJson = async (pathname, { signal, timeout = 120000, ...options } = 
  * 설치 모델 목록을 확인하는 사용자용 연결 상태 조회
  * @returns 설치 모델과 기본 모델 및 사용 가능 상태
  */
-const aiStatus = async () => {
-  const data = await requestJson('/api/tags', { timeout: 8000 })
-  const models = (Array.isArray(data.models) ? data.models : [])
-    .filter((item) => typeof (item.name ?? item.model) === 'string')
+const aiStatus = async (address) => {
+  const data = await requestJson('/api/tags', { timeout: 8000, address })
+  if (!Array.isArray(data?.models)) throw new Error('Ollama 서버의 모델 목록을 확인할 수 없습니다.')
+  const models = data.models
+    .filter((item) => typeof (item?.name ?? item?.model) === 'string')
     .map((item) => ({
       name: item.name ?? item.model,
       size: Number.isFinite(item.size) ? item.size : 0,
@@ -735,4 +761,7 @@ For uncertain or occluded connections leave gaps and explain uncertainty. In ove
     requests.delete(payload.id)
   }
 }
-module.exports = { aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing }
+module.exports = {
+  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing,
+  aiAddress, normalizeAiAddress, setAiAddress,
+}

@@ -1,5 +1,5 @@
 <!--
- ● 파일명: AreaEditor.vue
+  ● 파일명: AreaEditor.vue
   ● 설명: 원본 Bay와 Zone 및 그룹과 Offset과 Port Limit을 참조 일관성과 함께 편집하는 설정창
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

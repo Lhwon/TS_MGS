@@ -1,5 +1,5 @@
 /**
- ● 파일명: areas.ts
+  ● 파일명: areas.ts
   ● 설명: 원본 Bay와 Zone 및 그룹과 Offset 및 Port Limit 데이터의 해석과 검증 및 저장
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18

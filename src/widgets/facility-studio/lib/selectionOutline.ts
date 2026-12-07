@@ -1,5 +1,5 @@
 /**
- ● 파일명: selectionOutline.ts
+  ● 파일명: selectionOutline.ts
   ● 설명: 선택한 인스턴스의 실제 렌더링 윤곽을 화면 위에 합성
   ● 작성자: 이희원
   ● 작성일자: 2026-11-24

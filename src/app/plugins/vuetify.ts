@@ -1,5 +1,5 @@
 /**
- ● 파일명: vuetify.ts
+  ● 파일명: vuetify.ts
   ● 설명: 공통 컴포넌트 기본값과 프로젝트 색상을 정의하는 화면 테마 구성
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
@@ -34,6 +34,8 @@ import {
   VImg,
   VList,
   VListItem,
+  VListItemSubtitle,
+  VListItemTitle,
   VPagination,
   VProgressCircular,
   VProgressLinear,
@@ -76,6 +78,8 @@ export const vuetify = createVuetify({
     VImg,
     VList,
     VListItem,
+    VListItemSubtitle,
+    VListItemTitle,
     VPagination,
     VProgressCircular,
     VProgressLinear,

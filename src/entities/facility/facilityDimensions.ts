@@ -1,5 +1,5 @@
 /**
- ● 파일명: facilityDimensions.ts
+  ● 파일명: facilityDimensions.ts
   ● 설명: 모델 부품의 렌더링 변환과 배치 기준 치수 계산
   ● 작성자: 이희원
   ● 작성일자: 2026-11-19

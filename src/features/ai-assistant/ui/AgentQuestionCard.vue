@@ -1,5 +1,5 @@
 <!--
- ● 파일명: AgentQuestionCard.vue
+  ● 파일명: AgentQuestionCard.vue
   ● 설명: 모든 에이전트 작업에서 필요한 입력과 선택을 받는 비모달 대화 카드
   ● 작성자: 이희원
   ● 작성일자: 2026-11-16

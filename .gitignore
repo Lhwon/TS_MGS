@@ -6,3 +6,4 @@ dist/
 !.env.example
 /artifacts/*
 !/artifacts/ai-agent/
+electron/ai/glb/scripts/__pycache__/

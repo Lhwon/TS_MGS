@@ -50,9 +50,15 @@ const {
     apply-label="등록"
     apply-form="glb-import-form"
     apply-test-id="glb-register"
-    :apply-disabled="!glbDraft || !!glbNameError || catalogLoading || (glbCategory === 'lighting' && !!lightError)"
+    :apply-disabled="
+      !glbDraft || !!glbNameError || catalogLoading || (glbCategory === 'lighting' && !!lightError)
+    "
   >
-    <form id="glb-import-form" class="glb-import-layout" @submit.prevent="registerGlb">
+    <form
+      id="glb-import-form"
+      class="glb-import-layout"
+      @submit.prevent="registerGlb"
+    >
       <div class="glb-preview-panel">
         <div class="d-flex align-center justify-space-between px-3 py-1">
           <h2 class="text-subtitle-2">3D 미리보기</h2>
@@ -107,14 +113,21 @@ const {
           <span v-if="glbDraft && !glbPreviewError">드래그 회전 · 휠 확대</span>
         </div>
       </div>
-      <div class="glb-import-fields d-flex flex-column ga-3">
-        <p
+      <v-sheet
+        class="glb-import-fields d-flex flex-column ga-3"
+        color="transparent"
+      >
+        <v-alert
           v-if="glbFloorTarget"
-          role="status"
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="text-caption"
         >
-          선택한 바닥 영역의 외곽 크기에 맞춰 배치합니다. 다각형 경계로 모델을 잘라내지는
-          않습니다.
-        </p>
+          선택한 바닥 영역의 외곽 크기에 맞춰 배치합니다. 다각형 경계로 모델을 잘라내지는 않습니다.
+        </v-alert>
+
+        <!-- GLB 파일 선택 -->
         <input
           ref="glbInput"
           type="file"
@@ -124,87 +137,135 @@ const {
           :disabled="busy"
           @change="handleGlbFile"
         />
+
         <v-btn
           :text="glbFile ? 'GLB 파일 변경' : 'GLB 파일 선택'"
           :prepend-icon="[mdiFolderOpenOutline]"
           type="button"
           variant="outlined"
+          block
           :disabled="busy"
           @click="glbInput?.click()"
         />
-        <span
+
+        <!-- 선택한 GLB 파일 정보 -->
+        <v-list-item
           v-if="glbFile"
-          class="text-caption text-truncate"
+          :prepend-icon="[mdiCubeOutline]"
           :title="glbFile.name"
-        >
-          {{ glbFile.name }}
-        </span>
-        <FormField
-          label="모델 이름"
-          v-slot="{ id: fieldId }"
-        >
-          <v-text-field
-            :id="fieldId"
-            v-model="glbName"
-            maxlength="300"
-            density="compact"
-            hide-details="auto"
-            data-testid="glb-name"
-            :disabled="busy"
-            :error-messages="glbName.trim() ? glbNameError : ''"
-          />
-        </FormField>
-        <div class="glb-import-options">
-          <FormField
-            label="카테고리"
-            v-slot="{ id: fieldId }"
-          >
-            <v-select
-              :id="fieldId"
-              v-model="glbCategory"
-              :items="[
-                { title: '설비', value: 'equipment' },
-                { title: '인테리어', value: 'interior' },
-                { title: '조명', value: 'lighting' },
-              ]"
-              data-testid="glb-category"
-              density="compact"
-              hide-details
-              :disabled="busy || !!glbFloorTarget"
-            />
-          </FormField>
-          <FormField
-            label="GLB 원본 단위"
-            v-slot="{ id: fieldId }"
-          >
-            <v-select
-              :id="fieldId"
-              v-model="glbUnits"
-              :items="[
-                { title: 'm', value: 'm' },
-                { title: 'mm', value: 'mm' },
-              ]"
-              data-testid="glb-units"
-              density="compact"
-              hide-details
-              :disabled="busy"
-            />
-          </FormField>
-        </div>
-        <GlbLightFields
-          v-if="glbCategory === 'lighting'"
-          v-model:angles="lightAngles"
-          v-model:kind="lightKind"
-          v-model:temperature="lightTemperature"
-          :error="lightError"
+          :subtitle="`${(glbFile.size / 1024 ** 2).toFixed(2)} MB`"
+          density="compact"
+          rounded="lg"
+          border
         />
+
+        <!-- 모델 등록 정보 -->
+        <v-card variant="outlined">
+          <v-card-title class="text-caption font-weight-bold pa-3">모델 정보</v-card-title>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <v-container
+              fluid
+              class="pa-0"
+            >
+              <v-row density="compact">
+                <v-col cols="12">
+                  <FormField
+                    label="모델 이름"
+                    :label-width="100"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-text-field
+                      :id="fieldId"
+                      v-model="glbName"
+                      maxlength="300"
+                      density="compact"
+                      hide-details="auto"
+                      data-testid="glb-name"
+                      :disabled="busy"
+                      :error-messages="glbName.trim() ? glbNameError : ''"
+                    />
+                  </FormField>
+                </v-col>
+
+                <v-col cols="12">
+                  <FormField
+                    label="카테고리"
+                    :label-width="100"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-select
+                      :id="fieldId"
+                      v-model="glbCategory"
+                      :items="[
+                        { title: '설비', value: 'equipment' },
+                        { title: '인테리어', value: 'interior' },
+                        { title: '조명', value: 'lighting' },
+                      ]"
+                      data-testid="glb-category"
+                      density="compact"
+                      hide-details
+                      :disabled="busy || !!glbFloorTarget"
+                    />
+                  </FormField>
+                </v-col>
+
+                <v-col cols="12">
+                  <FormField
+                    label="GLB 원본 단위"
+                    :label-width="100"
+                    v-slot="{ id: fieldId }"
+                  >
+                    <v-select
+                      :id="fieldId"
+                      v-model="glbUnits"
+                      :items="[
+                        { title: 'm', value: 'm' },
+                        { title: 'mm', value: 'mm' },
+                      ]"
+                      data-testid="glb-units"
+                      density="compact"
+                      hide-details
+                      :disabled="busy"
+                    />
+                  </FormField>
+                </v-col>
+              </v-row>
+            </v-container>
+          </v-card-text>
+        </v-card>
+
+        <!-- 조명 상세 설정 -->
+        <v-card
+          v-if="glbCategory === 'lighting'"
+          variant="outlined"
+        >
+          <v-card-title class="text-caption font-weight-bold pa-3">조명 설정</v-card-title>
+
+          <v-divider />
+
+          <v-card-text class="pa-3">
+            <GlbLightFields
+              v-model:angles="lightAngles"
+              v-model:kind="lightKind"
+              v-model:temperature="lightTemperature"
+              :error="lightError"
+            />
+          </v-card-text>
+        </v-card>
+
+        <!-- 모델 등록 오류 -->
         <v-alert
           v-if="glbImportError"
           :text="glbImportError"
           type="error"
+          variant="tonal"
           density="compact"
+          class="text-caption"
         />
-      </div>
+      </v-sheet>
     </form>
   </AppDialog>
   <AppDialog
@@ -216,7 +277,12 @@ const {
     apply-test-id="catalog-light-save"
     @update:model-value="lightEditId = ''"
   >
-    <form v-if="editingLight" id="catalog-light-form" class="d-flex flex-column ga-3" @submit.prevent="saveLightSettings">
+    <form
+      v-if="editingLight"
+      id="catalog-light-form"
+      class="d-flex flex-column ga-3"
+      @submit.prevent="saveLightSettings"
+    >
       <GlbLightFields
         v-model:kind="lightKind"
         v-model:temperature="lightTemperature"
@@ -238,11 +304,7 @@ const {
 .glb-import-fields {
   min-width: 0;
 }
-.glb-import-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
+
 .glb-preview-panel {
   border: 1px solid var(--border);
   border-radius: 9px;

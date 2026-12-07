@@ -312,6 +312,61 @@ try {
           )
         )
           issues.push({ scope: `${theme}-inspector-alignment`, fields })
+
+        // 패널 최소 및 최대 너비에서 주요 입력창의 좌우 잘림 검사
+        const panelFields = [
+          {
+            name: '작업 설정 너비',
+            testId: 'placement-port',
+            panel: '.facility-context',
+            field: 'select',
+          },
+          {
+            name: '속성 패널 너비',
+            testId: 'instance-size-x',
+            panel: '.facility-inspector',
+            field: '.v-field',
+          },
+        ]
+        for (const { name, testId, panel, field } of panelFields) {
+          const separator = page.getByRole('separator', { name, exact: true })
+          const originalSize = Number(await separator.getAttribute('aria-valuenow'))
+          for (const key of ['Home', 'End']) {
+            await separator.press(key)
+            const measured = await page.getByTestId(testId).evaluate(
+              (element, { panel, field }) => {
+                const control = element.matches(field) ? element : element.querySelector(field)
+                const container = element.closest(panel)
+                const label = element.closest('.app-form-field')?.querySelector('.app-form-field-label')
+                const bounds = control.getBoundingClientRect()
+                const panelBounds = container.getBoundingClientRect()
+                return {
+                  width: panelBounds.width,
+                  fieldWidth: bounds.width,
+                  labelAbove: !!label && label.getBoundingClientRect().bottom <= bounds.top + 1,
+                  clipped:
+                    bounds.width === 0 ||
+                    bounds.left < panelBounds.left ||
+                    bounds.right > panelBounds.right + 1,
+                }
+              },
+              { panel, field },
+            )
+            const scope = `${theme}-${testId}-${key}`
+            reports.push({ scope, ...measured })
+            if (measured.clipped || (key === 'Home' && !measured.labelAbove))
+              issues.push({ scope, ...measured })
+          }
+          const currentSize = Number(await separator.getAttribute('aria-valuenow'))
+          const { x, y, width, height } = await separator.boundingBox()
+          const startX = x + width / 2
+          const startY = y + height / 2
+          const sign = testId === 'placement-port' ? 1 : -1
+          await page.mouse.move(startX, startY)
+          await page.mouse.down()
+          await page.mouse.move(startX + sign * (originalSize - currentSize), startY)
+          await page.mouse.up()
+        }
         await page.screenshot({
           path: path.join(output, `${theme}-inspector.png`),
           animations: 'disabled',

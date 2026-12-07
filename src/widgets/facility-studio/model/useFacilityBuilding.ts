@@ -1,0 +1,558 @@
+/**
+ * 파일명: useFacilityBuilding.ts
+ * 설명: 구조물 도구와 부착 및 개구부 편집의 작업 상태 연결
+ * 작성자: 이희원
+ * 작성일자: 2026-12-07
+ */
+import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import {
+  defaultWallMountKind,
+  wallMountPlacement,
+  type WallMountKind,
+} from '@/entities/facility/model/buildingPlacement.ts'
+import {
+  resolveFacilityInstance,
+  wallLocalPoint,
+  wallMountFrame,
+  type FacilityAsset,
+  type FacilityInstance,
+  type FloorPoint,
+  type Point3,
+  type WallDoor,
+} from '@bem/map3d'
+import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
+import { createInteriorModel } from '@/entities/facility/interiorModels.ts'
+import type { WallMountPreview } from '@/widgets/facility-studio/lib/FacilityScene.ts'
+import { snapToStep, type TransformSnapStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
+import type {
+  FacilityTool,
+  FacilityMode,
+  FacilityBuildingView,
+  FacilityEditor,
+  FacilityMapEditor,
+  FacilityReference,
+  FacilityAttempt,
+} from './facilityWorkspaceTypes.ts'
+import type { useFacilitySelection } from './useFacilitySelection.ts'
+import {
+  createCeilingFrame,
+  projectWallMounts,
+  projectCeilingFixtures,
+  centerWallOpening,
+  wallOpeningAtPoint,
+  ceilingAttachmentPosition,
+  ceilingFixturePose,
+  shiftWallObject,
+} from '@/entities/facility/model/buildingProjection.ts'
+import {
+  addWallOpening,
+  placeWall,
+  placeCeiling,
+  commitWallMount,
+} from '@/features/facility-editor/model/buildingEditing.ts'
+import { assertCatalogPlacement } from '@/entities/facility/model/catalogPlacement.ts'
+
+type BuildingContext = {
+  studio: FacilityEditor
+  map: FacilityMapEditor
+  workspace: Ref<FacilityMode>
+  buildingView: Ref<FacilityBuildingView>
+  tool: Ref<FacilityTool>
+  sitePreview: Ref<boolean>
+  snapStep: Ref<TransformSnapStep>
+  floorId: Ref<string>
+  reference: Ref<FacilityReference>
+  attempt: FacilityAttempt
+  isPractice: () => boolean
+  fitTop: () => void
+  selection: Pick<
+    ReturnType<typeof useFacilitySelection>,
+    | 'assetById'
+    | 'wallTargets'
+    | 'ceilingTargets'
+    | 'selectedModel'
+    | 'selectedStructureRole'
+    | 'focusedOpening'
+    | 'selectedOpening'
+    | 'linkedWallOpening'
+    | 'canSwingLinkedDoor'
+    | 'canAttachSelection'
+    | 'attachmentTargets'
+  >
+}
+
+const wallPreset = createInteriorModel('wall')
+const ceilingPreset = createInteriorModel('ceiling')
+
+/** 구조물 도구와 부착 및 개구부 편집의 작업 상태 연결 */
+export const useFacilityBuilding = ({
+  studio,
+  map,
+  workspace,
+  buildingView,
+  tool,
+  sitePreview,
+  snapStep,
+  floorId,
+  reference,
+  attempt,
+  isPractice,
+  fitTop,
+  selection,
+}: BuildingContext) => {
+  const {
+    assetById,
+    wallTargets,
+    ceilingTargets,
+    selectedModel,
+    selectedStructureRole,
+    focusedOpening,
+    selectedOpening,
+    linkedWallOpening,
+    canSwingLinkedDoor,
+    canAttachSelection,
+    attachmentTargets,
+  } = selection
+  const buildingLocked = computed(() => studio.busy)
+
+  const wallHostId = ref('')
+
+  const ceilingHostId = ref('')
+
+  const ceilingStart = shallowRef<FloorPoint>()
+
+  const ceilingHeight = ref(4000)
+
+  const mountAsset = shallowRef<FacilityAsset>()
+
+  /** 벽 표면 부착과 GLB 개구부 배치 구분 */
+  const mountKind = ref<WallMountKind>('surface')
+
+  const mountBounds = computed(() => mountAsset.value && facilityModelBounds(mountAsset.value))
+
+  const wallMountDimensions = computed(() => {
+    const bounds = mountBounds.value
+    return bounds && !bounds.isEmpty()
+      ? { x: bounds.max.x - bounds.min.x, y: bounds.max.z - bounds.min.z }
+      : undefined
+  })
+
+  // 선택한 내장 문을 만들 때 적용할 문짝 열림 상태
+  const openDoorOnPlacement = ref(false)
+
+  const wallStart = shallowRef<FloorPoint>()
+
+  const wallSize = reactive({ thickness: 150, height: 2600 })
+
+  /** 현재 벽의 상대 위치에 문이나 창을 부착하고 기존 개구부의 치수를 변경 */
+  const applyWallDoors = (wallDoors: WallDoor[], focus: string) => {
+    const id = wallFrame.value?.instance.id
+    if (!id || buildingLocked.value) return
+    if (attempt(() => studio.updateInstance(id, { wallDoors }))) focusWallOpening(focus)
+  }
+
+  /** 클릭한 벽에 개구부를 추가하고 자세히 보기 전환 없이 선택 반영 */
+  const attachOpening = (id: string | undefined, point: Point3, free: boolean) => {
+    const kind = tool.value === 'window' ? 'window' : 'door'
+    const instance = studio.document.instances.find((item) => item.id === id)
+    const applied = attempt(() => {
+      const frame =
+        instance &&
+        wallMountFrame(
+          resolveFacilityInstance(instance, map.document.ports),
+          assetById.value.get(instance.assetId),
+        )
+      if (!frame) throw new Error('문이나 창문을 붙일 단일 직선 벽을 클릭하세요.')
+      const snap = (value: number) => (free ? value : snapToStep(value, snapStep.value))
+      const opening = wallOpeningAtPoint(
+        frame,
+        point,
+        kind,
+        crypto.randomUUID(),
+        snap,
+        openDoorOnPlacement.value,
+      )
+      addWallOpening(studio, frame.instance.id, opening)
+      selectWallOpening(frame.instance.id, opening.id)
+      studio.message = kind === 'window' ? '창문을 붙였습니다.' : '문을 붙였습니다.'
+    })
+    if (applied) tool.value = 'select'
+  }
+
+  /** 기준점을 직선 벽 배치 명령에 전달 */
+  const placeWallBetweenPoints = (start: FloorPoint, end: FloorPoint) =>
+    placeWall(studio, wallPreset, start, end, wallSize, reference.value)
+
+  const wallMounts = computed(() =>
+    projectWallMounts(
+      wallFrame.value,
+      studio.document.instances,
+      assetById.value,
+      map.document.ports,
+    ),
+  )
+
+  /** 연결된 GLB 문짝만 회전하고 배치와 벽 개구부의 위치 및 치수 유지 */
+  const toggleLinkedDoor = () => {
+    const instance = studio.selected
+    if (!instance || !canSwingLinkedDoor.value || buildingLocked.value || sitePreview.value) return
+
+    attempt(() => studio.updateInstance(instance.id, { doorOpen: !instance.doorOpen }))
+  }
+
+  const chosenOpeningWall = ref<string>()
+
+  const openingWallTargets = computed(() => {
+    if (!selectedModel.value?.glb || selectedStructureRole.value || linkedWallOpening.value) return
+    const straightWalls = new Set(wallTargets.value.map(({ instance }) => instance.id))
+    return attachmentTargets.value.filter(({ value }) => straightWalls.has(value))
+  })
+
+  const openingWall = computed(() => {
+    const targets = openingWallTargets.value ?? []
+    return (
+      targets.find(({ value }) => value === chosenOpeningWall.value)?.value ??
+      targets.find(({ value }) => value === studio.selected?.attachedTo)?.value ??
+      (targets.length === 1 ? targets[0]?.value : undefined)
+    )
+  })
+
+  /** 선택한 벽에 GLB와 개구부를 연결하고 기존 3D 화면에서 연결 결과 유지 */
+  const createMountedOpening = () => {
+    const selection = studio.selected
+    const wallId = openingWall.value
+    if (!selection || !wallId || studio.busy) return
+    attempt(() => {
+      const { openingId } = studio.createMountedWallOpening(
+        selection.id,
+        wallId,
+        map.document.ports,
+      )
+
+      // 이미 열려 있는 정면에서는 새 개구부의 벽을 표시하고 3D 화면에서는 모델 선택 유지
+      if (workspace.value === 'building' && buildingView.value === 'wall') {
+        selectWallOpening(wallId, openingId)
+      }
+      studio.message = '벽에 문 개구부를 만들었습니다.'
+    })
+  }
+
+  const wallFrame = computed(() => {
+    const target = wallTargets.value.find(({ instance }) => instance.id === wallHostId.value)
+    if (!target) return
+    return wallMountFrame(
+      resolveFacilityInstance(target.instance, map.document.ports),
+      target.asset,
+    )
+  })
+
+  const ceilingFrame = computed(() => {
+    const target = ceilingTargets.value.find(({ instance }) => instance.id === ceilingHostId.value)
+    return target && createCeilingFrame(target, map.document.ports)
+  })
+
+  const ceilingFixtures = computed(() =>
+    projectCeilingFixtures(
+      ceilingFrame.value,
+      studio.document.instances,
+      assetById.value,
+      map.document.ports,
+    ),
+  )
+
+  const openWall = (id: string) => {
+    wallHostId.value = id
+    studio.selectedId = id || null
+    focusedOpening.value = ''
+  }
+
+  const openCeiling = (id: string) => {
+    ceilingHostId.value = id
+    studio.selectedId = id || null
+  }
+
+  const markAsWall = () => {
+    if (!studio.selected || buildingLocked.value) return
+    attempt(() =>
+      studio.updateInstance(studio.selected!.id, { cutawayRole: 'wall', attachedTo: undefined }),
+    )
+  }
+
+  const attachSelected = (target: string) => {
+    if (!canAttachSelection.value || buildingLocked.value) return
+    if (attempt(() => studio.attachInstances(studio.selectedIds, target || undefined)))
+      studio.message = target
+        ? '선택한 객체를 구조물에 연결했습니다.'
+        : '선택한 객체의 연결을 해제했습니다.'
+  }
+
+  const startCeiling = () => {
+    attempt(() => {
+      if (map.document.units !== 'mm') throw new Error('실측 축척이 있는 기준 맵이 필요합니다.')
+      studio.selectedId = null
+      floorId.value = ''
+      ceilingStart.value = undefined
+      tool.value = 'ceiling'
+      fitTop()
+    })
+  }
+
+  /** 천장 생성 성공 후 선택 도구로 전환 */
+  const placeCeilingBetweenPoints = (start: FloorPoint, end: FloorPoint) => {
+    placeCeiling(studio, ceilingPreset, start, end, ceilingHeight.value, reference.value)
+    studio.message = '천장 패널을 추가했습니다.'
+    tool.value = 'select'
+  }
+
+  /** 벽 정면에서 남은 공간을 기준으로 내장 문 또는 창 배치 */
+  const addOpeningToWall = (kind: 'door' | 'window') => {
+    const frame = wallFrame.value
+    if (!frame || buildingLocked.value) return
+    attempt(() => {
+      const opening = centerWallOpening(
+        frame,
+        kind,
+        crypto.randomUUID(),
+        (value) => snapToStep(value, snapStep.value),
+        openDoorOnPlacement.value,
+      )
+      addWallOpening(studio, frame.instance.id, opening)
+      focusWallOpening(opening.id)
+    })
+  }
+
+  const focusWallOpening = (id: string) => {
+    if (!wallFrame.value) return
+    selectWallOpening(wallFrame.value.instance.id, id)
+  }
+
+  /**
+   * 현재 화면의 모드를 유지하며 벽과 개구부 선택 반영
+   *
+   * @param wallId 개구부가 있는 벽의 배치 식별자
+   * @param openingId 현재 표시할 개구부 식별자
+   */
+  const selectWallOpening = (wallId: string, openingId: string) => {
+    if (
+      workspace.value === 'building' &&
+      buildingView.value === 'wall' &&
+      wallHostId.value !== wallId
+    ) {
+      openWall(wallId)
+    }
+    studio.selectedId = wallId
+    focusedOpening.value = openingId
+  }
+
+  /** 현재 선택한 내장 문짝의 열림 상태만 변경하고 벽 개구부 유지 */
+  const toggleSelectedDoor = () => {
+    const wall = studio.selected
+    const opening = selectedOpening.value
+    if (!wall || !opening || opening.kind === 'window' || opening.modelId || buildingLocked.value)
+      return
+
+    attempt(() =>
+      studio.updateInstance(wall.id, {
+        wallDoors: wall.wallDoors?.map((door) =>
+          door.id === opening.id ? { ...door, open: !door.open } : door,
+        ),
+      }),
+    )
+  }
+
+  const selectWallObject = (id: string) => {
+    focusedOpening.value = ''
+    studio.selectedId = id
+  }
+
+  /** 벽면 도구의 대기 모델과 화면 상태 초기화 */
+  const cancelWallMount = () => {
+    mountAsset.value = undefined
+    if (tool.value === 'mount') tool.value = 'select'
+  }
+
+  /** 모델을 바꿀 때 기본 부착 방식을 적용하고 같은 모델의 사용자 선택은 유지 */
+  const selectWallMountAsset = (asset: FacilityAsset) => {
+    if (mountAsset.value?.id !== asset.id) mountKind.value = defaultWallMountKind(asset)
+    mountAsset.value = asset
+  }
+
+  /** 보이는 면과 스냅 위치를 기준으로 미리보기와 확정에 같은 벽 부착 변환 사용 */
+  const getWallMount = (
+    asset: FacilityAsset,
+    frame: NonNullable<ReturnType<typeof wallMountFrame>>,
+    point: FloorPoint,
+    rear: boolean,
+    free: boolean,
+    commit: boolean,
+  ): WallMountPreview | undefined => {
+    const bounds = asset === mountAsset.value ? mountBounds.value : facilityModelBounds(asset)
+    const placement = wallMountPlacement(asset, bounds, frame, point, {
+      rear,
+      kind: mountKind.value,
+      snap: (value) => (free ? value : snapToStep(value, snapStep.value)),
+      openingId: commit ? crypto.randomUUID() : '',
+    })
+    if (!placement) return
+    if (commit) {
+      assertCatalogPlacement(asset, map.document.units)
+      commitWallMount(studio, asset, frame.instance.id, reference.value, placement)
+      cancelWallMount()
+      studio.message = `${asset.name} · ${frame.instance.name}에 부착했습니다.`
+    }
+    return placement.preview
+  }
+
+  /** 삼차원 포인터에 닿은 벽의 면을 판별하고 부착 작업 실행 */
+  const mountWallAtPointer = (id: string, point: Point3, free: boolean, commit: boolean) => {
+    const asset = mountAsset.value
+    const target = wallTargets.value.find(({ instance }) => instance.id === id)
+    if (!asset || !target || buildingLocked.value) return
+    const frame = wallMountFrame(
+      resolveFacilityInstance(target.instance, map.document.ports),
+      target.asset,
+    )
+    if (!frame) return
+    const local = wallLocalPoint(frame.instance, point)
+    const wallPoint = { x: local.x - frame.center.x, y: local.z - frame.center.z }
+    const rear = local.y > frame.center.y
+    if (!commit) return getWallMount(asset, frame, wallPoint, rear, free, false)
+    attempt(() => {
+      if (!getWallMount(asset, frame, wallPoint, rear, free, true))
+        throw new Error('모델의 폭과 높이 및 기존 개구부와의 간격을 확인하세요.')
+    })
+  }
+
+  const placeMountedAsset = (asset: FacilityAsset, point: FloorPoint, free = false) => {
+    if (buildingLocked.value) return
+    attempt(() => {
+      assertCatalogPlacement(asset, map.document.units)
+      const roof = buildingView.value === 'ceiling' ? ceilingFrame.value : undefined
+      const wall = buildingView.value === 'wall' ? wallFrame.value : undefined
+      if (wall) {
+        if (!getWallMount(asset, wall, point, false, free, true))
+          throw new Error('모델의 폭과 높이 및 기존 개구부와의 간격을 확인하세요.')
+        return
+      }
+      const frame = roof
+      if (!frame) throw new Error('부착할 벽이나 천장을 먼저 선택하세요.')
+      const position = ceilingAttachmentPosition(frame, asset, point)
+      studio.place(
+        position.x,
+        position.y,
+        undefined,
+        {
+          z: position.z,
+          cutawayRole: 'independent',
+          attachedTo: frame.instance.id,
+          rotation: frame.instance.rotation,
+        },
+        { asset, mapRef: reference.value },
+      )
+      mountAsset.value = undefined
+      studio.message = `${asset.name} · ${frame.instance.name}에 연결했습니다.`
+    })
+  }
+
+  const placePendingMount = (point: FloorPoint, free = false) => {
+    if (mountAsset.value) placeMountedAsset(mountAsset.value, point, free)
+  }
+
+  /** 벽에서 떨어진 거리를 유지하며 벽면 좌표를 따라 연결 객체 이동 */
+  const moveWallObject = (id: string, delta: FloorPoint) => {
+    const frame = wallFrame.value
+    const instance = studio.document.instances.find((item) => item.id === id)
+    if (!frame || !instance || instance.attachedTo !== frame.instance.id || buildingLocked.value)
+      return
+
+    const ports = map.document.ports
+    const position = shiftWallObject(
+      frame.instance,
+      resolveFacilityInstance(instance, ports).position,
+      delta,
+    )
+    attempt(() => studio.applyPlacementPose(id, { position }, ports))
+  }
+
+  const moveCeilingFixture = (fixture: Pick<FacilityInstance, 'id' | 'rotation'> & FloorPoint) => {
+    const frame = ceilingFrame.value
+    const instance = studio.document.instances.find(({ id }) => id === fixture.id)
+    const asset = instance && assetById.value.get(instance.assetId)
+    if (
+      !frame ||
+      !instance ||
+      !asset ||
+      instance.attachedTo !== frame.instance.id ||
+      buildingLocked.value
+    )
+      return
+    const placed = resolveFacilityInstance(instance, map.document.ports)
+    const pose = ceilingFixturePose(frame, placed, asset, fixture)
+    attempt(() => studio.applyPlacementPose(instance.id, pose, map.document.ports))
+  }
+
+  /** 실측 지도를 확인하고 새 벽의 중심선 입력 시작 */
+  const beginWall = () =>
+    attempt(() => {
+      if (!isPractice() && map.document.units !== 'mm')
+        throw new Error('먼저 2D 맵의 실측 축척을 설정하세요.')
+      studio.selectedId = null
+      floorId.value = ''
+      wallStart.value = undefined
+      tool.value = 'wall'
+    })
+
+  watch(
+    () => studio.selectedIds,
+    () => {
+      chosenOpeningWall.value = undefined
+    },
+  )
+
+  return {
+    wallHostId,
+    ceilingHostId,
+    ceilingStart,
+    ceilingHeight,
+    mountAsset,
+    mountKind,
+    wallMountDimensions,
+    openDoorOnPlacement,
+    wallStart,
+    wallSize,
+    applyWallDoors,
+    attachOpening,
+    placeWallBetweenPoints,
+    wallMounts,
+    toggleLinkedDoor,
+    chosenOpeningWall,
+    openingWallTargets,
+    openingWall,
+    createMountedOpening,
+    wallFrame,
+    ceilingFrame,
+    ceilingFixtures,
+    openWall,
+    openCeiling,
+    markAsWall,
+    attachSelected,
+    startCeiling,
+    placeCeilingBetweenPoints,
+    addOpeningToWall,
+    focusWallOpening,
+    selectWallOpening,
+    toggleSelectedDoor,
+    selectWallObject,
+    cancelWallMount,
+    selectWallMountAsset,
+    getWallMount,
+    mountWallAtPointer,
+    placeMountedAsset,
+    placePendingMount,
+    moveWallObject,
+    moveCeilingFixture,
+    beginWall,
+    wallPreset,
+    ceilingPreset,
+  }
+}

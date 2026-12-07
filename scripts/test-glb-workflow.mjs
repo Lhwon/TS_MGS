@@ -45,6 +45,39 @@ try {
   page.on('dialog', (dialog) => void dialog.accept())
   await page.goto('http://127.0.0.1:5180/', { waitUntil: 'domcontentloaded', timeout: 60000 })
   await page.getByTestId('mode-facility').waitFor()
+
+  // 기존 양문의 중앙 고무 씰과 고정 문틀에 서로 다른 열림 행렬 적용 검증
+  const doubleDoor = await page.evaluate(async () => {
+    const { glbDoorOpenMatrix } = await import('/packages/map3d/glb.ts')
+    const code = await (await fetch('/packages/map3d/glb.ts')).text()
+    const THREE = await import(code.match(/import \* as THREE from "([^"]+)"/)[1])
+    const root = new THREE.Group()
+    root.userData.doorHanding = 'double'
+    const leaf = new THREE.Group()
+    const seal = new THREE.Mesh()
+    const jamb = new THREE.Mesh()
+    const pin = new THREE.Mesh()
+    const panel = new THREE.Mesh()
+    seal.name = 'Flexible_meeting_stile_weatherstrip'
+    leaf.name = 'Right_hinge_glazed_leaf'
+    pin.name = 'Heavy-duty_steel_hinge_knuckle'
+    pin.position.x = 0.9
+    root.add(jamb, seal, leaf)
+    leaf.add(pin, panel)
+    root.updateMatrixWorld(true)
+
+    const open = glbDoorOpenMatrix(seal)
+    return {
+      seamMovesWithPanel: open.equals(glbDoorOpenMatrix(panel)),
+      sealDisplacement: new THREE.Vector3().setFromMatrixPosition(open).length(),
+      closedSeal: seal.getWorldPosition(new THREE.Vector3()).toArray(),
+      jambStaysFixed: glbDoorOpenMatrix(jamb).equals(jamb.matrixWorld),
+    }
+  })
+  assert.ok(doubleDoor.seamMovesWithPanel && doubleDoor.sealDisplacement > 1)
+  assert.deepEqual(doubleDoor.closedSeal, [0, 0, 0])
+  assert.equal(doubleDoor.jambStaysFixed, true)
+
   await page.evaluate(async () => {
     const code = await (await fetch('/src/widgets/facility-studio/lib/FacilityScene.ts')).text()
     const url = code.match(/import \* as THREE from "([^"]+)"/)[1]
@@ -1194,7 +1227,9 @@ try {
 
   // 단축키로 붙여넣을 때 상대 배치와 회전을 유지하고 한 번의 편집 이력에 기록
   await selectFixtureGroup()
-  assert.ok(await page.getByTestId('direct-rotate').isHidden())
+  const rotationHandle = page.getByTestId('direct-rotate')
+  await rotationHandle.waitFor({ state: 'attached' })
+  await rotationHandle.waitFor({ state: 'hidden' })
   const groupBeforeCopy = await groupState()
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+v')

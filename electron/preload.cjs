@@ -75,6 +75,17 @@ contextBridge.exposeInMainWorld('desktop', {
   aiAnalyzeDrawing,
   aiReadCad,
   cancelAi,
+  glbTurn: (payload) => ipcRenderer.invoke('ai:glb-turn', payload),
+  glbRead: (id) => ipcRenderer.invoke('ai:glb-read', id),
+  glbSave: (id) => ipcRenderer.invoke('ai:glb-save', id),
+  blenderStatus: () => ipcRenderer.invoke('ai:blender-status'),
+  blenderSelect: () => ipcRenderer.invoke('ai:blender-select'),
+  blenderTest: () => ipcRenderer.invoke('ai:blender-test'),
+  onGlbProgress: (callback) => {
+    const listener = (_event, value) => callback(value)
+    ipcRenderer.on('ai:glb-progress', listener)
+    return () => ipcRenderer.removeListener('ai:glb-progress', listener)
+  },
   openMap,
   restoreMapProject,
   selectSaveProject,

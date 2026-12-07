@@ -18,7 +18,7 @@ import {
 } from '@/features/facility-editor/model/catalogLighting.ts'
 import { stageGlbModel } from '@/features/facility-editor/api/stageGlbModel.ts'
 import { fitModelToFloor } from '@/entities/facility/model/floorPlacement.ts'
-import { createGlbImportPreview } from '@/widgets/facility-studio/lib/glbImportPreview.ts'
+import { createGlbImportPreview } from '@/entities/facility/lib/glbImportPreview.ts'
 
 interface ModelImportOptions {
   studio: ReturnType<typeof useFacilityEditor>
@@ -30,6 +30,7 @@ interface ModelImportOptions {
   reference: Ref<FacilityDocument['mapRef']>
   isDark: () => boolean
   attempt: (action: () => void) => boolean
+  placementPoint: () => { x: number; y: number }
   onPlace: (id: string) => void
   onSuccess: () => void
 }
@@ -45,6 +46,7 @@ export const useFacilityModelImport = ({
   reference,
   isDark,
   attempt,
+  placementPoint,
   onPlace,
   onSuccess,
 }: ModelImportOptions) => {
@@ -54,6 +56,7 @@ export const useFacilityModelImport = ({
 
   // 바닥 파일 등록에서 선택한 영역의 대상 식별자 관리
   const glbFloorTarget = ref('')
+  let placeAfterRegistration = false
   const glbDraft = shallowRef<{
     file: File
     bytes: ArrayBuffer
@@ -122,6 +125,7 @@ export const useFacilityModelImport = ({
   /** 새 파일과 모델명을 지정하는 등록 팝업 초기화 */
   const openGlbImport = () => {
     glbFloorTarget.value = ''
+    placeAfterRegistration = false
     glbFile.value = undefined
     glbName.value = ''
     glbImportError.value = ''
@@ -170,6 +174,14 @@ export const useFacilityModelImport = ({
     openGlbImport()
     glbFloorTarget.value = floor.id
     glbCategory.value = 'interior'
+    selectGlbFile(file)
+  }
+
+  /** 승인 화면에서 생성한 미터 단위 모델 및 등록 후 배치 여부 설정 */
+  const importGeneratedModel = (file: File, place: boolean) => {
+    openGlbImport()
+    glbUnits.value = 'm'
+    placeAfterRegistration = place
     selectGlbFile(file)
   }
 
@@ -255,6 +267,10 @@ export const useFacilityModelImport = ({
         const instance = fitModelToFloor(asset, size, area)
         studio.addPlacements(asset, [instance], reference.value)
         onPlace(instance.id)
+      } else if (placeAfterRegistration) {
+        const { x, y } = placementPoint()
+        studio.place(x, y, undefined, undefined, { asset, mapRef: reference.value })
+        if (studio.selectedId) onPlace(studio.selectedId)
       } else studio.setAsset(asset, reference.value)
 
       onSuccess()
@@ -263,8 +279,11 @@ export const useFacilityModelImport = ({
       glbFile.value = undefined
       studio.message = glbFloorTarget.value
         ? '바닥 영역의 외곽 크기에 맞춰 GLB를 배치했습니다. 위치와 두께를 속성에서 조정하세요.'
-        : 'GLB 모델을 등록했습니다. 카탈로그에서 맵으로 끌어다 놓으세요.'
+        : placeAfterRegistration
+          ? 'GLB 모델을 등록하고 맵 중앙에 배치했습니다.'
+          : 'GLB 모델을 등록했습니다. 카탈로그에서 맵으로 끌어다 놓으세요.'
       glbFloorTarget.value = ''
+      placeAfterRegistration = false
     } catch (cause) {
       glbImportError.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -313,6 +332,7 @@ export const useFacilityModelImport = ({
     openGlbImport,
     openLightSettings,
     importFloorModel,
+    importGeneratedModel,
     handleGlbFile,
     registerGlb,
     saveLightSettings,

@@ -38,6 +38,13 @@ interface Window {
     }): Promise<import('@/entities/map/model/map.ts').DrawingVision>
     aiReadCad?(file: File): Promise<import('@/features/drawing-import/model/types.ts').CadDrawingSummary>
     cancelAi?(id: string): void
+    glbTurn?(input: import('@/features/ai-assistant/model/glbTypes.ts').GlbTurn): Promise<import('@/features/ai-assistant/model/glbTypes.ts').GlbResult | null>
+    glbRead?(id: string): Promise<import('@/features/ai-assistant/model/glbTypes.ts').GlbPreview>
+    glbSave?(id: string): Promise<boolean>
+    blenderStatus?(): Promise<import('@/features/ai-assistant/model/glbTypes.ts').BlenderStatus>
+    blenderSelect?(): Promise<import('@/features/ai-assistant/model/glbTypes.ts').BlenderStatus | null>
+    blenderTest?(): Promise<import('@/features/ai-assistant/model/glbTypes.ts').BlenderStatus>
+    onGlbProgress?(callback: (event: { id: string; state: import('@/features/ai-assistant/model/glbTypes.ts').GlbStep }) => void): () => void
     openMap(): Promise<{
       name: string
       content: string

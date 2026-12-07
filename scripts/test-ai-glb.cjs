@@ -1,0 +1,392 @@
+/**
+ * 파일명: test-ai-glb.cjs
+ * 설명: 실제 Blender 및 Three.js를 사용하는 범용 모델링과 작업 관리 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-12-07
+ */
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { tmpdir } = require('node:os')
+const { randomUUID } = require('node:crypto')
+const { runBlender } = require('../electron/ai/glb/blender.cjs')
+const { createGlbService } = require('../electron/ai/glb/service.cjs')
+const { validateSpecification } = require('../electron/ai/glb/specification.cjs')
+const { verifyGlb } = require('../electron/ai/glb/validation.cjs')
+
+const wood = {
+  id: 'wood',
+  color: '#926034',
+  metalness: 0,
+  roughness: 0.6,
+  opacity: 1,
+  finish: 'wood',
+}
+const metal = {
+  id: 'steel',
+  color: '#A0A9B4',
+  metalness: 0.8,
+  roughness: 0.35,
+  opacity: 1,
+  finish: 'brushed_metal',
+}
+const box = (id, dimensions, position, materialId = 'steel', modifiers) => ({
+  id,
+  type: 'box',
+  dimensions,
+  position,
+  materialId,
+  ...(modifiers ? { modifiers } : {}),
+})
+const array = (count, offset) => ({ type: 'array', count, offset })
+const cylinder = (id, dimensions, position, rotation = [0, 0, 0], modifiers) => ({
+  ...box(id, dimensions, position, 'steel', modifiers),
+  type: 'cylinder',
+  rotation,
+})
+const spec = (name, [width, depth, height], objects, materials = [metal]) => ({
+  schemaVersion: 1,
+  name,
+  description: name,
+  unit: 'meter',
+  coordinateSystem: 'Z_UP',
+  assumptions: [],
+  expectedDimensions: { width, depth, height },
+  materials,
+  objects,
+})
+
+const fixtures = [
+  spec(
+    '목재 파렛트',
+    [1.2, 1, 0.15],
+    [
+      box('plank', [1.2, 0.12, 0.028], [0, -0.44, 0.136], 'wood', [array(5, [0, 0.22, 0])]),
+      box('support', [0.1, 1, 0.122], [-0.55, 0, 0.061], 'wood', [array(3, [0.55, 0, 0])]),
+    ],
+    [wood],
+  ),
+  spec(
+    '철제 랙',
+    [1.8, 0.75, 3],
+    [
+      { id: 'frame', type: 'group' },
+      {
+        ...box('uprights', [0.08, 0.08, 3], [-0.86, -0.335, 1.5], 'steel', [
+          array(2, [1.72, 0, 0]),
+          array(2, [0, 0.67, 0]),
+        ]),
+        parentId: 'frame',
+      },
+      box('shelf', [1.64, 0.75, 0.05], [0, 0, 0.3], 'steel', [array(4, [0, 0, 0.72])]),
+    ],
+  ),
+  spec(
+    '롤러 컨베이어',
+    [5, 0.8, 0.9],
+    [
+      box('rail', [5, 0.06, 0.16], [0, -0.37, 0.82], 'steel', [array(2, [0, 0.74, 0])]),
+      cylinder('roller', [0.1, 0.1, 0.68], [-2.4, 0, 0.85], [90, 0, 0], [array(25, [0.2, 0, 0])]),
+      box('legs', [0.08, 0.08, 0.74], [-2.3, -0.35, 0.37], 'steel', [
+        array(3, [2.3, 0, 0]),
+        array(2, [0, 0.7, 0]),
+      ]),
+    ],
+  ),
+  spec(
+    '산업용 안전 펜스',
+    [2.1, 0.1, 2],
+    [
+      box('posts', [0.1, 0.1, 2], [-1, 0, 1], 'steel', [array(2, [2, 0, 0])]),
+      box('pickets', [0.025, 0.025, 1.8], [-0.912, 0, 1], 'steel', [array(20, [0.096, 0, 0])]),
+      box('rails', [2, 0.045, 0.05], [0, 0, 0.09], 'steel', [array(2, [0, 0, 1.82])]),
+    ],
+    [{ ...metal, color: '#F3C310' }],
+  ),
+  spec(
+    '산업용 작업대',
+    [1.5, 0.75, 0.9],
+    [
+      {
+        id: 'top',
+        type: 'extrude',
+        profile: [
+          [-0.75, -0.375],
+          [0.75, -0.375],
+          [0.75, 0.375],
+          [-0.75, 0.375],
+        ],
+        dimensions: [1.5, 0.75, 0.06],
+        position: [0, 0, 0.87],
+        materialId: 'wood',
+      },
+      box('legs', [0.07, 0.07, 0.84], [-0.68, -0.31, 0.42], 'steel', [
+        array(2, [1.36, 0, 0]),
+        array(2, [0, 0.62, 0]),
+      ]),
+      {
+        id: 'brace',
+        type: 'curve',
+        points: [
+          [-0.67, 0.31, 0.12],
+          [0.67, 0.31, 0.72],
+        ],
+        radius: 0.014,
+      },
+    ],
+    [wood, metal],
+  ),
+  spec(
+    '단순 AGV',
+    [1.2, 0.8, 0.33],
+    [
+      { ...cylinder('cutout', [0.08, 0.08, 0.2], [0, 0, 0.28]), helper: true },
+      box('body', [1.2, 0.8, 0.26], [0, 0, 0.2], 'steel', [
+        { type: 'boolean', target: 'cutout', operation: 'DIFFERENCE' },
+        { type: 'bevel', width: 0.025, segments: 2 },
+      ]),
+      cylinder(
+        'wheel',
+        [0.2, 0.2, 0.06],
+        [-0.42, -0.34, 0.1],
+        [90, 0, 0],
+        [array(2, [0.84, 0, 0])],
+      ),
+      cylinder(
+        'wheelBack',
+        [0.2, 0.2, 0.06],
+        [-0.42, 0.34, 0.1],
+        [90, 0, 0],
+        [array(2, [0.84, 0, 0])],
+      ),
+    ],
+  ),
+]
+
+/** 고정된 Ollama 응답으로 실제 Blender 및 Three.js 경계의 회귀 검사 */
+const run = async () => {
+  const userData = await fs.mkdtemp(path.join(tmpdir(), 'ts-mgs-ai-glb-test-'))
+  let payload = fixtures[0]
+  let action = 'create'
+  let invalid = 0
+  let vision = false
+  let sawImage = false
+  let observation = {
+    subject: '검증 대상',
+    parts: [{ name: '몸체', count: 1, cue: '단순 외곽' }],
+    hasOpenSpace: false,
+  }
+  const service = createGlbService({
+    userData,
+    defaultModel: 'test-model',
+    request: async (route, options) => {
+      if (route === '/api/show') return { capabilities: vision ? ['vision'] : ['completion'] }
+      const body = JSON.parse(options.body)
+      if (body.messages.some((message) => message.images?.length)) sawImage = true
+      const properties = body.format.properties
+      if (!properties.action && !properties.review && !properties.subject && invalid-- > 0)
+        return { done: true, message: { content: 'bad json' } }
+      const answer = properties.action
+        ? { action, request: '검증' }
+        : properties.review
+          ? { review: '형상 검토 완료' }
+          : properties.subject
+            ? observation
+            : payload
+      return { done: true, message: { content: JSON.stringify(answer) } }
+    },
+  })
+  const turn = (options = {}, callback = () => {}) =>
+    service.turn({ id: randomUUID(), prompt: '검증', ...options }, callback)
+  try {
+    assert.throws(() => validateSpecification({ ...fixtures[0], script: 'deny' }), /형식/)
+    assert.throws(
+      () => validateSpecification({ ...fixtures[0], objects: [{ id: 'unsafe', type: 'python' }] }),
+      /형식/,
+    )
+    const installed = process.env.TS_MGS_TEST_BLENDER
+      ? await service.configure(process.env.TS_MGS_TEST_BLENDER)
+      : await service.status()
+    assert.ok(installed.version, 'Blender 4.2+가 필요합니다. ' + installed.error)
+    await service.configure(installed.path)
+    assert.equal(
+      JSON.parse(await fs.readFile(path.join(userData, 'blender.json'), 'utf8')).path,
+      installed.path,
+    )
+    assert.equal((await service.test()).version, installed.version)
+    await assert.rejects(runBlender(path.join(userData, 'missing.exe'), ['--version']), /ENOENT/)
+    await assert.rejects(runBlender(installed.path, ['--background'], { timeout: 10 }), /시간/)
+    action = 'delegate'
+    assert.equal(await turn(), null)
+    action = 'create'
+    await assert.rejects(turn({ image: 'data:image/png;base64,YWJj' }), /Vision/)
+    await assert.rejects(service.read('../../other.glb'), /만료/)
+
+    invalid = 3
+    await assert.rejects(turn(), /JSON/)
+
+    // 기본 박스 치수가 누락되어도 원문의 전체 치수 보존
+    const boxWithoutDimensions = { id: 'box_body', type: 'box', materialId: 'wood' }
+    payload = {
+      ...spec('나무 상자', [0.6, 0.4, 0.3], [boxWithoutDimensions], [wood]),
+      expectedDimensions: {},
+    }
+    assert.throws(() => validateSpecification(payload), /objects\[0\]\.dimensions/)
+    const prompt = '가로 600mm, 깊이 400mm, 높이 300mm인 밝은 갈색 나무 상자를 GLB로 만들어 줘.'
+    const simpleBox = await turn({ prompt })
+    assert.deepEqual(service.file(simpleBox.id).spec.objects[0].dimensions, [0.6, 0.4, 0.3])
+    assert.deepEqual(
+      Object.values(simpleBox.dimensions).map((size) => Math.round(size * 1000)),
+      [600, 400, 300],
+    )
+    assert.ok(!simpleBox.warnings.some((warning) => warning.includes('허용 오차')))
+
+    // 여러 부품의 개별 치수에 전체 치수 대입 방지
+    payload = {
+      ...payload,
+      objects: [boxWithoutDimensions, { ...boxWithoutDimensions, id: 'lid' }],
+    }
+    await assert.rejects(turn({ prompt }), /objects\[0\]\.dimensions/)
+
+    // 상판의 가로와 깊이 및 두께를 유지하면서 평면 모서리 가공 검증
+    const roundedTop = {
+      ...box('top', [0.6, 0.4, 0.025], [0, 0, 0.0125], 'wood'),
+      cornerRadius: 0.018,
+    }
+    payload = spec('라운드 상판', [0.6, 0.4, 0.025], [roundedTop], [wood])
+    assert.throws(
+      () => validateSpecification({ ...payload, objects: [{ ...roundedTop, cornerRadius: 0.2 }] }),
+      /절반보다/,
+    )
+    const rounded = await turn()
+    assert.deepEqual(
+      Object.values(rounded.dimensions).map((size) => Math.round(size * 1000)),
+      [600, 400, 25],
+    )
+    assert.ok(rounded.polygons > 100)
+
+    invalid = 1
+    let first
+    for (const fixture of fixtures) {
+      payload = fixture
+      const stages = []
+      const result = await turn({}, ({ state }) => stages.push(state))
+      first ??= result
+      assert.ok(result.polygons > 0 && result.vertices > 0)
+      assert.deepEqual(
+        result.warnings.filter((warning) => warning.includes('허용 오차')),
+        [],
+      )
+      assert.ok(stages.includes('exporting') && stages.includes('validating'))
+      assert.ok((await service.read(result.id)).bytes.byteLength === result.bytes)
+      console.log(
+        result.name,
+        result.dimensions,
+        result.polygons,
+        result.iso ? '4면 미리보기' : '미리보기 생략',
+      )
+    }
+    const before = service.file(first.id).spec
+    action = 'revise'
+    payload = { materials: [{ ...wood, id: 'unused_gray', color: '#808080' }] }
+    await assert.rejects(turn({ previous: first.id }), /적용할 변경 사항/)
+    payload = { materials: [{ id: wood.id, color: '#808080' }] }
+    const revised = await turn({ previous: first.id })
+    const after = service.file(revised.id).spec
+    assert.equal(revised.previous, first.id)
+    assert.deepEqual(after.objects, before.objects)
+    assert.equal(after.materials[0].color, '#808080')
+    assert.equal(after.materials[0].roughness, before.materials[0].roughness)
+    assert.equal(before.materials[0].color, wood.color)
+    /** 내장 PBR 텍스처의 용도와 변경된 색상 리소스 확인 */
+    const glbMaterial = async (id) => {
+      const bytes = Buffer.from((await service.read(id)).bytes)
+      const jsonEnd = bytes.readUInt32LE(12) + 20
+      const gltf = JSON.parse(bytes.toString('utf8', 20, jsonEnd))
+      const material = gltf.materials[0]
+      const { baseColorTexture, metallicRoughnessTexture } = material.pbrMetallicRoughness
+      assert.ok(baseColorTexture && metallicRoughnessTexture && material.normalTexture)
+      assert.ok(gltf.images.every(({ mimeType, uri }) => mimeType === 'image/png' && !uri))
+      const image = gltf.images[gltf.textures[baseColorTexture.index].source]
+      const view = gltf.bufferViews[image.bufferView]
+      const start = jsonEnd + 8 + (view.byteOffset ?? 0)
+      return { bytes, start, color: bytes.subarray(start, start + view.byteLength) }
+    }
+    const originalMaterial = await glbMaterial(first.id)
+    assert.equal(originalMaterial.bytes.readUInt32BE(originalMaterial.start + 16), 256)
+    assert.notDeepEqual(originalMaterial.color, (await glbMaterial(revised.id)).color)
+
+    // 제한을 벗어난 내장 텍스처가 브라우저로 전달되기 전 차단
+    const oversizedTexture = path.join(userData, 'oversized-texture.glb')
+    originalMaterial.bytes.writeUInt32BE(4096, originalMaterial.start + 16)
+    await fs.writeFile(oversizedTexture, originalMaterial.bytes)
+    await assert.rejects(verifyGlb(oversizedTexture, before), /512픽셀/)
+
+    const cancelId = randomUUID()
+    action = 'create'
+    payload = fixtures[0]
+    await assert.rejects(
+      turn({ id: cancelId }, ({ state }) => {
+        if (state === 'exporting') service.cancel(cancelId)
+      }),
+      /취소/,
+    )
+    const reference = (await service.read(first.id)).images
+    if (reference.iso) {
+      assert.deepEqual(Object.keys(reference), ['iso', 'front', 'side', 'top'])
+      vision = true
+      const fromImage = await turn({ image: reference.iso })
+      assert.equal(fromImage.review, '형상 검토 완료')
+      assert.ok(sawImage)
+      assert.deepEqual(service.file(fromImage.id).spec.expectedDimensions, {})
+
+      // 이미지의 잘못 추정된 전체 치수보다 사용자 입력을 우선 적용
+      payload = { ...fixtures[0], expectedDimensions: { width: '1200mm' } }
+      const sizedImage = await turn({
+        image: reference.iso,
+        prompt: '사진의 파렛트 가로 1200mm로 생성해 줘.',
+      })
+      assert.deepEqual(service.file(sizedImage.id).spec.expectedDimensions, { width: 1.2 })
+
+      // 여러 지지부와 개구 공간을 가진 물체의 단일 박스 대체 차단
+      observation = {
+        subject: '개방형 테이블',
+        parts: [
+          { name: '상판', count: 1, cue: '얇은 수평 판' },
+          { name: '다리', count: 4, cue: '모서리의 수직 원통' },
+        ],
+        hasOpenSpace: true,
+      }
+      payload = spec('단일 박스', [1, 1, 1], [box('body', [1, 1, 1], [0, 0, 0])])
+      await assert.rejects(turn({ image: reference.iso }), /단일 박스/)
+
+      // 상판만 추가하고 관찰된 반복 지지대를 누락한 기본 형상 차단
+      payload = spec(
+        '지지대 누락',
+        [1, 1, 1],
+        [
+          box('top', [1, 1, 0.03], [0, 0, 0.985]),
+          box('leg', [0.03, 0.03, 0.97], [0.4, 0.4, 0.485]),
+        ],
+      )
+      await assert.rejects(turn({ image: reference.iso }), /반복 부품 4개/)
+
+      // 사진에서 부품을 같은 위치의 동일한 박스로 생성한 설계 차단
+      payload = spec(
+        '중복 패널',
+        [1, 1, 1],
+        [box('cover', [1, 1, 1], [0, 0, 0]), box('display', [1, 1, 1], [0, 0, 0])],
+      )
+      await assert.rejects(turn({ image: reference.iso }), /occupy the same volume/)
+    }
+    console.log('구조화 요청 분기, JSON 재시도, 실행 실패·시간 제한·취소, 변경 보존 통과')
+  } finally {
+    await service.dispose()
+    await fs.rm(userData, { recursive: true, force: true })
+  }
+}
+
+run().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

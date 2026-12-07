@@ -762,6 +762,6 @@ For uncertain or occluded connections leave gaps and explain uncertainty. In ove
   }
 }
 module.exports = {
-  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing,
+  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing, requestJson, defaultModel: MODEL,
   aiAddress, normalizeAiAddress, setAiAddress,
 }

@@ -1,7 +1,7 @@
 <!--
-   ● 파일명: Contents.vue
-   ● 설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
-   ● 작성자: 이희원
+  ● 파일명: Contents.vue
+  ● 설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
+  ● 작성자: 이희원
   ● 작성일자: 2026-11-18
 -->
 <script setup lang="ts">
@@ -15,6 +15,7 @@ import {
   onMounted,
   reactive,
   ref,
+  shallowRef,
   watch,
 } from 'vue'
 
@@ -77,6 +78,7 @@ let projectSceneLoading: Promise<void> | undefined
 // 작업 화면 및 단축키 도움말에 접근하기 위한 템플릿 참조
 const mapWorkspace = ref<InstanceType<typeof MgsWorkspace>>()
 const facilityWorkspace = ref<InstanceType<typeof FacilityStudio>>()
+const pendingGlb = shallowRef<{ file: File; place: boolean; token?: string; revision: number }>()
 const canvas = ref<InstanceType<typeof MapViewport>>()
 const helpOpen = ref(false)
 
@@ -154,6 +156,13 @@ const openFacility = () => {
   }
 
   mode.value = 'facility'
+}
+
+/** 생성 파일을 프로젝트의 기존 카탈로그 승인 화면으로 전달 */
+const importGeneratedGlb = (file: File, place: boolean) => {
+  if (editor.readOnly || editor.document.units === 'px') return
+  pendingGlb.value = { file, place, token: editor.projectToken, revision: editor.mapRevision }
+  openFacility()
 }
 
 /**
@@ -681,6 +690,22 @@ watch(
 // 작업 모드 또는 지도 프로젝트가 변경되면 3D 설계의 자동 로딩 조건 확인
 watch(() => [mode.value, editor.projectToken, editor.mapRevision], loadProjectScene)
 
+watch(
+  () => [pendingGlb.value, facilityWorkspace.value, facility.busy, mode.value, editor.projectToken, editor.mapRevision],
+  () => {
+    const pending = pendingGlb.value
+    if (!pending) return
+    if (pending.token !== editor.projectToken || pending.revision !== editor.mapRevision || mode.value !== 'facility') {
+      pendingGlb.value = undefined
+      return
+    }
+    if (!facilityWorkspace.value || facility.busy) return
+    facilityWorkspace.value.importGeneratedModel(pending.file, pending.place)
+    pendingGlb.value = undefined
+  },
+  { flush: 'post' },
+)
+
 // 에이전트 명령 등록 및 컴포넌트 해제 시 사용할 등록 해제 함수 보관
 const unregisterCommands = registerAppCommands(createAppCommands)
 
@@ -750,6 +775,7 @@ onBeforeUnmount(() => {
     v-model="assistantOpen"
     :busy="files.busy.value || facility.busy || modelDraftDirty"
     @generated="showGeneratedMap"
+    @import-glb="importGeneratedGlb"
     @focus="focusDrawingObject"
   />
 

@@ -1,0 +1,121 @@
+/**
+ * 파일명: blender.cjs
+ * 설명: Blender 설치 탐색, 버전 확인 및 제한된 백그라운드 실행
+ * 작성자: 이희원
+ * 작성일자: 2026-12-07
+ */
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { spawn } = require('node:child_process')
+
+/** 표준 출력의 마지막 구간을 보관하고 취소와 시간 초과 시 프로세스 트리 종료 */
+const runBlender = (executable, args, { signal, timeout = 120000, cwd, progress } = {}) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(Error('Blender 작업을 취소했습니다.'))
+    const windows = process.platform === 'win32'
+    const child = spawn(executable, args, {
+      cwd,
+      windowsHide: true,
+      shell: false,
+      detached: !windows,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: '' },
+    })
+    let log = ''
+    let pending = ''
+    let failure
+    let timer
+    const stop = (reason) => {
+      if (failure) return
+      failure = new Error(reason)
+      if (!child.pid) return
+      if (windows && process.env.SystemRoot) {
+        const killer = spawn(
+          path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
+          ['/PID', String(child.pid), '/T', '/F'],
+          { windowsHide: true, stdio: 'ignore', shell: false },
+        )
+        killer.on('error', () => child.kill('SIGKILL'))
+        killer.on('exit', (code) => {
+          if (code && child.exitCode === null) child.kill('SIGKILL')
+        })
+      } else {
+        try {
+          process.kill(windows ? child.pid : -child.pid, 'SIGKILL')
+        } catch {
+          child.kill('SIGKILL')
+        }
+      }
+    }
+    const cancel = () => stop('Blender 작업을 취소했습니다.')
+    const append = (chunk) => {
+      log = (log + chunk).slice(-18000)
+    }
+    child.stderr.setEncoding('utf8').on('data', append)
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      append(chunk)
+      const lines = (pending + chunk).split('\n')
+      pending = (lines.pop() ?? '').slice(-2000)
+      for (const line of lines) {
+        const match = /^TS_MGS_GLB (exporting|validating|previewing)\s*$/.exec(line)
+        if (match) progress?.(match[1])
+      }
+    })
+    child.once('error', (error) => {
+      failure ??= error
+    })
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+      if (failure || code !== 0) {
+        const error = failure ?? Error('Blender 실행에 실패했습니다 (' + code + ').')
+        error.log = log
+        reject(error)
+      } else resolve(log)
+    })
+    timer = setTimeout(() => stop('Blender 실행 제한 시간이 초과되었습니다.'), timeout)
+    signal?.addEventListener('abort', cancel, { once: true })
+    if (signal?.aborted) cancel()
+  })
+
+/** PATH와 설치 디렉터리의 Blender 후보 검색 */
+const discover = async () => {
+  const windows = process.platform === 'win32'
+  const name = windows ? 'blender.exe' : 'blender'
+  const candidates = (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .filter((entry) => path.isAbsolute(entry))
+    .map((entry) => path.join(entry, name))
+  for (const root of new Set(
+    [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean),
+  )) {
+    const vendor = path.join(root, 'Blender Foundation')
+    const directories = await fs.readdir(vendor, { withFileTypes: true }).catch(() => [])
+    for (const entry of directories
+      .filter((item) => item.isDirectory())
+      .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })))
+      candidates.push(path.join(vendor, entry.name, name))
+  }
+  if (process.platform === 'darwin')
+    candidates.push('/Applications/Blender.app/Contents/MacOS/Blender')
+  for (const file of candidates) if ((await fs.stat(file).catch(() => null))?.isFile()) return file
+  return null
+}
+
+/** 사용자가 선택한 실행 파일과 지원 버전 확인 */
+const probe = async (executable, signal) => {
+  if (
+    !executable ||
+    !path.isAbsolute(executable) ||
+    !/^blender(?:\.exe)?$/i.test(path.basename(executable)) ||
+    !(await fs.stat(executable)).isFile()
+  )
+    throw new Error('Blender 실행 파일을 선택하세요.')
+  const output = await runBlender(executable, ['--version'], { signal, timeout: 10000 })
+  const match = /^Blender (\d+)\.(\d+)(?:\.(\d+))?/m.exec(output)
+  if (!match || Number(match[1]) < 4 || (Number(match[1]) === 4 && Number(match[2]) < 2))
+    throw new Error('Blender 4.2 이상이 필요합니다.')
+  return { path: executable, version: match[0].slice(8) }
+}
+
+module.exports = { runBlender, discover, probe }

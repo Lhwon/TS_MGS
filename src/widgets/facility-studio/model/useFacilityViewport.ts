@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from 'vue'
+import { onBeforeUnmount, onMounted, watch, type ShallowRef, type Ref } from 'vue'
 import { createFacilityScene } from '@/widgets/facility-studio/lib/FacilityScene.ts'
 
 type Scene = ReturnType<typeof createFacilityScene>
@@ -27,8 +27,7 @@ interface ViewportState {
 }
 
 /** 설계와 지도 상태의 변경을 렌더러로 전달하고 화면 수명과 GPU 자원 정리 연동 */
-export const useFacilityViewport = (state: ViewportState) => {
-  const scene = shallowRef<Scene>()
+export const useFacilityViewport = (state: ViewportState, scene: ShallowRef<Scene | undefined>) => {
   const report = (cause: unknown) =>
     state.reportError(cause instanceof Error ? cause.message : String(cause))
 
@@ -71,7 +70,11 @@ export const useFacilityViewport = (state: ViewportState) => {
     }
   })
   watch(
-    state.map,
+    () => {
+      // 문서와 테마 참조 및 화면 표시 플래그만 관찰해 전체 도면 순회 생략
+      const [map, theme, layers] = state.map()
+      return [map, theme, layers && { ...layers }] satisfies MapInput
+    },
     (value) => {
       try {
         scene.value?.setMap(...value)
@@ -79,7 +82,6 @@ export const useFacilityViewport = (state: ViewportState) => {
         report(cause)
       }
     },
-    { deep: true },
   )
   watch(state.activeTool, () => scene.value?.setTool(state.sceneTool.value))
   watch(state.mountAsset, (value) => scene.value?.setMountAsset(value))

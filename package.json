@@ -11,12 +11,15 @@
     "check:fsd": "node scripts/check-fsd.mjs",
     "typecheck": "npm run check:fsd && vue-tsc --noEmit",
     "build": "npm run typecheck && vite build",
+    "electron:pack": "npm run build && electron-builder --dir",
+    "electron:dist": "npm run build && electron-builder --win nsis",
     "start": "electron .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:map3d": "node scripts/test-map3d.cjs && node scripts/test-wip-racks.cjs && node scripts/test-scene-project.cjs && node scripts/test-handling-models.cjs && node scripts/test-cargo-standard.cjs && node scripts/test-light-angles.cjs",
     "test:handling": "node scripts/test-handling-workflow.mjs",
-    "test:glb": "node scripts/test-glb-workflow.mjs"
+    "test:glb": "node scripts/test-glb-workflow.mjs",
+    "test:ai-glb": "node scripts/test-ai-glb.cjs"
   },
   "dependencies": {
     "@bem/map3d": "file:packages/map3d",
@@ -31,11 +34,47 @@
     "@types/three": "~0.186.0",
     "@vitejs/plugin-vue": "^6.0.10",
     "electron": "~44.9.1",
+    "electron-builder": "26.17.0",
     "prettier": "^3.9.10",
     "sass": "^1.105.2",
     "typescript": "~5.9.3",
     "vite": "^8.3.4",
     "vite-plugin-vue-devtools": "^8.2.1",
     "vue-tsc": "^3.3.13"
+  },
+  "build": {
+    "appId": "com.ts-mgs.studio",
+    "productName": "TS_MGS",
+    "directories": {
+      "output": "artifacts/electron"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "packages/map3d/**",
+      "agent-knowledge/**",
+      "!**/__pycache__/**"
+    ],
+    "asarUnpack": [
+      "electron/ai/glb/scripts/*.py"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/three",
+        "to": "glb-three",
+        "filter": [
+          "LICENSE",
+          "package.json",
+          "build/three.module.js",
+          "build/three.core.js",
+          "examples/jsm/loaders/GLTFLoader.js",
+          "examples/jsm/utils/BufferGeometryUtils.js",
+          "examples/jsm/utils/SkeletonUtils.js"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    }
   }
 }

@@ -166,7 +166,17 @@ const findDoorHinge = (part: THREE.Mesh): DoorHinge | undefined => {
   }
 
   // 메타데이터 작성 이전에 저장된 모델은 문짝과 경첩 부품의 계층으로 호환
-  const leaf = part.parent
+  const parent = part.parent
+  const meetingSeal =
+    parent?.userData.doorHanding === 'double' &&
+    /^Flexible_meeting_stile_weatherstrip(?:_\d+)?$/i.test(part.name)
+
+  // 양쪽 문짝 사이의 고무 씰이 문틀 하위에 저장된 기존 모델은 우측 문짝에 연결
+  const leaf = meetingSeal
+    ? parent.children.find(({ name }) =>
+        /^Right_hinge_(?:painted_fire_door_leaf|glazed_leaf)/i.test(name),
+      )
+    : parent
   if (!leaf) return
 
   const pushBarDoor = /^(?:Left|Right)_hinge_painted_fire_door_leaf/i.test(leaf.name)

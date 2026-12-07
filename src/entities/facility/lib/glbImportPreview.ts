@@ -1,5 +1,5 @@
 /**
- ● 파일명: glbImportPreview.ts
+  ● 파일명: glbImportPreview.ts
   ● 설명: 등록할 GLB 모델을 팝업에서 회전하고 확대하는 미리보기 렌더러
   ● 작성자: 이희원
   ● 작성일자: 2026-11-24
@@ -10,7 +10,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { Point3 } from '@bem/map3d'
 
 /** 팝업 크기에 맞춰 GLB의 실제 비율과 표면 재질을 렌더링하는 독립 뷰 생성 */
-export const createGlbImportPreview = (host: HTMLElement, model: THREE.Group, dark: boolean) => {
+export const createGlbImportPreview = (
+  host: HTMLElement,
+  model: THREE.Group,
+  dark: boolean,
+  interactive = false,
+) => {
   const renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.03
@@ -40,16 +45,32 @@ export const createGlbImportPreview = (host: HTMLElement, model: THREE.Group, da
   const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 50)
   camera.up.set(0, 0, 1)
   const controls = new OrbitControls(camera, renderer.domElement)
-  controls.enablePan = false
+  controls.enablePan = interactive
   controls.minDistance = 0.18
   controls.maxDistance = 20
 
   const render = () => renderer.render(scene, camera)
+  const grid = new THREE.GridHelper(3, 12)
+  grid.rotateX(Math.PI / 2)
+  const axes = new THREE.AxesHelper(0.75)
+  grid.visible = false
+  axes.visible = false
+  if (interactive) scene.add(grid, axes)
+
+  /** 사용자 요청에 따라 바닥 격자 또는 좌표축 전환 */
+  const toggle = (guide: 'grid' | 'axes') => {
+    const helper = guide === 'grid' ? grid : axes
+    helper.visible = !helper.visible
+    render()
+  }
+
   /** 모델 전체가 들어오도록 미리보기 시점 복원 */
   const reset = () => {
-    const distance = sphere.radius * 3.9 / Math.min(1, camera.aspect)
+    const distance = (sphere.radius * 3.9) / Math.min(1, camera.aspect)
     controls.target.copy(sphere.center)
-    camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, -1.4, 0.75).normalize(), distance)
+    camera.position
+      .copy(sphere.center)
+      .addScaledVector(new THREE.Vector3(1, -1.4, 0.75).normalize(), distance)
     controls.update()
     render()
   }
@@ -76,9 +97,11 @@ export const createGlbImportPreview = (host: HTMLElement, model: THREE.Group, da
     controls.dispose()
     model.removeFromParent()
     environment.dispose()
+    grid.dispose()
+    axes.dispose()
     renderer.dispose()
     renderer.domElement.remove()
     renderer.forceContextLoss()
   }
-  return { reset, dispose }
+  return { reset, toggle, dispose }
 }

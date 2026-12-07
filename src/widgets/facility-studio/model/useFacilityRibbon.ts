@@ -1,0 +1,372 @@
+/**
+ * 파일명: useFacilityRibbon.ts
+ * 설명: 리본과 빠른 실행의 상태 및 타입별 편집 동작 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-12-07
+ */
+import { computed, type Ref } from 'vue'
+import {
+  quickSceneCommands,
+  type FacilityMenu,
+} from '@/features/facility-editor/model/facilityMenu.ts'
+import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
+import { facilityLight, type FacilityAsset } from '@bem/map3d'
+import type { Layers } from '@/entities/map/model/view.ts'
+import type { useFacilityPose } from '@/widgets/facility-studio/model/useFacilityPose.ts'
+import type { useFacilityModelImport } from '@/widgets/facility-studio/model/useFacilityModelImport.ts'
+import type {
+  FacilityTool,
+  FacilityScene,
+  FacilityMode,
+  FacilityBuildingView,
+  FacilityEditor,
+  FacilityMapEditor,
+} from './facilityWorkspaceTypes.ts'
+import type { useFacilityFloorTools } from './useFacilityFloorTools.ts'
+import type { useFacilityCatalog } from './useFacilityCatalog.ts'
+import type { useFacilityBuilding } from './useFacilityBuilding.ts'
+
+type BuildingState = ReturnType<typeof useFacilityBuilding>
+type FloorState = ReturnType<typeof useFacilityFloorTools>
+type CatalogState = ReturnType<typeof useFacilityCatalog>
+type RibbonContext = Pick<
+  BuildingState,
+  'wallStart' | 'ceilingStart' | 'wallFrame' | 'ceilingFrame' | 'startCeiling'
+> &
+  Pick<FloorState, 'floorDraft' | 'paintPoints' | 'startFloor' | 'togglePaintTool'> &
+  Pick<
+    CatalogState,
+    'catalogOpen' | 'catalogCategory' | 'openCatalog' | 'openDesigner' | 'placeCenter'
+  > & {
+    studio: FacilityEditor
+    map: FacilityMapEditor
+    scene: Ref<FacilityScene | undefined>
+    menu: Ref<FacilityMenu>
+    workspace: Ref<FacilityMode>
+    buildingView: Ref<FacilityBuildingView>
+    sitePreview: Ref<boolean>
+    tool: Ref<FacilityTool>
+    showScene: Ref<boolean>
+    showGrid: Ref<boolean>
+    setLayer: (key: keyof Layers, visible: boolean) => void
+    startSiteTool: (mode: 'door' | 'window' | 'measure') => void
+    tutorialRestoring: Ref<boolean>
+    tutorialChooser: Ref<boolean>
+    hasSceneContent: Ref<boolean>
+    toggleSitePreview: () => void
+    mounting: Ref<boolean>
+    placementLight: Ref<ReturnType<typeof facilityLight>>
+    selectedLight: ReturnType<typeof useFacilityPose>['selectedLight']
+    selectedModel: Ref<FacilityAsset | undefined>
+    openLightSettings: ReturnType<typeof useFacilityModelImport>['openLightSettings']
+    buildingLocked: Ref<boolean>
+    startWallMount: () => void
+    showCeilingInStructure: Ref<boolean>
+    runBuildingTool: (action: () => void) => void
+    switchBuildingView: (view: FacilityBuildingView) => void
+    switchWorkspace: (value: FacilityMode) => void
+    startWall: () => boolean
+    layoutOpen: Ref<boolean>
+  }
+
+/** 리본과 빠른 실행의 상태 및 타입별 편집 동작 구성 */
+export const useFacilityRibbon = ({
+  studio,
+  map,
+  menu,
+  workspace,
+  buildingView,
+  sitePreview,
+  tool,
+  showScene,
+  showGrid,
+  setLayer,
+  startSiteTool,
+  tutorialRestoring,
+  tutorialChooser,
+  floorDraft,
+  paintPoints,
+  wallStart,
+  ceilingStart,
+  hasSceneContent,
+  toggleSitePreview,
+  catalogOpen,
+  catalogCategory,
+  mounting,
+  wallFrame,
+  ceilingFrame,
+  openCatalog,
+  openDesigner,
+  placementLight,
+  selectedLight,
+  selectedModel,
+  openLightSettings,
+  buildingLocked,
+  startWallMount,
+  showCeilingInStructure,
+  runBuildingTool,
+  switchBuildingView,
+  switchWorkspace,
+  startWall,
+  startFloor,
+  togglePaintTool,
+  startCeiling,
+  layoutOpen,
+  placeCenter,
+  scene,
+}: RibbonContext) => {
+  /** 리본과 빠른 실행 영역에 연결하는 공통 명령 구성 */
+  const quickCommandState = computed(() => {
+    const disabled = !showScene.value || sitePreview.value
+    return {
+      'scene.tool-select': {
+        active: tool.value === 'select',
+        disabled,
+        run: () => {
+          tool.value = 'select'
+        },
+      },
+      'scene.scene-undo': { disabled: !studio.past.length, run: studio.undo },
+      'scene.scene-redo': { disabled: !studio.future.length, run: studio.redo },
+      'scene.measure-tool': {
+        active: tool.value === 'measure',
+        disabled,
+        run: () => (tool.value === 'measure' ? (tool.value = 'select') : startSiteTool('measure')),
+      },
+      'scene.scene-fit': { disabled, run: () => scene.value?.fit() },
+      'scene.scene-top': { disabled, run: () => scene.value?.fit(true) },
+      'scene.facility-grid-toggle': {
+        active: showGrid.value,
+        disabled,
+        run: () => setLayer('grid', !showGrid.value),
+      },
+    } satisfies Record<(typeof quickSceneCommands)[number]['id'], RibbonAction>
+  })
+
+  const quickActions = computed(() =>
+    quickSceneCommands.map((command) => ({
+      ...command,
+      active: undefined,
+      ...quickCommandState.value[command.id],
+    })),
+  )
+
+  const openScene = () => studio.open()
+
+  const saveScene = () => studio.save(map.projectToken)
+
+  const exportScene = () => studio.exportRuntime(map.document.ports, map.projectToken)
+
+  const focusSelection = () => scene.value?.focusSelected()
+
+  const ribbonTitle = computed(() => ({
+    projectName: map.document.name,
+    sceneFile: studio.filename,
+    sceneDirty: studio.dirty,
+    mapFile: map.sourceName,
+    mapDirty: map.dirty,
+    mapReadOnly: map.readOnly,
+  }))
+
+  /** 현재 도구와 선택 상태를 리본 표시 조건 및 사용자 동작에 연결 */
+  const ribbonActions = computed(() => {
+    const facilityTools = menu.value === 'Facility' && workspace.value === 'equipment'
+    const lighting = menu.value === 'Lighting'
+    const inPreview = sitePreview.value
+    const locked = studio.busy || inPreview
+    const structure = buildingView.value === 'structure'
+    const wall = buildingView.value === 'wall'
+    const canMount = buildingView.value !== 'ceiling'
+    const frame = wall ? wallFrame.value : ceilingFrame.value
+    const catalogActive = catalogOpen.value && (!lighting || catalogCategory.value === 'lighting')
+    return {
+      ...quickCommandState.value,
+      'scene.tutorial': {
+        disabled:
+          studio.busy ||
+          tutorialRestoring.value ||
+          !!floorDraft.value ||
+          !!paintPoints.value.length ||
+          !!wallStart.value ||
+          !!ceilingStart.value,
+        run: () => {
+          tutorialChooser.value = true
+        },
+      },
+      'scene.project-open': { disabled: studio.busy, run: openScene },
+      'scene.project-open-folder': {
+        visible: !window.desktop,
+        disabled: studio.busy,
+        run: studio.openFolder,
+      },
+      'scene.project-save': {
+        disabled: studio.busy || (!hasSceneContent.value && !studio.dirty),
+        run: saveScene,
+      },
+      'scene.export': { disabled: studio.busy || !hasSceneContent.value, run: exportScene },
+      'scene.preview': {
+        active: inPreview,
+        label: inPreview ? '편집으로 돌아가기' : undefined,
+        run: toggleSitePreview,
+      },
+      'scene.focus-selection': {
+        disabled: !studio.selectedIds.length || !showScene.value || inPreview,
+        run: focusSelection,
+      },
+      'scene.duplicate': { disabled: !studio.selected || inPreview, run: () => studio.duplicate() },
+      'scene.remove': { disabled: !studio.selected || inPreview, run: studio.remove },
+      'scene.catalog': {
+        visible: !mounting.value || !!frame,
+        disabled: locked,
+        active: catalogActive,
+        label: lighting ? '조명 모델 선택' : undefined,
+        run: () =>
+          catalogActive
+            ? (catalogOpen.value = false)
+            : openCatalog(lighting ? 'lighting' : undefined),
+      },
+      'scene.designer': { visible: facilityTools, disabled: locked, run: () => openDesigner() },
+      'scene.model-edit': {
+        visible: facilityTools,
+        disabled: !studio.asset || !!studio.asset.glb || locked,
+        run: () => openDesigner(studio.asset ?? null),
+      },
+      'scene.tool-place': {
+        visible: facilityTools,
+        disabled: !studio.asset || inPreview,
+        active: tool.value === 'place',
+        run: () => {
+          tool.value = 'place'
+        },
+      },
+      'scene.tool-port': {
+        visible: facilityTools,
+        disabled: !studio.asset || inPreview,
+        active: tool.value === 'port',
+        run: () => {
+          tool.value = 'port'
+        },
+      },
+      'scene.place-center': {
+        visible: facilityTools,
+        disabled: !studio.asset || inPreview,
+        run: placeCenter,
+      },
+      'scene.light-place': {
+        visible: showScene.value,
+        disabled: !placementLight.value || inPreview,
+        active: !!placementLight.value && tool.value === 'place',
+        run: () => {
+          tool.value = 'place'
+        },
+      },
+      'scene.light-edit': {
+        disabled: (!selectedLight.value && !placementLight.value) || inPreview,
+        run: () => {
+          const asset = selectedLight.value ? selectedModel.value : studio.asset
+          if (asset) openLightSettings(asset)
+        },
+      },
+      'scene.wall-mount-tool': {
+        visible: canMount,
+        disabled: buildingLocked.value || inPreview,
+        active: tool.value === 'mount',
+        run: startWallMount,
+      },
+      'scene.ceiling-display': {
+        visible: workspace.value === 'building' && structure,
+        disabled: inPreview,
+        active: showCeilingInStructure.value,
+        run: () => {
+          showCeilingInStructure.value = !showCeilingInStructure.value
+        },
+      },
+      'scene.building-view.structure': {
+        disabled: inPreview,
+        active: structure,
+        run: () => runBuildingTool(() => switchBuildingView('structure')),
+      },
+      'scene.building-view.wall': {
+        disabled: inPreview,
+        active: wall,
+        run: () => runBuildingTool(() => switchBuildingView('wall')),
+      },
+      'scene.building-view.ceiling': {
+        disabled: inPreview,
+        active: !canMount,
+        run: () => runBuildingTool(() => switchBuildingView('ceiling')),
+      },
+      'scene.interior-wall': {
+        visible: structure,
+        disabled: buildingLocked.value || inPreview,
+        active: tool.value === 'wall',
+        run: () =>
+          runBuildingTool(() => (tool.value === 'wall' ? (tool.value = 'select') : startWall())),
+      },
+      'scene.floor-rectangle': {
+        visible: structure,
+        disabled: locked,
+        active: tool.value === 'floor' && floorDraft.value?.shape === 'rectangle',
+        run: () => runBuildingTool(() => startFloor('rectangle')),
+      },
+      'scene.floor-marking': {
+        visible: structure,
+        disabled: locked,
+        active: tool.value === 'paint',
+        run: () => runBuildingTool(togglePaintTool),
+      },
+      'scene.floor-polygon': {
+        visible: structure,
+        disabled: locked,
+        active: tool.value === 'floor' && floorDraft.value?.shape === 'polygon',
+        run: () => runBuildingTool(() => startFloor('polygon')),
+      },
+      'scene.place-ceiling': {
+        visible: structure,
+        disabled: buildingLocked.value || inPreview,
+        active: tool.value === 'ceiling',
+        run: () => runBuildingTool(startCeiling),
+      },
+      'scene.interior-layout': {
+        visible: structure,
+        disabled: inPreview,
+        active: layoutOpen.value,
+        label: map.document.layout ? '도면 설정' : undefined,
+        run: () =>
+          runBuildingTool(() => {
+            layoutOpen.value = !layoutOpen.value
+          }),
+      },
+      'scene.interior-door': {
+        visible: canMount,
+        disabled: inPreview || buildingLocked.value || (wall && !wallFrame.value),
+        active: tool.value === 'door',
+        run: () => runBuildingTool(() => startSiteTool('door')),
+      },
+      'scene.interior-window': {
+        visible: canMount,
+        disabled: inPreview || buildingLocked.value || (wall && !wallFrame.value),
+        active: tool.value === 'window',
+        run: () => runBuildingTool(() => startSiteTool('window')),
+      },
+      'scene.workspace.building': {
+        visible: workspace.value !== 'building',
+        run: () => switchWorkspace('building'),
+      },
+      'scene.workspace.equipment': {
+        visible: workspace.value !== 'equipment',
+        run: () => switchWorkspace('equipment'),
+      },
+    } satisfies Record<string, RibbonAction>
+  })
+
+  return {
+    quickActions,
+    openScene,
+    saveScene,
+    exportScene,
+    focusSelection,
+    ribbonTitle,
+    ribbonActions,
+  }
+}

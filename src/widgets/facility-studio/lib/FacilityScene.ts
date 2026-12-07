@@ -116,7 +116,6 @@ export const createFacilityScene = (
   fixtureShadow.castShadow = true
   fixtureShadow.shadow.mapSize.set(2048, 2048)
   fixtureShadow.shadow.bias = -0.00008
-  fixtureShadow.shadow.radius = 3
   for (const source of [sky, fixtureShadow]) source.layers.enable(2)
   scene.add(sky, fixtureShadow, fixtureShadow.target)
   const fixtures = createFacilityLights()
@@ -1384,7 +1383,8 @@ export const createFacilityScene = (
     siteFloor.scale.set(floorExtent, floorExtent, 1)
     light.position.copy(center).add(new THREE.Vector3(-1, -0.72, 1.35).multiplyScalar(extent))
     light.target.position.copy(center)
-    light.shadow.normalBias = Math.max(0.002, (extent / 2048) * 0.08)
+    // 그림자 맵의 한 픽셀에 해당하는 거리만큼 표면을 보정해 자체 그림자 줄무늬 억제
+    light.shadow.normalBias = (extent * 2) / light.shadow.mapSize.x
     Object.assign(light.shadow.camera, {
       left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: extent * 6,
     })

@@ -121,7 +121,7 @@ try {
   await canvas.click({ button: 'right', position: { x: box.width / 4, y: box.height / 4 } })
   await page.getByTestId('context-add').click()
   await page.getByTestId('add-x').fill('2500')
-  await page.getByLabel('Y (mm)', { exact: true }).fill('1200')
+  await page.getByLabel(/^Y\s*\(\s*mm\s*\)$/).fill('1200')
   await page.getByLabel('Connected Node').selectOption({ label: '없음' })
   await page.getByTestId('confirm-add').click()
   const uiCreated = await readMap()
@@ -169,6 +169,7 @@ try {
     editor.objectEditor = 'ports'
     editor.objectEditorTarget = { id: 'P1' }
   })
+  await page.getByRole('dialog').getByRole('tab', { name: '형상', exact: true }).click()
   await page.getByLabel('X 좌표 mm', { exact: true }).fill('1750')
   await page.getByTestId('object-apply').click()
   const uiPort = await readMap()

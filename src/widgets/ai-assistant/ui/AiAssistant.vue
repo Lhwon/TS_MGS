@@ -5,10 +5,14 @@
   ● 작성일자: 2026-11-17
 -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   mdiAttachment,
-  mdiSend,
+  mdiArrowUp,
+  mdiPlus,
+  mdiContentCopy,
+  mdiCheck,
+  mdiChevronDown,
   mdiStop,
   mdiClose,
   mdiChatPlusOutline,
@@ -21,6 +25,9 @@ import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { checkAssistant, type AssistantModel, type AssistantStatus } from '@/features/ai-assistant/model/transport.ts'
 import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
+import GlbResultCard from '@/features/ai-assistant/ui/GlbResultCard.vue'
+import { glbError, requestGlbTurn } from '@/features/ai-assistant/api/glbApi.ts'
+import type { GlbResult, GlbStep } from '@/features/ai-assistant/model/glbTypes.ts'
 import { runAgent } from '@/features/ai-assistant/model/agent.ts'
 import AgentQuestionCard from '@/features/ai-assistant/ui/AgentQuestionCard.vue'
 import {
@@ -48,6 +55,7 @@ import { agentContext, executeAgentTool } from '@/widgets/ai-assistant/model/too
 // 맵 생성 완료 알림과 지정 좌표로 화면 이동을 부모 컴포넌트에 전달하는 이벤트 정의
 const emit = defineEmits<{
   generated: []
+  importGlb: [file: File, place: boolean]
   focus: [
     point: {
       x: number
@@ -442,6 +450,9 @@ interface ChatMessage {
   content: string
   // 사용자 메시지에 함께 표시할 첨부 도면 이미지
   image?: string
+  glb?: GlbResult
+  glbProject?: string
+  glbRevision?: number
   // 에이전트 도구 실행 과정에서 발생하는 작업 기록 목록
   tasks?: {
     // 내부 도구 이름을 사용자에게 표시할 제목
@@ -466,6 +477,9 @@ interface ChatMessage {
 
 // 화면에 순서대로 표시하는 대화 메시지 목록
 const messages = ref<ChatMessage[]>([])
+
+// 마지막으로 복사한 메시지 식별자
+const copiedMessageId = ref<string>()
 
 // 최신 대화 위치로 스크롤하기 위한 대화 영역 DOM 참조
 const conversation = ref<HTMLElement>()
@@ -527,8 +541,42 @@ const scrollLatest = async () => {
   if (conversation.value) conversation.value.scrollTop = conversation.value.scrollHeight
 }
 
+/**
+ * 메시지 본문을 클립보드에 복사하고 결과 표시
+ *
+ * @param message 복사할 대화 메시지
+ */
+const copyMessage = async (message: ChatMessage) => {
+  try {
+    await navigator.clipboard.writeText(message.content)
+
+    // 대화가 초기화된 경우 이전 복사 결과 반영 방지
+    if (messages.value.some(({ id }) => id === message.id)) {
+      copiedMessageId.value = message.id
+    }
+  } catch {
+    error.value = '메시지를 복사하지 못했습니다.'
+  }
+}
+
 // 채팅 입력 영역에 표시할 서비스 연결 및 첨부 처리 오류
 const error = ref('')
+const glbAvailable = ref(false)
+const glbPreviewOpen = ref(false)
+const glbPreview = shallowRef<GlbResult>()
+const latestGlb = shallowRef<GlbResult>()
+const GlbPreviewDialog = defineAsyncComponent(() => import('@/features/ai-assistant/ui/GlbPreviewDialog.vue'))
+const glbSteps: Record<GlbStep, string> = {
+  routing: '요청 분석 중',
+  planning: '모델링 설계 중',
+  checking: '설계 데이터 검증 중',
+  queued: 'Blender 실행 대기 중',
+  generating: 'Blender 모델 생성 중',
+  exporting: 'GLB 추출 중',
+  validating: '모델 검증 중',
+  previewing: '미리보기 생성 중',
+  reviewing: '미리보기 형상 검토 중',
+}
 // AI 서비스 연결과 설치 모델 목록 조회 진행 여부
 const checking = ref(false)
 // 서비스에서 응답한 사용 가능한 AI 추론 모델 목록
@@ -599,12 +647,14 @@ let pendingAnswer:
   | undefined
 // 현재 추론 및 도구 실행을 중단하고 오래된 응답을 구분하는 요청 컨트롤러
 let controller: AbortController | undefined
+let modelingController: AbortController | undefined
 
 /**
  * 조회 또는 주소 적용으로 확인한 서비스 상태와 모델 선택 동기화
  * @param status Ollama 모델 목록과 연결 상태
  */
 const syncAssistantStatus = (status: AssistantStatus) => {
+  glbAvailable.value = status.glbAvailable === true
   models.value = status.models
   connected.value = status.ready
   error.value = ''
@@ -915,7 +965,7 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
       .find((message) => message.id === waiting.messageId)
       ?.questions?.find((item) => item.question.id === id)
     
-      // 검증된 답변을 사용자 화면의 요약 문구로 변환
+    // 검증된 답변을 사용자 화면의 요약 문구로 변환
     const summary = answerSummary(waiting.question, checked)
     
     // 질문 기록이 존재할 때 건너뛰기 또는 답변 완료 상태와 요약 반영
@@ -1018,7 +1068,7 @@ const handleSendMessage = async () => {
  * @param question 입력란의 앞뒤 공백을 제거한 사용자 요청
  * @returns 에이전트 실행과 응답 또는 오류 반영 및 실행 상태 정리가 완료되는 비동기 작업
  */
-const runConversationTurn = async (question: string) => {
+const runConversationTurn = async (question: string, regenerate?: string) => {
   // 새 지시가 들어오면 기존 추론의 컨트롤러를 취소하여 요청 간 상태 충돌 방지
   if (controller) cancel('새 메시지를 반영하기 위해 이전 작업을 중단했습니다.')
 
@@ -1034,6 +1084,11 @@ const runConversationTurn = async (question: string) => {
   prompt.value = ''
 
   // 사용자 요청을 대화 기록에 추가하고 도면 연결에 사용할 메시지 식별자 보관
+  const context = messages.value.slice(-6).filter((item) => item.content)
+    .map((item) => `${item.role}: ${item.content}`).join('\n').slice(-3500)
+  const glbImage = pendingAttachment.value?.visionImage
+  const project = editor.projectToken
+  const revision = editor.mapRevision
   const userId = addMessage('user', question)
 
   // 전송 대기 도면을 해당 사용자 메시지 및 현재 추론 문맥에 반영
@@ -1081,6 +1136,30 @@ const runConversationTurn = async (question: string) => {
   }
 
   try {
+    if (glbAvailable.value || regenerate) {
+      const model = await requestGlbTurn({
+        prompt: question, model: selectedModel.value || undefined, context,
+        previous: regenerate ?? latestGlb.value?.id, image: regenerate ? undefined : glbImage,
+        regenerate: !!regenerate,
+      }, request.signal, (step) => {
+        if (step !== 'routing' && isCurrentRequest()) modelingController = request
+        progress(glbSteps[step])
+      })
+      if (!isCurrentRequest()) return
+      if (model) {
+        latestGlb.value = model
+        reply.glb = model
+        reply.glbProject = project
+        reply.glbRevision = revision
+        updateMessage(reply.id, model.description || 'GLB 모델을 생성했습니다.')
+        const exchange: AssistantHistory[] = [
+          { role: 'user', content: question },
+          { role: 'assistant', content: `GLB 생성 완료: ${model.name}` },
+        ]
+        history.value = [...history.value, ...exchange].slice(-30)
+        return
+      }
+    }
     // 대화 이력과 현재 맵 문맥 및 도구 실행 콜백을 제공하여 에이전트 실행
     const answer = await runAgent({
       // 현재 사용자가 전송한 자연어 요청
@@ -1179,6 +1258,7 @@ const runConversationTurn = async (question: string) => {
     if (isCurrentRequest())
       updateMessage(reply.id, cause instanceof Error ? cause.message : String(cause), 'error')
   } finally {
+    if (modelingController === request) modelingController = undefined
     // 현재 컨트롤러가 종료되는 요청과 동일할 때만 실행 상태와 응답 참조 초기화
     if (controller === request) {
       controller = undefined
@@ -1188,11 +1268,41 @@ const runConversationTurn = async (question: string) => {
   }
 }
 
+/** 현재 프로젝트에서 생성한 모델만 기존 등록 화면으로 전달 */
+const canApplyGlb = (message: ChatMessage) =>
+  !editor.readOnly && editor.document.units !== 'px' &&
+  message.glbProject === editor.projectToken && message.glbRevision === editor.mapRevision
+
+/** 저장 및 등록 작업의 오류를 사용자에게 표시 */
+const useGlbResult = async (message: ChatMessage, action: 'save' | 'register' | 'place') => {
+  if (!message.glb || !window.desktop) return
+  error.value = ''
+  try {
+    if (action === 'save') {
+      await window.desktop.glbSave?.(message.glb.id)
+      return
+    }
+    if (!canApplyGlb(message) || props.busy) return
+    const data = await window.desktop.glbRead?.(message.glb.id)
+    if (data && canApplyGlb(message) && !props.busy)
+      emit('importGlb', new File([data.bytes], message.glb.fileName, { type: 'model/gltf-binary' }), action === 'place')
+  } catch (cause) {
+    error.value = glbError(cause)
+  }
+}
+
+/** 단일 미리보기 팝업을 선택 모델 결과에 연결 */
+const openGlbPreview = (result: GlbResult) => {
+  glbPreview.value = result
+  glbPreviewOpen.value = true
+}
+
 /**
  * 맵이나 설비 상태를 사용자가 직접 변경한 경우 진행 중인 추론 중단
  * 에이전트 및 도면 동기화에서 발생한 내부 변경은 취소 대상으로 처리하지 않도록 구분
  */
 const invalidate = () => {
+  if (controller && controller === modelingController) return
   // 내부 편집 표시가 없는 문서 변경은 기존 관찰 문맥이 오래된 것으로 판단하여 실행 취소
   if (!internalDrawingChange)
     cancel('맵이 변경되어 진행 중인 작업을 중단했습니다. 현재 상태에서 이어서 요청할 수 있습니다.')
@@ -1210,6 +1320,9 @@ const newConversation = () => {
   cancel()
   // 화면 메시지와 에이전트 대화 이력 및 입력 오류 초기화
   messages.value = []
+  copiedMessageId.value = undefined
+  latestGlb.value = undefined
+  glbPreviewOpen.value = false
   history.value = []
   prompt.value = ''
   error.value = ''
@@ -1237,6 +1350,12 @@ const composeKey = (event: KeyboardEvent) => {
 
 // 맵 문서와 설비 문서 및 읽기 전용 여부가 변경되는 즉시 진행 중인 추론의 관찰 문맥 무효화
 watch(() => [editor.document, facility.document, editor.readOnly], invalidate, { flush: 'sync' })
+
+// 다른 프로젝트에서는 이전 대화의 설계 문맥과 배치 권한 사용 차단
+watch(() => [editor.projectToken, editor.mapRevision], () => {
+  latestGlb.value = undefined
+  if (controller && controller === modelingController) cancel('프로젝트가 변경되어 모델 생성을 중단했습니다.')
+}, { flush: 'sync' })
 
 // AI 패널이 열리는 시점에 서비스 연결 및 모델 정보 확인
 watch(open, (value) => {
@@ -1311,17 +1430,16 @@ onBeforeUnmount(() => cancel())
     @dragover.prevent
     @drop="dropDrawing"
   >
-    <!-- 현재 추론 모델과 서비스 연결 상태 및 대화 설정 버튼을 포함하는 헤더 -->
+    <!-- 서비스 상태와 대화 관리 도구 -->
     <v-sheet
       tag="header"
-      class="assistant-header d-flex align-center justify-space-between ga-2 px-3 py-2 flex-shrink-0 border-b"
+      class="assistant-header d-flex align-center ga-2 px-3 py-2 flex-shrink-0 border-b"
     >
-      <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
-        <strong class="d-block text-truncate text-body-2 font-weight-bold">
+      <v-sheet color="transparent" class="flex-grow-1 overflow-hidden">
+        <strong class="d-block text-truncate text-body-2 font-weight-medium">
           AI 에이전트
-          <span data-testid="ai-selected-model">{{ selectedModel }}</span>
         </strong>
-        <!-- 서비스 조회 진행 여부와 연결 성공 여부에 따른 상태 문구 표시 -->
+
         <span
           class="connection-state d-block text-caption"
           :class="connected ? 'connected text-success' : 'text-medium-emphasis'"
@@ -1330,63 +1448,54 @@ onBeforeUnmount(() => cancel())
           {{ checking ? '연결 확인 중' : connected ? '사용 가능' : '연결 확인 필요' }}
         </span>
       </v-sheet>
-      <v-sheet class="d-flex align-center ga-1 flex-shrink-0" color="transparent">
-        <!-- 공통 AI 설정 및 새 대화 시작 버튼 -->
-        <v-sheet
-          class="header-actions d-flex align-center ga-1 pa-1"
-          color="transparent"
-          border
-          rounded="lg"
-          role="group"
-          aria-label="대화 설정"
-        >
-          <v-btn
-            class="assistant-button"
-            variant="text"
-            rounded="lg"
-            size="small"
-            width="36"
-            height="36"
-            :icon="[mdiCogOutline]"
-            title="AI 에이전트 설정"
-            aria-label="AI 에이전트 설정"
-            data-testid="ai-settings"
-            :disabled="sending"
-            @click="openSettings"
-          />
-          <v-btn
-            class="assistant-button"
-            variant="text"
-            rounded="lg"
-            size="small"
-            width="36"
-            height="36"
-            :icon="[mdiChatPlusOutline]"
-            title="새 대화"
-            aria-label="새 대화"
-            data-testid="ai-new-chat"
-            @click="newConversation"
-          />
-        </v-sheet>
-        <v-btn
-          class="assistant-button"
-          variant="text"
-          rounded="lg"
-          size="small"
-          width="36"
-          height="36"
-          :icon="[mdiClose]"
-          title="닫기"
-          aria-label="AI 대화 닫기"
-          @click="open = false"
-        />
-      </v-sheet>
+
+      <v-btn
+        class="chat-icon-button flex-shrink-0"
+        variant="text"
+        size="small"
+        width="32"
+        height="32"
+        rounded="circle"
+        :icon="[mdiCogOutline]"
+        title="AI 에이전트 설정"
+        aria-label="AI 에이전트 설정"
+        data-testid="ai-settings"
+        :disabled="sending"
+        @click="openSettings"
+      />
+
+      <v-btn
+        class="chat-icon-button flex-shrink-0"
+        variant="text"
+        size="small"
+        width="32"
+        height="32"
+        rounded="circle"
+        :icon="[mdiChatPlusOutline]"
+        title="새 대화"
+        aria-label="새 대화"
+        data-testid="ai-new-chat"
+        @click="newConversation"
+      />
+
+      <v-btn
+        class="chat-icon-button flex-shrink-0"
+        variant="text"
+        size="small"
+        width="32"
+        height="32"
+        rounded="circle"
+        :icon="[mdiClose]"
+        title="닫기"
+        aria-label="AI 대화 닫기"
+        @click="open = false"
+      />
     </v-sheet>
 
     <!-- 대화 메시지와 작업 기록을 표시하고 최신 메시지 위치로 자동 스크롤하는 영역 -->
     <div
       ref="conversation"
-      class="conversation flex-grow-1 pa-4 overflow-y-auto overflow-x-hidden"
+      class="conversation flex-grow-1 px-4 py-5 overflow-y-auto overflow-x-hidden"
       :class="{ 'conversation-empty d-flex align-center justify-center': !messages.length }"
       role="log"
       aria-label="AI 대화 내용"
@@ -1430,12 +1539,12 @@ onBeforeUnmount(() => cancel())
         v-for="message in messages"
         :key="message.id"
         tag="article"
-        class="chat-message mb-4"
+        class="chat-message mb-5"
         :class="[
           message.role,
           {
-            'pa-3 border rounded-lg': message.role === 'assistant',
-            'ms-7 py-2 px-3 rounded-lg rounded-be-sm': message.role === 'user',
+            'w-100': message.role === 'assistant',
+            'ms-auto py-2 px-3 rounded-xl': message.role === 'user',
             'text-caption text-medium-emphasis': message.role === 'system',
           },
         ]"
@@ -1445,7 +1554,7 @@ onBeforeUnmount(() => cancel())
         <!-- 시스템 메시지를 제외한 사용자 및 에이전트 작성자 표시 -->
         <span
           v-if="message.role !== 'system'"
-          class="message-author d-block mb-1 text-caption font-weight-medium text-medium-emphasis"
+          class="message-author d-sr-only"
         >
           {{ message.role === 'user' ? '나' : 'AI 에이전트' }}
         </span>
@@ -1459,9 +1568,20 @@ onBeforeUnmount(() => cancel())
           max-height="160"
         />
 
+        <!-- 현재 작업의 진행 상태 표시 -->
+        <v-progress-linear
+          v-if="message.state === 'loading'"
+          color="primary"
+          height="2"
+          indeterminate
+          rounded
+          class="mb-2"
+          aria-label="응답 생성 중"
+        />
+
         <!-- 응답 본문과 로딩 및 오류 메시지 표시 -->
         <p
-          class="message-content ma-0"
+          class="message-content ma-0 text-body-2"
           :class="{ 'message-error text-error': message.state === 'error' }"
           :data-testid="
             message.role === 'assistant'
@@ -1473,6 +1593,17 @@ onBeforeUnmount(() => cancel())
         >
           {{ message.content || (message.state === 'loading' ? '요청을 분석하고 있습니다…' : '') }}
         </p>
+        <GlbResultCard
+          v-if="message.glb"
+          class="mt-3"
+          :result="message.glb"
+          :busy="props.busy || phase === 'running'"
+          :can-apply="canApplyGlb(message)"
+          @preview="openGlbPreview(message.glb)"
+          @save="useGlbResult(message, 'save')"
+          @regenerate="runConversationTurn(`${message.glb.name} 다시 생성`, message.glb.id)"
+          @apply="useGlbResult(message, $event ? 'place' : 'register')"
+        />
 
         <!-- 에이전트가 추가 정보 확인을 위해 요청한 질문 카드 및 사용자 응답 처리 -->
         <AgentQuestionCard
@@ -1523,6 +1654,26 @@ onBeforeUnmount(() => cancel())
         >
           {{ messageStates[message.state] }}
         </span>
+
+        <!-- 완료된 AI 응답의 본문 복사 -->
+        <v-sheet
+          v-if="message.role === 'assistant' && message.content && message.state !== 'loading'"
+          color="transparent"
+          class="d-flex align-center ga-1 mt-1"
+        >
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            size="x-small"
+            width="28"
+            height="28"
+            rounded="circle"
+            :icon="[copiedMessageId === message.id ? mdiCheck : mdiContentCopy]"
+            :title="copiedMessageId === message.id ? '복사 완료' : '응답 복사'"
+            :aria-label="copiedMessageId === message.id ? '복사 완료' : '응답 복사'"
+            @click="copyMessage(message)"
+          />
+        </v-sheet>
       </v-sheet>
     </div>
 
@@ -1542,7 +1693,7 @@ onBeforeUnmount(() => cancel())
     <!-- 오류 및 첨부 정보와 채팅 작성 및 전송 버튼을 포함하는 입력 영역 -->
     <v-sheet
       color="transparent"
-      class="chat-composer pa-3 flex-shrink-0 border-t"
+      class="chat-composer px-3 pb-3 pt-2 flex-shrink-0"
     >
       <!-- 서비스 연결과 사용자 요청 또는 도면 준비 중 발생한 오류 표시 -->
       <v-alert
@@ -1582,95 +1733,96 @@ onBeforeUnmount(() => cancel())
         도면을 준비하고 있습니다…
       </v-sheet>
 
-      <!-- 아직 전송되지 않은 이미지 도면의 이름과 원본 치수 및 미리보기 표시 -->
+      <!-- 첨부 미리보기와 메시지 입력 및 실행 도구를 하나의 패널로 구성 -->
       <v-sheet
-        v-if="pendingAttachment"
-        class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
-        color="transparent"
-        border
-        rounded="lg"
-        data-testid="drawing-attachment"
-      >
-        <v-img
-          v-if="pendingAttachment.visionImage"
-          :src="pendingAttachment.visionImage"
-          alt="첨부 도면 미리보기"
-          class="attachment-preview flex-shrink-0 bg-white"
-          :width="54"
-          :height="54"
-          :max-width="54"
-          rounded="md"
-          eager
-        />
-        <v-icon
-          v-else
-          :icon="[mdiFileImageOutline]"
-          size="28"
-        />
-        <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
-          <span
-            class="d-block text-truncate text-caption"
-            :title="pendingAttachment.name"
-          >
-            {{ pendingAttachment.name }}
-          </span>
-          <span class="text-caption text-medium-emphasis">
-            {{ attachmentType }} · {{ pendingAttachment.width }} × {{ pendingAttachment.height }}
-          </span>
-        </v-sheet>
-      </v-sheet>
-      <!-- DWG 파일의 객체 요약 정보와 첨부 해제 기능 표시 -->
-      <v-sheet
-        v-if="cadAttachment"
-        class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
-        color="transparent"
-        border
-        rounded="lg"
-        data-testid="cad-attachment"
-      >
-        <v-icon
-          :icon="[mdiAttachment]"
-          size="24"
-        />
-        <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
-          <span
-            class="d-block text-truncate text-caption"
-            :title="cadAttachment.name"
-          >
-            {{ cadAttachment.name }}
-          </span>
-          <span class="text-caption text-medium-emphasis">
-            DWG · 객체 {{ cadAttachment.entityCount.toLocaleString() }}개 · 전송 시 도면 요약 포함
-          </span>
-        </v-sheet>
-        <v-btn
-          class="assistant-button"
-          variant="text"
-          rounded="lg"
-          size="small"
-          width="36"
-          height="36"
-          :icon="[mdiClose]"
-          title="DWG 첨부 제거"
-          aria-label="DWG 첨부 제거"
-          :disabled="sending"
-          @click="cadAttachment = undefined"
-        />
-      </v-sheet>
-      <!-- 메시지 입력 영역과 아이콘 도구를 하나의 전송 컨테이너로 구성 -->
-      <v-sheet
-        class="chat-input d-flex flex-column rounded-lg pa-2 ga-1"
+        class="chat-input d-flex flex-column rounded-xl pa-2 ga-1"
         role="group"
         aria-label="AI 메시지 작성"
       >
+        <!-- 아직 전송되지 않은 이미지 도면의 이름과 원본 치수 및 미리보기 표시 -->
+        <v-sheet
+          v-if="pendingAttachment"
+          class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
+          color="transparent"
+          border
+          rounded="lg"
+          data-testid="drawing-attachment"
+        >
+          <v-img
+            v-if="pendingAttachment.visionImage"
+            :src="pendingAttachment.visionImage"
+            alt="첨부 도면 미리보기"
+            class="attachment-preview flex-shrink-0 bg-white"
+            :width="54"
+            :height="54"
+            :max-width="54"
+            rounded="md"
+            eager
+          />
+          <v-icon
+            v-else
+            :icon="[mdiFileImageOutline]"
+            size="28"
+          />
+          <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
+            <span
+              class="d-block text-truncate text-caption"
+              :title="pendingAttachment.name"
+            >
+              {{ pendingAttachment.name }}
+            </span>
+            <span class="text-caption text-medium-emphasis">
+              {{ attachmentType }} · {{ pendingAttachment.width }} × {{ pendingAttachment.height }}
+            </span>
+          </v-sheet>
+        </v-sheet>
+        <!-- DWG 파일의 객체 요약 정보와 첨부 해제 기능 표시 -->
+        <v-sheet
+          v-if="cadAttachment"
+          class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
+          color="transparent"
+          border
+          rounded="lg"
+          data-testid="cad-attachment"
+        >
+          <v-icon
+            :icon="[mdiAttachment]"
+            size="24"
+          />
+          <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
+            <span
+              class="d-block text-truncate text-caption"
+              :title="cadAttachment.name"
+            >
+              {{ cadAttachment.name }}
+            </span>
+            <span class="text-caption text-medium-emphasis">
+              DWG · 객체 {{ cadAttachment.entityCount.toLocaleString() }}개 · 전송 시 도면 요약 포함
+            </span>
+          </v-sheet>
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            rounded="circle"
+            size="small"
+            width="32"
+            height="32"
+            :icon="[mdiClose]"
+            title="DWG 첨부 제거"
+            aria-label="DWG 첨부 제거"
+            :disabled="sending"
+            @click="cadAttachment = undefined"
+          />
+        </v-sheet>
+
         <!-- 공통 입력 필드 스타일과 분리하고 한글 조합 및 Enter 전송을 유지하는 입력창 -->
         <textarea
           id="ai-request"
           v-model="prompt"
-          class="chat-textarea d-block w-100 px-2 py-1 ma-0 text-body-2"
+          class="chat-textarea d-block w-100 px-2 py-2 ma-0 text-body-2"
           data-testid="ai-prompt"
           aria-label="AI 메시지 입력"
-          rows="2"
+          rows="1"
           maxlength="4000"
           :placeholder="
             awaiting
@@ -1682,7 +1834,7 @@ onBeforeUnmount(() => cancel())
           @keydown.enter="composeKey"
         />
 
-        <!-- 왼쪽에는 첨부 및 도면 도구, 오른쪽에는 작업 중단 및 메시지 전송 버튼 배치 -->
+        <!-- 첨부와 도면 도구 및 현재 모델과 전송 제어 -->
         <v-sheet
           color="transparent"
           class="d-flex align-center ga-1"
@@ -1691,29 +1843,30 @@ onBeforeUnmount(() => cancel())
         >
           <v-btn
             type="button"
-            class="assistant-button"
+            class="chat-icon-button flex-shrink-0"
             variant="text"
-            rounded="lg"
+            rounded="circle"
             size="small"
-            width="36"
-            height="36"
-            :icon="[mdiAttachment]"
+            width="32"
+            height="32"
+            :icon="[mdiPlus]"
             title="파일 첨부"
             aria-label="파일 첨부"
             :disabled="(sending && !awaiting) || attaching"
             data-testid="attach-drawing"
             @click="fileInput?.click()"
           />
+
           <v-btn
             v-if="attachment || pendingAttachment || editor.document.drawing"
             type="button"
-            class="assistant-button"
+            class="chat-icon-button flex-shrink-0"
             :variant="showTools ? 'tonal' : 'text'"
             :color="showTools ? 'primary' : undefined"
-            rounded="lg"
+            rounded="circle"
             size="small"
-            width="36"
-            height="36"
+            width="32"
+            height="32"
             :icon="[mdiImageEditOutline]"
             title="도면 편집 도구"
             aria-label="도면 편집 도구"
@@ -1724,12 +1877,29 @@ onBeforeUnmount(() => cancel())
           <v-spacer />
 
           <v-btn
+            type="button"
+            class="chat-model-button text-none text-caption px-2"
+            variant="text"
+            rounded="pill"
+            size="small"
+            :append-icon="[mdiChevronDown]"
+            :disabled="sending"
+            :title="selectedModel || 'AI 모델 설정'"
+            aria-label="AI 모델 설정"
+            @click="openSettings"
+          >
+            <span class="text-truncate" data-testid="ai-selected-model">
+              {{ selectedModel || '모델 선택' }}
+            </span>
+          </v-btn>
+
+          <v-btn
             v-if="sending"
             type="button"
-            class="assistant-button assistant-button-stop"
+            class="chat-round-action flex-shrink-0"
             variant="tonal"
             color="error"
-            rounded="lg"
+            rounded="circle"
             size="small"
             width="36"
             height="36"
@@ -1739,16 +1909,18 @@ onBeforeUnmount(() => cancel())
             data-testid="ai-cancel"
             @click="cancel()"
           />
+
           <v-btn
+            v-show="!sending || prompt.trim()"
             type="button"
-            class="assistant-button assistant-button-send"
+            class="chat-round-action flex-shrink-0"
             color="primary"
             variant="flat"
-            rounded="lg"
+            rounded="circle"
             size="small"
             width="36"
             height="36"
-            :icon="[mdiSend]"
+            :icon="[mdiArrowUp]"
             title="메시지 보내기"
             aria-label="보내기"
             data-testid="ai-send"
@@ -1769,6 +1941,12 @@ onBeforeUnmount(() => cancel())
     :model-error="modelError"
     @select="selectModel"
     @server-applied="syncAssistantStatus"
+  />
+  <GlbPreviewDialog
+    v-if="glbPreviewOpen"
+    v-model="glbPreviewOpen"
+    :result="glbPreview"
+    :dark="editor.colorMode === 'dark'"
   />
 </template>
 
@@ -1851,13 +2029,20 @@ onBeforeUnmount(() => cancel())
   color: inherit;
 }
 
-// 에이전트와 사용자 메시지의 기존 테마 배경 유지
+// AI 응답은 별도 말풍선 없이 패널 배경에서 표시
 .chat-message.assistant {
-  background: var(--surface-muted);
+  background: transparent;
 }
 
+// 사용자 메시지의 내용에 맞춰 말풍선 너비 조정
 .chat-message.user {
+  width: fit-content;
+  max-width: 86%;
   background: var(--accent-soft);
+}
+
+.chat-message.user:has(.drawing-thumbnail) {
+  width: 86%;
 }
 
 .chat-message.system {
@@ -1890,8 +2075,9 @@ onBeforeUnmount(() => cancel())
   --field-inset: none;
   box-sizing: border-box;
   min-width: 0;
-  min-height: 52px;
+  min-height: 36px;
   max-height: 150px;
+  max-width: 100%;
   field-sizing: content;
   overflow-y: auto;
   resize: none;
@@ -1907,6 +2093,41 @@ onBeforeUnmount(() => cancel())
 .chat-textarea::placeholder {
   color: currentColor;
   opacity: 0.6;
+}
+
+// 프로젝트의 공통 버튼 테두리와 배경을 채팅 전용 도구에서 제거
+.assistant-panel .chat-icon-button.v-btn:not([aria-pressed='true']),
+.assistant-panel .chat-model-button.v-btn {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+// 활성 도면 도구의 기존 테마 강조 색상 유지
+.assistant-panel .chat-icon-button.v-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border: 0;
+  box-shadow: none;
+}
+
+// 모델명이 긴 경우 전송 버튼을 밀어내지 않도록 너비 제한
+.assistant-panel .chat-model-button.v-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 128px;
+}
+
+.chat-model-button :deep(.v-btn__content) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+// 아이콘 버튼의 정사각형 크기와 원형 모서리 유지
+.assistant-panel .chat-icon-button.v-btn,
+.assistant-panel .chat-round-action.v-btn {
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
 }
 
 // 기본 상세 내역 펼치기 요소의 포인터 표시

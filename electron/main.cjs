@@ -5,7 +5,7 @@
   ● 작성일자: 2026-11-18
  */
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron')
-const { readFile, writeFile, rename, unlink, mkdir } = require('node:fs/promises')
+const { readFile, writeFile, rename, unlink, mkdir, copyFile, constants } = require('node:fs/promises')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { randomUUID } = require('node:crypto')
@@ -15,9 +15,11 @@ const { openSceneFile, openMapScene, saveMapScene, createSceneAccess } = require
 const sceneAccess = createSceneAccess()
 const builtInTexture = path.join(__dirname, '../packages/map3d/showroom-epoxy.webp')
 const {
-  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing,
+  aiStatus, aiPropose, cancelAi, aiAnalyzeDrawing, requestJson, defaultModel,
   aiAddress, normalizeAiAddress, setAiAddress,
 } = require('./ai-service.cjs')
+const { createGlbService } = require('./ai/glb/service.cjs')
+const glb = createGlbService({ request: requestJson, defaultModel, userData: app.getPath('userData') })
 const ollamaSettingsPath = path.join(app.getPath('userData'), 'ollama.json')
 const { readCadDrawing } = require('./cad-drawing.cjs')
 const mapLocations = new Map()
@@ -46,7 +48,7 @@ const trusted = (event) => {
 }
 ipcMain.handle('ai:status', async (event) => {
   trusted(event)
-  return aiStatus()
+  return { ...await aiStatus(), glbAvailable: true }
 })
 ipcMain.handle('ai:ollama-settings', (event) => {
   trusted(event)
@@ -69,7 +71,7 @@ ipcMain.handle('ai:ollama-apply', async (event, input) => {
   } finally {
     await unlink(temporary).catch(() => {})
   }
-  return { address, status }
+  return { address, status: { ...status, glbAvailable: true } }
 })
 ipcMain.handle('ai:propose', async (event, payload) => {
   trusted(event)
@@ -86,6 +88,42 @@ ipcMain.handle('ai:drawing', async (event, payload) => {
 ipcMain.on('ai:cancel', (event, id) => {
   trusted(event)
   if (typeof id === 'string') cancelAi(id)
+  glb.cancel(id)
+})
+ipcMain.handle('ai:glb-turn', (event, payload) => {
+  trusted(event)
+  return glb.turn(payload, (progress) => {
+    if (!event.sender.isDestroyed()) event.sender.send('ai:glb-progress', progress)
+  })
+})
+ipcMain.handle('ai:glb-read', (event, id) => {
+  trusted(event)
+  return glb.read(id)
+})
+ipcMain.handle('ai:glb-save', async (event, id) => {
+  trusted(event)
+  const artifact = glb.file(id)
+  const selection = await dialog.showSaveDialog(window, {
+    defaultPath: artifact.info.fileName, filters: [{ name: 'glTF Binary', extensions: ['glb'] }],
+  })
+  if (selection.canceled || !selection.filePath) return false
+  const destination = path.extname(selection.filePath).toLowerCase() === '.glb'
+    ? selection.filePath : selection.filePath + '.glb'
+  await copyFile(glb.file(id).output, destination, constants.COPYFILE_EXCL).catch((error) => {
+    if (error.code === 'EEXIST') throw Error('기존 파일과 다른 저장 이름을 입력하세요.')
+    throw error
+  })
+  return true
+})
+ipcMain.handle('ai:blender-status', (event) => { trusted(event); return glb.status() })
+ipcMain.handle('ai:blender-test', (event) => { trusted(event); return glb.test() })
+ipcMain.handle('ai:blender-select', async (event) => {
+  trusted(event)
+  const selection = await dialog.showOpenDialog(window, {
+    title: 'Blender 실행 파일 선택', properties: ['openFile'],
+    filters: process.platform === 'win32' ? [{ name: 'Blender', extensions: ['exe'] }] : [],
+  })
+  return selection.canceled ? null : glb.configure(selection.filePaths[0])
 })
 ipcMain.on('map:dirty', (event, value) => {
   trusted(event)
@@ -353,7 +391,15 @@ ipcMain.handle('scene:export', async (event, content, token) => {
   const { scene } = await saveMapScene(directory, 'map3d.json', content, sceneAccess.readEditor, { builtInTexture, deployment: true })
   return scene.root
 })
-app.on('will-quit', () => { void sceneAccess.dispose().catch(console.error) })
+let cleaned = false
+app.on('will-quit', (event) => {
+  if (cleaned) return
+  event.preventDefault()
+  void Promise.allSettled([glb.dispose(), sceneAccess.dispose()]).finally(() => {
+    cleaned = true
+    app.quit()
+  })
+})
 app.whenReady().then(async () => {
   // 사용자 설정에서 Ollama 주소 복원 및 환경 기본 주소로의 대체
   try {

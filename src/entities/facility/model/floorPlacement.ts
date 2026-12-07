@@ -1,4 +1,27 @@
-import type { FacilityAsset, FacilityInstance, FloorArea, Point3 } from '@bem/map3d'
+import {
+  MAX_FLOOR_POINTS,
+  type FacilityAsset,
+  type FacilityInstance,
+  type FloorArea,
+  type FloorPoint,
+  type Point3,
+} from '@bem/map3d'
+
+/** 바닥 경계의 꼭짓점 한도를 검증하고 사각형의 두 번째 점에서 전체 외곽 생성 */
+export const extendFloorBoundary = (
+  shape: 'rectangle' | 'polygon',
+  points: readonly FloorPoint[],
+  point: FloorPoint,
+) => {
+  const start = points[0]
+  if (shape === 'rectangle' && start) {
+    const { x, y } = point
+    return { closed: true, points: [start, { x, y: start.y }, point, { x: start.x, y }] }
+  }
+
+  if (points.length >= MAX_FLOOR_POINTS) throw new Error('최대 꼭짓점 수에 도달했습니다.')
+  return { closed: false, points: [...points, point] }
+}
 
 /** 바닥 외곽에 맞춰 모델을 가로와 세로 방향으로 맞추는 배치 계산 */
 export const fitModelToFloor = (

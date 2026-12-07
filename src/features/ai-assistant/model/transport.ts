@@ -14,6 +14,7 @@ export interface AssistantModel {
   quantization: string
 }
 export interface AssistantStatus {
+  glbAvailable?: boolean
   ready: boolean
   defaultModel: string
   models: AssistantModel[]

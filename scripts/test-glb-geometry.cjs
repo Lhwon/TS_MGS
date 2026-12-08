@@ -5,7 +5,12 @@ const os = require('node:os')
 const path = require('node:path')
 const { discover, runBlender } = require('../electron/ai/glb/blender.cjs')
 const { validateSpecification } = require('../electron/ai/glb/specification.cjs')
-const { verifyGlb } = require('../electron/ai/glb/validation.cjs')
+const {
+  detachedParts,
+  partGeometryIssues,
+  requestedGeometryIssues,
+  verifyGlb,
+} = require('../electron/ai/glb/validation.cjs')
 
 const bend = (amount, range) => ({
   type: 'deform',
@@ -140,6 +145,37 @@ const fixtures = [
     ],
   },
   { id: 'Concave', type: 'surface', grid, modifiers: [shell] },
+  {
+    id: 'Narrow',
+    type: 'surface',
+    grid,
+    features: [
+      {
+        line: [
+          [0.1, 0.21],
+          [0.8, 0.73],
+        ],
+        width: 0.008,
+        amount: 0.025,
+      },
+    ],
+  },
+  {
+    id: 'ProfileTransition',
+    type: 'loft',
+    interpolation: 'smooth',
+    sections: [
+      {
+        depth: 0,
+        profile: Array.from({ length: 12 }, (_, index) => [
+          Math.cos((index * Math.PI) / 6) / 4,
+          Math.sin((index * Math.PI) / 6) / 4,
+        ]),
+      },
+      { depth: 0.5, profile: rectangle(0.19, 0.22) },
+      { depth: 1, profile: rectangle(0.23, 0.18) },
+    ],
+  },
   ...[
     [-0.045, 'Recess'],
     [0.055, 'Rib'],
@@ -232,6 +268,23 @@ const fixtures = [
 
 /** 실제 Blender 실행 진입점과 Three.js 파서를 통해 연산 결과 검증 */
 const run = async () => {
+  const base = { id: 'base', lower: [0, 0, 0], upper: [1, 1, 0.3] }
+  const upper = { id: 'upper', lower: [0, 0, 0.8], upper: [1, 1, 0.9] }
+  const detail = { id: 'detail', lower: [0, 0, 0.9], upper: [0.1, 0.1, 1] }
+  const measuredBounds = { dimensions: { height: 1 } }
+  assert.deepEqual(
+    detachedParts({ parts: [base, upper, detail], measured: measuredBounds }).map(
+      ({ related }) => related,
+    ),
+    [['upper', 'detail']],
+  )
+  assert.deepEqual(
+    detachedParts({
+      parts: [{ ...base, upper: [1, 1, 0.8] }, upper, detail],
+      measured: measuredBounds,
+    }),
+    [],
+  )
   const blender = process.env.TS_MGS_TEST_BLENDER ?? (await discover())
   assert.ok(blender, 'Blender 실행 환경 필요')
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-geometry-'))
@@ -300,8 +353,49 @@ const run = async () => {
     for (const name of ['Spipe', 'ArcRail', 'Composite', 'bspline', 'nurbs'])
       testGeometry(name, 'sweep')
     testGeometry('Duct', 'loft')
+    testGeometry('ProfileTransition', 'loft')
     testGeometry('Turned', 'revolve')
     const shape = (name) => find(name, 'surface').after
+    assert.ok(Math.abs(find('Narrow', 'surface').relief[0] - 0.025) < 0.0005)
+    assert.ok(parts.find(({ id }) => id === 'ThroughCut').throughTopology)
+    assert.deepEqual(
+      requestedGeometryIssues(
+        '관통 구멍을 만들어 줘',
+        parts.filter(({ id }) => id === 'FoldL'),
+        operations,
+      ).map(({ kind }) => kind),
+      ['opening'],
+    )
+    assert.deepEqual(
+      requestedGeometryIssues(
+        '돌출 리브',
+        parts.filter(({ id }) => id === 'Narrow'),
+        operations,
+      ),
+      [],
+    )
+    const feature = (id, kind, value) => ({ id, kind, value, unit: 'meter', source: 'observed' })
+    assert.deepEqual(
+      partGeometryIssues(
+        {
+          parts: [
+            { id: 'Narrow', features: [feature('rib', 'ridge', 0.025)] },
+            { id: 'ThroughCut', features: [feature('bore', 'opening')] },
+          ],
+        },
+        parts,
+        operations,
+      ),
+      [],
+    )
+    assert.deepEqual(
+      partGeometryIssues(
+        { parts: [{ id: 'FoldL', features: [feature('hole', 'opening')] }] },
+        parts,
+        operations,
+      ).map(({ id }) => id),
+      ['FoldL'],
+    )
     for (const name of ['Recess', 'Rib', 'Crease'])
       assert.ok(relative(shape(name).area, shape('Concave').area) > 0.0005, name)
     assert.ok(find('Concave', 'solidify').after.extent[2] > shape('Concave').extent[2])
@@ -310,6 +404,11 @@ const run = async () => {
         0.005,
     )
     assert.ok(find('Beveled', 'bevel').after.faces > 6)
+    const curvedArea = (id) => parts.find((part) => part.id === id).curvedArea
+    assert.ok(
+      curvedArea('Concave') > curvedArea('Beveled'),
+      'Surface curvature exceeds edge-only bevel',
+    )
     for (const name of ['twist', 'taper', 'stretch', 'shear', 'local', 'Lattice']) {
       const operator = find(name, name.toLowerCase())
       assert.ok(

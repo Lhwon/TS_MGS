@@ -11,6 +11,63 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare_views import cutout, read_pixels
 
 
+def contours(mask):
+    """격자 전경 경계의 연결 윤곽과 내부 개구를 투영 좌표로 추출."""
+    height, width = mask.shape
+    size = min(1, 136 / max(height, width))
+    mask = mask[np.ix_(np.linspace(0, height - 1, max(2, round(height * size))).astype(int),
+                       np.linspace(0, width - 1, max(2, round(width * size))).astype(int))]
+    height, width = mask.shape
+    padded = np.pad(mask, 1)
+    directed = {}
+    for dy, dx, a, b in [(-1, 0, (0, 0), (1, 0)), (0, 1, (1, 0), (1, 1)),
+                          (1, 0, (1, 1), (0, 1)), (0, -1, (0, 1), (0, 0))]:
+        edge = mask & ~padded[1 + dy:1 + dy + height, 1 + dx:1 + dx + width]
+        for y, x in zip(*np.where(edge)):
+            start = (int(x) + a[0], int(y) + a[1])
+            end = (int(x) + b[0], int(y) + b[1])
+            directed.setdefault(start, []).append(end)
+
+    loops = []
+    while directed:
+        start = next(iter(directed))
+        points = [start]
+        point = start
+        while point in directed:
+            outgoing = directed[point]
+            following = outgoing.pop()
+            if not outgoing:
+                del directed[point]
+            point = following
+            if point == start:
+                break
+            points.append(point)
+        if point != start or len(points) < 8:
+            continue
+        area = sum(x * v - y * u for (x, y), (u, v) in zip(points, points[1:] + points[:1])) / 2
+        if abs(area) < width * height * .003:
+            continue
+        # 윤곽의 변곡점을 우선 남기고 간격이 긴 구간에 보충 표본 추가
+        step = max(2, min(8, round(len(points) / 30)))
+        curvature = []
+        for index, point in enumerate(points):
+            back = points[(index - step) % len(points)]
+            ahead = points[(index + step) % len(points)]
+            u = (point[0] - back[0], point[1] - back[1])
+            v = (ahead[0] - point[0], ahead[1] - point[1])
+            curvature.append(abs(u[0]*v[1] - u[1]*v[0]))
+        selected = set(range(0, len(points), max(1, len(points) // 12)))
+        for index in sorted(range(len(points)), key=lambda i: curvature[i], reverse=True):
+            if len(selected) >= 23 or not curvature[index]:
+                break
+            if all(min(abs(index - i), len(points) - abs(index - i)) >= step for i in selected):
+                selected.add(index)
+        loops.append((abs(area), {"hole": area < 0, "closed": True,
+                                  "points": [[round(points[i][0] / width, 3), round(points[i][1] / height, 3)]
+                                             for i in sorted(selected)]}))
+    return [item for _, item in sorted(loops, key=lambda entry: entry[0], reverse=True)[:3]]
+
+
 def spans(mask):
     """세로로 고르게 골라 외곽 경계와 내부 개구부의 점유율 측정."""
     last = max(1, mask.shape[1] - 1)
@@ -80,6 +137,7 @@ def analyze(directory):
                             "widthHeight": round(width / height, 3),
                             "leftRightCoverage": spans(foreground),
                             "topBottomCoverage": spans(foreground.T),
+                            "contours": contours(foreground),
                             "edgeDensity": round(float(np.mean(edge[foreground])), 3)})
         except (RuntimeError, ValueError):
             continue

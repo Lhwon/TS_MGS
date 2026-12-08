@@ -29,6 +29,7 @@ const executablePath =
 const env = { ...process.env, TS_MGS_AI_URL: process.env.TS_MGS_AI_URL ?? 'http://127.0.0.1:11434' }
 delete env.ELECTRON_RUN_AS_NODE
 let app
+let failure
 try {
   await mkdir(project, { recursive: true })
   await mkdir(path.dirname(output), { recursive: true })
@@ -125,7 +126,15 @@ try {
   await page.getByTestId('glb-register').click()
   await page.getByTestId('direct-transform').waitFor()
   console.log('Ollama·Blender 자동 생성, Three.js 미리보기, GLB 저장 및 맵 배치 통과')
+} catch (cause) {
+  failure = cause
+  throw cause
 } finally {
   await app?.close()
-  await rm(data, { recursive: true, force: true, maxRetries: 3 })
+  await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }).catch(
+    (cause) => {
+      if (!failure) throw cause
+      console.warn('테스트 임시 프로필 정리 실패', cause.code)
+    },
+  )
 }

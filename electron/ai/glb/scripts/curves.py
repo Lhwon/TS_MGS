@@ -1,4 +1,6 @@
 """제어점 경로, 단면과 그리드를 실제 정점과 면으로 변환."""
+from functools import lru_cache
+from heapq import heappop, heappush
 from math import atan2, ceil, cos, pi, sin, tau
 
 from mathutils import Vector
@@ -61,11 +63,12 @@ def path_points(path):
         result = [points[0]]
         for index in range(0, len(points)-1, 3):
             a, b, c, d = points[index:index+4]
-            angle = (b-a).angle(d-c, pi)
-            steps = max(5, ceil(9*angle/pi)+5)
-            for t in (i/steps for i in range(1, steps+1)):
-                k = 1-t
-                result.append(k**3*a+3*k*k*t*b+3*k*t*t*c+t**3*d)
+            def sample(t):
+                k = 1 - t
+                return [k**3*a + 3*k*k*t*b + 3*k*t*t*c + t**3*d]
+            length = (a-b).length + (b-c).length + (c-d).length
+            parameters = adaptive_parameters((0, .25, .5, .75, 1), sample, max(1e-5, length*.0015), 18)
+            result.extend(sample(t)[0] for t in parameters[1:])
     elif kind in {"bspline", "nurbs"}:
         result = spline(points, path.get("weights", [1]*len(points)))
     elif kind == "composite":
@@ -108,7 +111,7 @@ def ring_faces(rings, count, closed=False):
     return faces
 
 
-def swept(path, section):
+def swept(path, section, end_scale=1):
     """최소 회전 프레임을 전달하여 단면이 경로에서 불필요하게 비틀리지 않도록 연결."""
     points = path_points(path)
     closed = path.get("closed", False)
@@ -136,12 +139,17 @@ def swept(path, section):
         last = tangents[-1].rotation_difference(first) @ normals[-1]
         twist = atan2(first.dot(last.cross(normal)), last.dot(normal))
     result = []
+    length = sum(segment.length for segment in segments)
+    distance = 0
     for index,(point,tangent,normal) in enumerate(zip(points,tangents,normals)):
         binormal=tangent.cross(normal)
         correction=twist*index/len(points)
         u=cos(correction)*normal+sin(correction)*binormal
         v=tangent.cross(u)
-        result.extend(point+x*u+y*v for x,y in section)
+        scale = 1 + (end_scale - 1) * distance / length
+        result.extend(point + scale * (x*u + y*v) for x,y in section)
+        if index < len(segments):
+            distance += segments[index].length
     return result, ring_faces(len(points),len(section),closed)
 
 
@@ -155,37 +163,83 @@ def revolved(profile, degrees):
     return points,ring_faces(len(points)//len(profile),len(profile),closed)
 
 
-def surfaced(grid, features):
-    """곡면 제어 격자를 보간하고 지정한 국소 리브와 홈의 실제 변위를 계산."""
+def adaptive_parameters(controls, sample, tolerance, limit):
+    """제어점과 특징 좌표 사이의 실제 현 오차에 따라 표본 분할."""
+    parameters = sorted({round(max(0, min(1, value)), 7) for value in controls})
+    intervals = []
+
+    def queue(left, right):
+        start, end = sample(left), sample(right)
+        error = 0
+        for ratio in (0.25, 0.5, 0.75):
+            middle = sample(left + (right - left) * ratio)
+            error = max(error, max((m - a.lerp(b, ratio)).length
+                                   for a, b, m in zip(start, end, middle)))
+        if error > tolerance and right - left > 1e-6:
+            heappush(intervals, (-error, left, right))
+
+    for left, right in zip(parameters, parameters[1:]):
+        queue(left, right)
+    while intervals and len(parameters) < limit:
+        _, left, right = heappop(intervals)
+        middle = (left + right) / 2
+        parameters.append(middle)
+        queue(left, middle)
+        queue(middle, right)
+    return sorted(parameters)
+
+
+def surfaced(grid, features, relief=None):
+    """곡률이 큰 구간과 홈 또는 리브의 주변만 세밀하게 표본화한 곡면 생성."""
     controls = [[Vector(point) for point in row] for row in grid]
-    width = len(controls[0])-1
-    height = len(controls)-1
-    resolution = min(64, max(12, 6*max(width,height),
-                             ceil(1.3/min(feature["width"] for feature in features)) if features else 0))
-    points = []
-    for j in range(resolution+1):
-        v = j/resolution
-        for i in range(resolution+1):
-            u = i/resolution
-            column = [interpolate(row,u*width) for row in controls]
-            point = interpolate(column,v*height)
-            if features:
-                du = [interpolate(row,max(0,u-.001)*width) for row in controls]
-                du2 = [interpolate(row,min(1,u+.001)*width) for row in controls]
-                tx = interpolate(du2,v*height)-interpolate(du,v*height)
-                ty = interpolate(column,min(1,v+.001)*height)-interpolate(column,max(0,v-.001)*height)
-                normal = tx.cross(ty).normalized()
-                uv = Vector((u,v))
-                for feature in features:
-                    distance = min(line_distance(uv,Vector(a),Vector(b))
-                                   for a,b in zip(feature["line"],feature["line"][1:]))
-                    falloff = max(0,1-distance/feature["width"])
-                    point += normal*(feature["amount"]*falloff**2*(3-2*falloff))
-            points.append(point)
-    row = resolution+1
-    faces = [(j*row+i,j*row+i+1,(j+1)*row+i+1,(j+1)*row+i)
-             for j in range(resolution) for i in range(resolution)]
-    return points,faces
+    width = len(controls[0]) - 1
+    height = len(controls) - 1
+    prepared = [(item, [Vector(point) for point in item["line"]]) for item in features]
+
+    @lru_cache(maxsize=8192)
+    def position(u, v):
+        return interpolate([interpolate(row, u * width) for row in controls], v * height)
+
+    @lru_cache(maxsize=8192)
+    def sample(u, v):
+        point = position(u, v)
+        if not prepared:
+            return point, ()
+        tx = position(min(1, u + .001), v) - position(max(0, u - .001), v)
+        ty = position(u, min(1, v + .001)) - position(u, max(0, v - .001))
+        normal = tx.cross(ty).normalized()
+        uv = Vector((u, v))
+        shifts = []
+        for feature, line in prepared:
+            distance = min(line_distance(uv, a, b) for a, b in zip(line, line[1:]))
+            falloff = max(0, 1 - distance / feature["width"])
+            shifts.append(feature["amount"] * falloff ** 2 * (3 - 2 * falloff) if normal.length else 0)
+        return point + normal * sum(shifts), shifts
+
+    def seeds(axis, count):
+        values = {index / count for index in range(count + 1)}
+        # 특징선의 중심과 양쪽 경계를 보존하고 표본 예산 내에서 구간 분산
+        for feature, line in prepared:
+            coordinates = [point[axis] for point in line]
+            middle = (min(coordinates) + max(coordinates)) / 2
+            half = feature["width"] / 2
+            values.update((middle - half, middle, middle + half))
+            values.update((coordinates[0], coordinates[-1]))
+        return values
+
+    scale = max((controls[0][0] - point).length for row in controls for point in row)
+    tolerance = max(1e-5, scale * 0.001)
+    vertical = seeds(1, height)
+    horizontal = seeds(0, width)
+    u_values = adaptive_parameters(horizontal, lambda u: [sample(u, v)[0] for v in sorted(vertical)], tolerance, 64)
+    v_values = adaptive_parameters(vertical, lambda v: [sample(u, v)[0] for u in u_values], tolerance, 64)
+    samples = [sample(u, v) for v in v_values for u in u_values]
+    if relief is not None and features:
+        relief.extend(max(column, key=abs) for column in zip(*(shifts for _, shifts in samples)))
+    row = len(u_values)
+    faces = [(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i)
+             for j in range(len(v_values) - 1) for i in range(row - 1)]
+    return [point for point, _ in samples], faces
 
 
 def line_distance(point, a, b):

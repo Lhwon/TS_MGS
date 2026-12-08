@@ -9,6 +9,7 @@ from mathutils import Vector
 def main():
     source, width, depth, height, *flags = sys.argv[sys.argv.index("--") + 1:]
     multiview = "multiview" in flags
+    neutral_views = set(flags) - {"multiview"}
     source = Path(source)
     width, depth, height = map(float, (width, depth, height))
     bpy.ops.object.select_all(action="SELECT")
@@ -59,6 +60,15 @@ def main():
         camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = str(source.parent / (label + ".png"))
         bpy.ops.render.render(write_still=True)
+    if neutral_views:
+        scene.display.shading.color_type = "SINGLE"
+        scene.display.shading.single_color = (0.6, 0.6, 0.6)
+        scene.display.shading.show_cavity = True
+        for label in sorted(neutral_views & poses.keys()):
+            camera.location = center + Vector(poses[label]).normalized() * radius * 4
+            camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = str(source.parent / ("neutral-" + label + ".png"))
+            bpy.ops.render.render(write_still=True)
 
 
 if __name__ == "__main__":

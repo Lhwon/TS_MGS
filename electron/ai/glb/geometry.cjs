@@ -84,6 +84,12 @@ const previewGeometry = async ({
   analysis,
 }) => {
   const available = photos.length ? photoViews : basicViews
+  const neutralViews = [
+    ...new Set([
+      'iso',
+      ...photos.map(({ view }) => view).filter((view) => available.includes(view)),
+    ]),
+  ].slice(0, 3)
   await runBlender(
     executable,
     [
@@ -93,20 +99,26 @@ const previewGeometry = async ({
       output,
       ...['width', 'depth', 'height'].map((axis) => String(measured.dimensions[axis])),
       ...(photos.length ? ['multiview'] : []),
+      ...neutralViews,
     ],
     { cwd: directory, signal, timeout: 55000 },
   )
-  const images = Object.fromEntries(
-    await Promise.all(
-      available.map(async (view) => {
-        const data = await fs.readFile(path.join(directory, view + '.png'))
-        if (data.length > 512000 || data.readUInt32BE(0) !== 0x89504e47)
-          throw Error('미리보기 이미지가 올바르지 않습니다.')
-        return [view, 'data:image/png;base64,' + data.toString('base64')]
-      }),
-    ),
-  )
-  if (!photos.length) return { images }
+  const readImages = async (views, prefix = '') =>
+    Object.fromEntries(
+      await Promise.all(
+        views.map(async (view) => {
+          const data = await fs.readFile(path.join(directory, prefix + view + '.png'))
+          if (data.length > 512000 || data.readUInt32BE(0) !== 0x89504e47)
+            throw Error('미리보기 이미지가 올바르지 않습니다.')
+          return [view, 'data:image/png;base64,' + data.toString('base64')]
+        }),
+      ),
+    )
+  const [images, neutral] = await Promise.all([
+    readImages(available),
+    readImages(neutralViews, 'neutral-'),
+  ])
+  if (!photos.length) return { images, neutral }
   const measuredIndices = new Set(analysis.map(({ index }) => index))
   const comparable = photos.filter(
     ({ index, view }) => photoViews.includes(view) && measuredIndices.has(index),
@@ -129,6 +141,7 @@ const previewGeometry = async ({
   const shapeScore = average('shapeScore')
   return {
     images,
+    neutral,
     visual: {
       status: !pairs.length
         ? 'unavailable'
@@ -145,7 +158,7 @@ const previewGeometry = async ({
       matchCount: pairs.length,
       referenceCount: photos.length,
       detail: pairs.length
-        ? '방향이 파악된 사진의 윤곽, 가로세로 비율 및 내부 경계 분포를 비교했습니다.'
+        ? '추정 시점의 윤곽, 경계 일치도, 가로세로 비율과 내부 경계를 비교했습니다.'
         : '전경과 촬영 방향을 모두 확인한 사진이 없습니다. 원본과 미리보기를 직접 확인하세요.',
       pairs,
     },
@@ -156,6 +169,7 @@ const previewGeometry = async ({
 const referenceViews = (references, observed) =>
   references.map(({ name }, index) => ({
     index,
+    id: 'photo_' + (index + 1),
     name,
     used: true,
     view:
@@ -164,4 +178,63 @@ const referenceViews = (references, observed) =>
         ?.view,
   }))
 
-module.exports = { privateEndpoint, analyzePhotos, previewGeometry, referenceViews }
+/** 관련 부품을 잘 보여주는 원본 사진을 우선하고 중복 시점을 줄여 요청 크기 제한 */
+const selectPhotoEvidence = (photos, imageData, parts, limit) => {
+  const relevant = parts.flatMap(({ evidence = [] }) => evidence)
+  const ranked = [...photos].sort((a, b) => {
+    const priority = ({ index }) => relevant.filter((item) => item.index === index).length
+    return priority(b) - priority(a) || Number(!!b.view) - Number(!!a.view)
+  })
+  const selected = []
+  const images = []
+  const views = new Set()
+  for (const allowRepeatedView of [false, true]) {
+    for (const photo of ranked) {
+      if (images.length === limit) break
+      const data = imageData[photo.index]
+      if (
+        !data ||
+        images.includes(data) ||
+        (!allowRepeatedView && photo.view && views.has(photo.view))
+      )
+        continue
+      images.push(data)
+      selected.push({ index: photo.index, id: photo.id, view: photo.view, name: photo.name })
+      if (photo.view) views.add(photo.view)
+    }
+  }
+  return { images, selected }
+}
+
+/** 축이 알려진 정면 및 측면 사진에서 물리 크기 없이 가로·길이 대비 높이의 비율 산출 */
+const projectionRatios = (photos, analysis) => {
+  const measured = new Map(analysis.map(({ index, widthHeight }) => [index, widthHeight]))
+  return Object.fromEntries(
+    [
+      ['width', ['front', 'rear']],
+      ['depth', ['left', 'side']],
+    ].flatMap(([axis, views]) => {
+      const values = photos
+        .filter(({ view }) => views.includes(view))
+        .map(({ index }) => measured.get(index))
+        .filter((value) => Number.isFinite(value) && value > 0)
+        .sort((a, b) => a - b)
+      if (!values.length || values.at(-1) / values[0] > 1.35) return []
+      return [
+        [
+          axis,
+          Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100,
+        ],
+      ]
+    }),
+  )
+}
+
+module.exports = {
+  privateEndpoint,
+  analyzePhotos,
+  previewGeometry,
+  referenceViews,
+  selectPhotoEvidence,
+  projectionRatios,
+}

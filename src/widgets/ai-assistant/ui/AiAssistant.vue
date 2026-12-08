@@ -1144,12 +1144,13 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
 
   try {
     if (glbAvailable.value || regenerate) {
+      const previous = regenerate ?? latestGlb.value?.id
       const model = await requestGlbTurn(
         {
           prompt: question,
           model: selectedModel.value || undefined,
           context,
-          previous: regenerate ?? latestGlb.value?.id,
+          previous,
           images: sentImages.length
             ? sentImages.map(({ name, visionImage }) => ({
                 name: name.slice(0, 255),
@@ -1167,13 +1168,19 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       if (!isCurrentRequest()) return
       if (model) {
         latestGlb.value = model
-        reply.glb = model
-        reply.glbProject = project
-        reply.glbRevision = revision
-        updateMessage(reply.id, model.description || 'GLB 모델을 생성했습니다.')
+        const retained = previous === model.id
+        const resultMessage = retained
+          ? (model.warnings.at(-1) ?? '이전 GLB 모델을 유지했습니다.')
+          : model.description || 'GLB 모델을 생성했습니다.'
+        if (!retained) {
+          reply.glb = model
+          reply.glbProject = project
+          reply.glbRevision = revision
+        }
+        updateMessage(reply.id, resultMessage)
         const exchange: AssistantHistory[] = [
           { role: 'user', content: question },
-          { role: 'assistant', content: `GLB 생성 완료: ${model.name}` },
+          { role: 'assistant', content: retained ? resultMessage : `GLB 생성 완료: ${model.name}` },
         ]
         history.value = [...history.value, ...exchange].slice(-30)
         return

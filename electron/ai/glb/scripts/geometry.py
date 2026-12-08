@@ -1,11 +1,11 @@
 """검증된 모델링 명세에서 Blender 기본 형상과 메시 구성."""
-from math import cos, pi, sin
+from math import atan2, cos, pi, sin
 
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
-from curves import interpolate, profile_points, revolved, ring_faces, surfaced, swept
+from curves import adaptive_parameters, interpolate, profile_points, revolved, ring_faces, surfaced, swept
 
 
 def mesh_object(name, points, faces, weld=False, smooth=False):
@@ -39,29 +39,65 @@ def extruded(item):
     return mesh_object(item["id"], points, faces)
 
 
+def corresponding_profiles(sections):
+    """정점 수가 다른 단면에서 둘레 위치와 모서리를 보존한 대응 표본 생성."""
+    rings = [[Vector(point) for point in section["profile"]] for section in sections]
+    if len({len(ring) for ring in rings}) == 1:
+        return rings
+    samples = set()
+    bounds = []
+    for ring in rings:
+        center = sum(ring, Vector((0, 0))) / len(ring)
+        start = min(range(len(ring)), key=lambda index: abs(atan2(ring[index].y - center.y, ring[index].x - center.x)))
+        points = ring[start:] + ring[:start]
+        distances = [0]
+        for left, right in zip(points, points[1:] + points[:1]):
+            distances.append(distances[-1] + (right - left).length)
+        fractions = [distance / distances[-1] for distance in distances]
+        bounds.append((points + points[:1], fractions))
+        samples.update(min(.9999999, round(value, 7)) for value in fractions[:-1])
+    positions = sorted(samples) if len(samples) <= 64 else [index / 64 for index in range(64)]
+    result = []
+    for points, fractions in bounds:
+        profile = []
+        for value in positions:
+            i = next(index for index in range(len(points) - 1) if value < fractions[index + 1])
+            factor = (value - fractions[i]) / (fractions[i + 1] - fractions[i])
+            profile.append(points[i].lerp(points[i + 1], factor))
+        result.append(profile)
+    return result
+
+
 def lofted(item):
     """깊이 방향의 단면을 연결해 폭과 높이가 달라지는 외피 구성."""
     sections = item["sections"]
-    count = len(sections[0]["profile"])
+    profiles = corresponding_profiles(sections)
+    count = len(profiles[0])
     sections_world = []
-    for section in sections:
+    for section, profile in zip(sections, profiles):
         turn = section.get("roll", 0)*pi/180
         ox,oz = section.get("offset", (0,0))
         sections_world.append([Vector((ox+x*cos(turn)-z*sin(turn), section["depth"], oz+x*sin(turn)+z*cos(turn)))
-                               for x,z in section["profile"]])
+                               for x,z in profile])
     smooth = item.get("interpolation") == "smooth"
     rings = [point for point in sections_world]
     if smooth:
-        rings = []
         columns = [list(column) for column in zip(*sections_world)]
-        for i in range((len(sections)-1)*6+1):
-            position = i/6
+        intervals = len(sections) - 1
+
+        def sample(parameter):
+            position = parameter * intervals
             depth_index = min(int(position), len(sections)-2)
             depth = (sections[depth_index+1]["depth"] - sections[depth_index]["depth"])*(position-depth_index) + sections[depth_index]["depth"]
             ring = [interpolate(column, position) for column in columns]
             for point in ring:
                 point.y = depth
-            rings.append(ring)
+            return ring
+
+        scale = max((point - sections_world[0][0]).length for ring in sections_world for point in ring)
+        parameters = adaptive_parameters([index / intervals for index in range(intervals + 1)],
+                                         sample, max(1e-5, scale * .001), 144)
+        rings = [sample(point) for point in parameters]
     return mesh_object(item["id"], [p for ring in rings for p in ring],
                        ring_faces(len(rings),count), smooth=smooth)
 
@@ -158,12 +194,16 @@ def create_object(item):
     if kind in {"curve", "sweep"}:
         path = item.get("path") or {"kind": "polyline", "points": item["points"]}
         section = item["crossSection"] if kind == "sweep" else {"kind":"circle","size":[2*item["radius"]]*2}
-        return mesh_object(item["id"], *swept(path, profile_points(section)),
+        return mesh_object(item["id"], *swept(path, profile_points(section), item.get("endScale", 1)),
                            smooth=section["kind"] in {"circle","ellipse"})
     if kind == "revolve":
         return mesh_object(item["id"], *revolved(item["profile"],item.get("angle",360)), weld=True, smooth=True)
     if kind == "surface":
-        return mesh_object(item["id"], *surfaced(item["grid"],item.get("features",[])), smooth=True)
+        relief = []
+        obj = mesh_object(item["id"], *surfaced(item["grid"], item.get("features", []), relief), smooth=True)
+        if relief:
+            obj["surface_relief"] = relief
+        return obj
     if kind == "skin":
         return skinned(item)
     if kind == "box" and "cornerRadius" in item:

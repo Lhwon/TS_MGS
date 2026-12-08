@@ -4,12 +4,21 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+const { isDeepStrictEqual } = require('node:util')
+
 const string = (maxLength) => ({ type: 'string', minLength: 1, maxLength })
 const identifier = { ...string(48), pattern: '^[A-Za-z][A-Za-z0-9_-]*$' }
 const number = (minimum, maximum) => ({ type: 'number', minimum, maximum })
+// 물리 치수와 정규화 좌표의 단위 구분
+const lengthFields = new WeakSet()
+const length = (minimum, maximum) => {
+  const field = number(minimum, maximum)
+  lengthFields.add(field)
+  return field
+}
 const integer = (minimum, maximum) => ({ ...number(minimum, maximum), type: 'integer' })
 const array = (items, maxItems, minItems = 0) => ({ type: 'array', items, minItems, maxItems })
-const vec = (minimum, maximum) => array(number(minimum, maximum), 3, 3)
+const vec = (minimum, maximum, component = number) => array(component(minimum, maximum), 3, 3)
 const choice = (...values) => ({ type: 'string', enum: values })
 const object = (properties, required = Object.keys(properties)) => ({
   type: 'object',
@@ -17,11 +26,11 @@ const object = (properties, required = Object.keys(properties)) => ({
   required,
   additionalProperties: false,
 })
-const uv = (minimum, maximum) => array(number(minimum, maximum), 2, 2)
-const polygon = array(uv(-10, 10), 128, 3)
+const uv = (minimum, maximum, component = number) => array(component(minimum, maximum), 2, 2)
+const polygon = array(uv(-10, 10, length), 128, 3)
 const curveKinds = ['polyline', 'arc', 'bezier', 'bspline', 'nurbs']
 const curveFields = {
-  points: array(vec(-30, 30), 40, 2),
+  points: array(vec(-30, 30, length), 40, 2),
   weights: array(number(0.05, 20), 40, 4),
 }
 const segment = object({ kind: choice(...curveKinds), ...curveFields }, ['kind', 'points'])
@@ -37,7 +46,7 @@ const curvePath = object(
 const sectionShape = object(
   {
     kind: choice('circle', 'ellipse', 'rectangle', 'polygon'),
-    size: uv(0.0001, 30),
+    size: uv(0.0001, 30, length),
     outline: polygon,
   },
   ['kind'],
@@ -45,7 +54,7 @@ const sectionShape = object(
 const surfaceFeature = object({
   line: array(uv(0, 1), 12, 2),
   width: number(0.008, 0.35),
-  amount: number(-1, 1),
+  amount: length(-1, 1),
 })
 
 const material = object(
@@ -69,8 +78,8 @@ const material = object(
 )
 const modifier = {
   anyOf: [
-    object({ type: choice('bevel'), width: number(0.00001, 2), segments: integer(1, 4) }),
-    object({ type: choice('array'), count: integer(2, 64), offset: vec(-30, 30) }),
+    object({ type: choice('bevel'), width: length(0.00001, 2), segments: integer(1, 4) }),
+    object({ type: choice('array'), count: integer(2, 64), offset: vec(-30, 30, length) }),
     object({ type: choice('mirror'), axis: choice('X', 'Y', 'Z') }),
     object({
       type: choice('radialArray'),
@@ -78,7 +87,7 @@ const modifier = {
       count: integer(2, 32),
       angle: number(1, 360),
     }),
-    object({ type: choice('solidify'), thickness: number(0.0001, 1) }),
+    object({ type: choice('solidify'), thickness: length(0.0001, 1) }),
     object({ type: choice('subdivision'), levels: integer(1, 2) }),
     object({ type: choice('lattice'), offsets: array(vec(-0.5, 0.5), 8, 8) }),
     object({ type: choice('join'), target: identifier }),
@@ -86,7 +95,7 @@ const modifier = {
       type: choice('split'),
       axis: choice('X', 'Y', 'Z'),
       at: number(0.05, 0.95),
-      gap: number(0.0001, 1),
+      gap: length(0.0001, 1),
     }),
     object(
       {
@@ -112,22 +121,23 @@ const otherTypes = ['mesh', 'loft', 'curve', 'sweep', 'revolve', 'surface', 'ski
 const shapeProperties = {
   id: identifier,
   type: choice(...dimensionedTypes, ...otherTypes),
-  position: vec(-100, 100),
+  position: vec(-100, 100, length),
   rotation: vec(-360, 360),
-  dimensions: vec(0.0001, 100),
-  cornerRadius: number(0.0001, 5),
+  dimensions: vec(0.0001, 100, length),
+  cornerRadius: length(0.0001, 5),
   scale: vec(0.05, 20),
   materialId: identifier,
+  planId: identifier,
   parentId: identifier,
-  vertices: array(vec(-10, 10), 256, 3),
+  vertices: array(vec(-10, 10, length), 256, 3),
   faces: array(array(integer(0, 255), 24, 3), 512, 1),
   profile: polygon,
   sections: array(
     object(
       {
-        depth: number(-30, 30),
-        profile: array(uv(-10, 10), 24, 3),
-        offset: uv(-10, 10),
+        depth: length(-30, 30),
+        profile: array(uv(-10, 10, length), 24, 3),
+        offset: uv(-10, 10, length),
         roll: number(-45, 45),
       },
       ['depth', 'profile'],
@@ -135,15 +145,16 @@ const shapeProperties = {
     24,
     2,
   ),
-  points: array(vec(-30, 30), 128, 2),
-  radius: number(0.0001, 5),
+  points: array(vec(-30, 30, length), 128, 2),
+  radius: length(0.0001, 5),
   path: curvePath,
   crossSection: sectionShape,
+  endScale: number(0.1, 4),
   interpolation: choice('linear', 'smooth'),
   angle: number(5, 360),
-  grid: array(array(vec(-10, 10), 8, 2), 8, 2),
+  grid: array(array(vec(-10, 10, length), 8, 2), 8, 2),
   edges: array(array(integer(0, 63), 2, 2), 63, 1),
-  radii: array(uv(0.001, 2), 64, 2),
+  radii: array(uv(0.001, 2, length), 64, 2),
   features: array(surfaceFeature, 6),
   modifiers: array(modifier, 6),
   helper: { type: 'boolean' },
@@ -158,18 +169,18 @@ const shapeFields = {
   extrude: ['dimensions', 'profile'],
   mesh: ['vertices', 'faces'],
   loft: ['sections', 'interpolation'],
-  sweep: ['path', 'crossSection'],
+  sweep: ['path', 'crossSection', 'endScale'],
   curve: ['radius', 'path', 'points'],
   revolve: ['profile', 'angle'],
   surface: ['grid', 'features'],
   skin: ['points', 'edges', 'radii'],
   group: [],
 }
-const optionalFields = new Set(['cornerRadius', 'interpolation', 'angle', 'features'])
+const optionalFields = new Set(['cornerRadius', 'interpolation', 'angle', 'features', 'endScale'])
 const shape = {
   anyOf: Object.entries(shapeFields).map(([type, fields]) => {
     const keys = ['id', 'position', 'rotation', 'scale', 'parentId', ...fields]
-    if (type !== 'group') keys.push('materialId', 'modifiers', 'helper')
+    if (type !== 'group') keys.push('materialId', 'modifiers', 'helper', 'planId')
     const properties = Object.fromEntries(keys.map((key) => [key, shapeProperties[key]]))
     return object({ type: choice(type), ...properties }, [
       'id',
@@ -182,27 +193,114 @@ const shape = {
 }
 const constructionFields = new Set(Object.values(shapeFields).flat())
 
+/** 구분 기호와 대소문자 차이만 허용하는 참조 이름 정규화 */
+const referenceKey = (value) =>
+  typeof value === 'string'
+    ? value
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[\s_-]+/g, '')
+    : undefined
+
+/** 동일한 후보가 하나일 때만 참조 오탈자 복구 */
+const resolveReference = (id, ids) => {
+  if (typeof id !== 'string' || ids.includes(id)) return id
+  const candidates = ids.filter((candidate) => referenceKey(candidate) === referenceKey(id))
+  return candidates.length === 1 ? candidates[0] : id
+}
+
+/** 명시된 타입이나 단위가 해석 가능한 값의 정규화 */
+const normalizeValues = (schema, value) => {
+  if (schema.anyOf) {
+    const variant = schema.anyOf.find(({ properties }) =>
+      properties.type.enum.includes(value?.type),
+    )
+    return variant ? normalizeValues(variant, value) : value
+  }
+  if (schema.type === 'array' && Array.isArray(value) && value.length <= schema.maxItems)
+    return value.map((entry) => normalizeValues(schema.items, entry))
+  if (schema.type === 'object' && value && typeof value === 'object' && !Array.isArray(value))
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        Object.hasOwn(schema.properties, key)
+          ? normalizeValues(schema.properties[key], entry)
+          : entry,
+      ]),
+    )
+  if (typeof value !== 'string') return value
+  if (schema.type === 'boolean' && /^(?:true|false)$/.test(value.trim()))
+    return value.trim() === 'true'
+  if (schema.type !== 'number' && schema.type !== 'integer') return value
+  const numeric = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:\s*(mm|cm|m))?$/i.exec(
+    value.trim(),
+  )
+  if (!numeric || (numeric[2] && !lengthFields.has(schema))) return value
+  const result =
+    Number(numeric[1]) * (numeric[2] ? { mm: 0.001, cm: 0.01, m: 1 }[numeric[2].toLowerCase()] : 1)
+  return Number.isFinite(result) ? result : value
+}
+
 /** 선택한 형상에서 사용하지 않는 다른 형상의 입력과 빈 부모 표기 정리 */
 const prepareSpecification = (value) => {
   if (!Array.isArray(value?.objects)) return value
-  const namedNull = value.objects.some((item) => item?.id === 'null')
-  return {
+  const ids = value.objects.map((item) => item?.id).filter((id) => typeof id === 'string')
+  const materials = Array.isArray(value.materials)
+    ? value.materials.map((item) => item?.id).filter((id) => typeof id === 'string')
+    : []
+  const namedNull = ids.includes('null')
+  return normalizeValues(specificationSchema, {
     ...value,
     objects: value.objects.map((item) => {
       if (typeof item?.type !== 'string' || !Object.hasOwn(shapeFields, item.type)) return item
       const used = new Set(shapeFields[item.type])
+      const fields = {
+        ...item,
+        ...(Object.hasOwn(item, 'parentId')
+          ? { parentId: resolveReference(item.parentId, ids) }
+          : {}),
+        ...(Object.hasOwn(item, 'materialId')
+          ? { materialId: resolveReference(item.materialId, materials) }
+          : {}),
+        ...(Array.isArray(item.modifiers)
+          ? {
+              modifiers: item.modifiers.map((mod) =>
+                mod && Object.hasOwn(mod, 'target')
+                  ? { ...mod, target: resolveReference(mod.target, ids) }
+                  : mod,
+              ),
+            }
+          : {}),
+      }
       return Object.fromEntries(
-        Object.entries(item).filter(
+        Object.entries(fields).filter(
           ([key, value]) =>
             !(key === 'parentId' && (value === null || (!namedNull && value === 'null'))) &&
             (!constructionFields.has(key) || used.has(key)),
         ),
       )
     }),
-  }
+    ...(Array.isArray(value.alignments)
+      ? {
+          alignments: value.alignments.map((entry) =>
+            entry && typeof entry === 'object'
+              ? {
+                  ...entry,
+                  ...(Object.hasOwn(entry, 'object')
+                    ? { object: resolveReference(entry.object, ids) }
+                    : {}),
+                  ...(Object.hasOwn(entry, 'target')
+                    ? { target: resolveReference(entry.target, ids) }
+                    : {}),
+                }
+              : entry,
+          ),
+        }
+      : {}),
+  })
 }
 const expectedDimensions = object(
-  { width: number(0.001, 100), depth: number(0.001, 100), height: number(0.001, 100) },
+  { width: length(0.001, 100), depth: length(0.001, 100), height: length(0.001, 100) },
   [],
 )
 const anchor = choice('min', 'center', 'max')
@@ -213,7 +311,7 @@ const alignment = object(
     axis: choice('X', 'Y', 'Z'),
     anchor,
     targetAnchor: anchor,
-    offset: number(-10, 10),
+    offset: length(-10, 10),
   },
   ['object', 'target', 'axis', 'anchor', 'targetAnchor'],
 )
@@ -246,19 +344,92 @@ const revisionSchema = object(
   },
   [],
 )
+
+/** 분할 설계에서 계획한 공법과 결합·절삭용 기본 형상만 구조화 응답에 제공 */
+const batchSpecificationSchema = (parts, continuation) => {
+  const schema = continuation ? revisionSchema : specificationSchema
+  const allowed = new Set([
+    'group',
+    'box',
+    'cylinder',
+    'cone',
+    'sphere',
+    ...parts.map(({ construction }) => construction),
+  ])
+  const planIds = parts.flatMap(({ id, alias }) => [id, alias])
+  const variants = shape.anyOf
+    .filter(({ properties }) => allowed.has(properties.type.enum[0]))
+    .map((variant) =>
+      variant.properties.planId
+        ? { ...variant, properties: { ...variant.properties, planId: choice(...planIds) } }
+        : variant,
+    )
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      objects: { ...schema.properties.objects, items: { anyOf: variants } },
+    },
+  }
+}
 const routeSchema = object(
   {
     action: choice('delegate', 'create', 'revise'),
     request: { type: 'string', maxLength: 4000 },
     name: string(80),
     complexity: choice('regular', 'complex'),
+    edit: choice('appearance', 'geometry', 'redesign'),
   },
   ['action', 'request'],
+)
+// 원본 사진에서 관찰한 부품 및 형상 단서의 정규화 좌표
+const photoEvidence = array(
+  object({ index: integer(0, 7), region: array(number(0, 1), 4, 4) }, ['index']),
+  3,
+)
+const featureKinds = ['curvature', 'bend', 'recess', 'ridge', 'opening', 'rounding', 'thickness']
+const features = array(
+  object(
+    {
+      id: identifier,
+      kind: choice(...featureKinds),
+      source: choice('observed', 'estimated'),
+      direction: choice('longitudinal', 'transverse', 'compound'),
+      line: array(uv(0, 1), 12, 2),
+      value: number(0.0001, 180),
+      unit: choice('meter', 'degree'),
+      confidence: choice('low', 'medium', 'high'),
+      quote: string(160),
+    },
+    ['id', 'kind', 'source'],
+  ),
+  5,
 )
 const photoReferenceSchema = object(
   {
     subject: string(120),
-    parts: array(object({ name: string(80), count: integer(1, 64), cue: string(150) }), 16, 1),
+    parts: array(
+      object(
+        {
+          id: identifier,
+          name: string(80),
+          count: integer(1, 64),
+          cue: string(150),
+          evidence: photoEvidence,
+          features,
+          profile: array(uv(0, 1), 18, 3),
+          category: choice('flat', 'curved', 'sectioned', 'tubular', 'solid', 'frame'),
+          symmetric: { type: 'boolean' },
+          connection: string(100),
+          material: string(80),
+          relativeSize: uv(0, 1),
+          color: { ...string(7), pattern: '^#[0-9a-fA-F]{6}$' },
+        },
+        ['name', 'count', 'cue'],
+      ),
+      16,
+      1,
+    ),
     hasOpenSpace: { type: 'boolean' },
     silhouette: string(350),
     views: array(
@@ -284,15 +455,21 @@ const photoReferenceSchema = object(
 )
 const planSchema = object({
   parts: array(
-    object({
-      id: identifier,
-      intent: string(160),
-      construction: choice(...dimensionedTypes, ...otherTypes),
-      operations: array(
-        choice(...modifier.anyOf.map(({ properties }) => properties.type.enum[0])),
-        6,
-      ),
-    }),
+    object(
+      {
+        id: identifier,
+        intent: string(160),
+        construction: choice(...dimensionedTypes, ...otherTypes),
+        referenceId: identifier,
+        evidence: photoEvidence,
+        features,
+        operations: array(
+          choice(...modifier.anyOf.map(({ properties }) => properties.type.enum[0])),
+          6,
+        ),
+      },
+      ['id', 'intent', 'construction', 'operations'],
+    ),
     20,
     1,
   ),
@@ -301,7 +478,10 @@ const planSchema = object({
 /** 명세와 구조화 응답에서 사용하는 제한된 JSON Schema 규칙 검증 */
 const verify = (schema, value, field = '명세') => {
   const fail = () => {
-    throw new Error(field + '의 형식 또는 범위를 확인하세요.')
+    throw Object.assign(new Error(field + '의 형식 또는 범위를 확인하세요.'), {
+      code: 'GLB_SCHEMA',
+      field,
+    })
   }
   if (schema.anyOf) {
     const variant = schema.anyOf.find(({ properties }) =>
@@ -319,7 +499,11 @@ const verify = (schema, value, field = '명세') => {
       verify(schema.properties[key], value[key], field + '.' + key)
     }
     const missing = schema.required.find((key) => !Object.hasOwn(value, key))
-    if (missing) throw new Error(field + '.' + missing + ' 값이 필요합니다.')
+    if (missing)
+      throw Object.assign(new Error(field + '.' + missing + ' 값이 필요합니다.'), {
+        code: 'GLB_SCHEMA',
+        field: field + '.' + missing,
+      })
   } else if (schema.type === 'array') {
     if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems)
       fail()
@@ -343,12 +527,68 @@ const verify = (schema, value, field = '명세') => {
     fail()
 }
 
-/** 객체 순서를 보존하며 변경 ID와 추가 ID만 반영하는 명세 병합 */
+/** 같은 ID의 서로 다른 필드나 같은 값만 합치고 상충하는 값 차단 */
+const mergeEdits = (updates, keyOf) => {
+  const result = new Map()
+  for (const item of updates) {
+    const id = keyOf(item)
+    const previous = result.get(id) ?? {}
+    for (const [field, value] of Object.entries(item)) {
+      if (Object.hasOwn(previous, field) && !isDeepStrictEqual(previous[field], value))
+        throw Object.assign(
+          new Error('같은 부품에 서로 다른 수정이 요청되었습니다: ' + id + '/' + field),
+          { code: 'GLB_EDIT_CONFLICT', ids: [item.id ?? item.object] },
+        )
+    }
+    result.set(id, { ...previous, ...item })
+  }
+  return [...result.values()]
+}
+
+/** 수정 명세를 적용하기 전 타입, 중복, 대상 및 삭제 의도 검증 */
+const normalizeRevision = (base, value) => {
+  const patch = normalizeValues(revisionSchema, value)
+  verify(revisionSchema, patch, '수정 명세')
+  for (const [key, remove, required] of [
+    ['objects', 'removeObjects', ['type']],
+    ['materials', 'removeMaterials', material.required],
+  ]) {
+    const ids = base[key].map(({ id }) => id)
+    const changes = mergeEdits(
+      (patch[key] ?? []).map((item) => ({ ...item, id: resolveReference(item.id, ids) })),
+      ({ id }) => id,
+    )
+    const removals = [...new Set((patch[remove] ?? []).map((id) => resolveReference(id, ids)))]
+    const conflict = changes.find(({ id }) => removals.includes(id))
+    const unknown =
+      removals.find((id) => !ids.includes(id)) ??
+      changes.find(
+        (item) => !ids.includes(item.id) && required.some((field) => !Object.hasOwn(item, field)),
+      )?.id
+    if (conflict)
+      throw Object.assign(
+        new Error('같은 부품의 수정과 삭제가 함께 요청되었습니다: ' + conflict.id),
+        { code: 'GLB_EDIT_CONFLICT', ids: [conflict.id] },
+      )
+    if (unknown)
+      throw Object.assign(new Error('존재하지 않는 수정 또는 삭제 대상입니다: ' + unknown), {
+        code: 'GLB_REFERENCE',
+        ids: [unknown],
+      })
+    if (Object.hasOwn(patch, key)) patch[key] = changes
+    if (Object.hasOwn(patch, remove)) patch[remove] = removals
+  }
+  if (patch.alignments)
+    patch.alignments = mergeEdits(
+      patch.alignments.map((entry) => ({ offset: 0, ...entry })),
+      ({ object, axis }) => object + ':' + axis,
+    )
+  return patch
+}
+
+/** 객체 순서를 보존하며 검증된 변경과 삭제 적용 */
 const replaceById = (items, updates = [], removals = []) => {
   const merged = new Map(items.map((item) => [item.id, item]))
-  const changed = new Set(updates.map(({ id }) => id))
-  if (changed.size !== updates.length || removals.some((id) => changed.has(id) || !merged.has(id)))
-    throw new Error('같은 ID를 중복 수정하거나 수정과 삭제를 동시에 할 수 없습니다.')
   for (const id of removals) merged.delete(id)
   for (const item of updates) merged.set(item.id, { ...merged.get(item.id), ...item })
   return [...merged.values()]
@@ -499,10 +739,12 @@ const validateSpecification = (value) => {
       if (item.sections)
         return {
           ...item,
-          sections: item.sections.map((section) => ({
-            ...section,
-            profile: openProfile(section.profile, false),
-          })),
+          sections: item.sections
+            .map((section) => ({
+              ...section,
+              profile: openProfile(section.profile, false),
+            }))
+            .sort((a, b) => a.depth - b.depth),
         }
       return item
     }),
@@ -513,6 +755,11 @@ const validateSpecification = (value) => {
   let estimated = 0
   if (materials.size !== value.materials.length) throw new Error('재질 ID가 중복되었습니다.')
   value.objects = dependencyOrder(value.objects)
+  if (value.alignments)
+    value.alignments = mergeEdits(
+      value.alignments.map((entry) => ({ offset: 0, ...entry })),
+      ({ object, axis }) => object + ':' + axis,
+    )
   const solidIds = new Set(
     value.objects.filter(({ type, helper }) => type !== 'group' && !helper).map(({ id }) => id),
   )
@@ -555,14 +802,10 @@ const validateSpecification = (value) => {
       item.type === 'loft' &&
       (!item.sections ||
         item.sections.some(
-          (section, index, sections) =>
-            section.profile.length !== sections[0].profile.length ||
-            (index > 0 && section.depth <= sections[index - 1].depth),
+          (section, index, sections) => index > 0 && section.depth <= sections[index - 1].depth,
         ))
     )
-      throw new Error(
-        'Loft 단면은 깊이 순서대로 정렬하고 각 단면의 정점 수를 일치시키세요: ' + item.id,
-      )
+      throw new Error('Loft 단면은 서로 다른 깊이 순서대로 정렬하세요: ' + item.id)
     if (item.type === 'extrude' && !item.profile)
       throw new Error('돌출 단면을 지정하세요: ' + item.id)
     if (item.type === 'loft') {
@@ -579,6 +822,8 @@ const validateSpecification = (value) => {
       if (!section || (section.kind === 'polygon' ? !section.outline : !section.size))
         throw Error('Sweep 단면과 치수를 지정하세요: ' + item.id)
       if (section.outline) profileWinding(section.outline)
+      if (item.endScale !== undefined && item.endScale !== 1 && item.path.closed)
+        throw Error('닫힌 스윕의 시작과 끝 단면 크기는 같아야 합니다: ' + item.id)
     }
     if (
       item.type === 'surface' &&
@@ -598,9 +843,10 @@ const validateSpecification = (value) => {
     if (item.type === 'skin') vertices = item.points.length * 32
     if (item.type === 'loft')
       vertices =
-        item.sections.length *
-        item.sections[0].profile.length *
-        (item.interpolation === 'smooth' ? 6 : 1)
+        (item.interpolation === 'smooth' ? 144 : item.sections.length) *
+        (item.sections.every(({ profile }) => profile.length === item.sections[0].profile.length)
+          ? item.sections[0].profile.length
+          : 64)
     if (item.type === 'sweep' || item.path || item.type === 'surface' || item.type === 'revolve')
       vertices =
         item.type === 'surface' ? 4225 : item.type === 'revolve' ? item.profile.length * 72 : 8192
@@ -657,10 +903,10 @@ const validateSpecification = (value) => {
 
 /** 검증된 부분 수정과 직전 모델을 병합한 다음 전체 명세 재검증 */
 const revise = (base, patch) => {
-  verify(revisionSchema, patch, '수정 명세')
+  patch = normalizeRevision(base, patch)
   const { materials, objects, removeMaterials, removeObjects, expectedDimensions, ...fields } =
     patch
-  return validateSpecification({
+  const merged = {
     ...base,
     ...fields,
     expectedDimensions: { ...base.expectedDimensions, ...expectedDimensions },
@@ -677,16 +923,45 @@ const revise = (base, patch) => {
         ),
       )
     }),
+  }
+  // 삭제 전 식별자를 기준으로 검증하여 별칭 정규화로 다른 부품에 연결되는 상황 방지
+  const removed = [
+    [
+      base.objects,
+      removeObjects,
+      [
+        ...merged.objects.flatMap(({ parentId, modifiers }) => [
+          parentId,
+          ...(modifiers ?? []).map(({ target }) => target),
+        ]),
+        ...(merged.alignments ?? []).flatMap(({ object, target }) => [object, target]),
+      ],
+    ],
+    [base.materials, removeMaterials, merged.objects.map(({ materialId }) => materialId)],
+  ].flatMap(([original, removals, references]) => {
+    if (!removals?.length) return []
+    const ids = original.map(({ id }) => id)
+    return references.map((id) => resolveReference(id, ids)).filter((id) => removals.includes(id))
   })
+  if (removed.length)
+    throw Object.assign(Error('다른 부품에서 참조 중인 대상은 삭제할 수 없습니다.'), {
+      code: 'GLB_REFERENCE',
+      ids: [...new Set(removed)],
+    })
+  return validateSpecification(merged)
 }
 
 module.exports = {
   specificationSchema,
   planSchema,
   revisionSchema,
+  batchSpecificationSchema,
   routeSchema,
   photoReferenceSchema,
   verify,
+  referenceKey,
+  resolveReference,
+  normalizeRevision,
   prepareSpecification,
   validateSpecification,
   revise,

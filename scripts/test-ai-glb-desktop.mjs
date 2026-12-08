@@ -47,6 +47,7 @@ const specification = {
 const observations = []
 const plans = []
 const revisions = []
+let failRegeneration = false
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
@@ -64,32 +65,44 @@ const server = createServer(async (request, response) => {
             done: true,
             message: {
               content: JSON.stringify(
-                properties?.action
-                  ? {
-                      action: 'create',
-                      request: '산업용 작업대 생성',
-                    }
-                  : properties?.subject
+                failRegeneration && properties?.schemaVersion
+                  ? { ...specification, objects: [] }
+                  : properties?.action
                     ? {
-                        subject: '작업대',
-                        parts: [
-                          { name: '상판', count: 1, cue: '수평 판' },
-                          { name: '다리', count: 4, cue: '모서리에 위치한 지지대' },
-                        ],
-                        hasOpenSpace: true,
-                        silhouette: '얇은 직사각형 상판과 네 모서리 지지대',
+                        action: 'create',
+                        request: '산업용 작업대 생성',
                       }
-                    : properties?.parts
+                    : properties?.subject
                       ? {
+                          subject: '작업대',
                           parts: [
-                            { id: 'top', intent: '수평 판', construction: 'box', operations: [] },
+                            { name: '상판', count: 1, cue: '수평 판' },
+                            { name: '다리', count: 4, cue: '모서리에 위치한 지지대' },
                           ],
+                          hasOpenSpace: true,
+                          silhouette: '얇은 직사각형 상판과 네 모서리 지지대',
                         }
-                      : properties?.review
-                        ? { review: '형상 검토 완료', issues: [] }
-                        : properties?.removeObjects
-                          ? { objects: [{ id: 'top', cornerRadius: 0.015 }] }
-                          : specification,
+                      : properties?.parts
+                        ? {
+                            parts: [
+                              { id: 'top', intent: '수평 판', construction: 'box', operations: [] },
+                            ],
+                          }
+                        : properties?.review
+                          ? { review: '형상 검토 완료', issues: [] }
+                          : properties?.removeObjects
+                            ? { objects: [{ id: 'top', cornerRadius: 0.015 }] }
+                            : body.messages?.some(({ content }) =>
+                                  content.includes('Prior validation'),
+                                )
+                              ? {
+                                  ...specification,
+                                  objects: [
+                                    { ...specification.objects[0], cornerRadius: 0.015 },
+                                    specification.objects[1],
+                                  ],
+                                }
+                              : specification,
               ),
             },
           }
@@ -222,11 +235,24 @@ try {
   assert.equal(await page.getByTestId('drawing-attachment').count(), 0)
   assert.equal(observations.length, 1)
   assert.ok(observations[0].content.includes(JSON.stringify(names)))
-  assert.equal(observations[0].images.length, 8)
-  assert.equal(new Set(observations[0].images).size, 8)
+  assert.equal(observations[0].images.length, 4)
+  assert.equal(new Set(observations[0].images).size, 4)
   assert.equal(plans.length, 1)
-  assert.ok(!plans[0].some(({ images }) => images?.length))
+  assert.ok(plans[0].some(({ images }) => images?.length === 3))
   console.log('사진 8장 선택·한도·개별 제거·Ollama 다각도 관찰 통과')
+  await page.getByRole('button', { name: '원본 이미지 비교' }).click()
+  const comparison = page.getByRole('dialog')
+  await comparison.getByRole('combobox', { name: '참조 사진' }).press('Space')
+  await page.getByRole('option', { name: '사시도.png', exact: true }).click()
+  await comparison.getByRole('button', { name: '무재질 보기', exact: true }).click()
+  assert.equal(
+    await comparison
+      .getByRole('button', { name: '재질 보기', exact: true })
+      .getAttribute('aria-pressed'),
+    'true',
+  )
+  await comparison.getByRole('button', { name: '닫기', exact: true }).click()
+  await comparison.waitFor({ state: 'hidden' })
   await preview.click()
   await page.getByTestId('glb-preview-canvas').waitFor({ timeout: 30000 })
   await page.getByRole('button', { name: '격자', exact: true }).click()
@@ -260,10 +286,24 @@ try {
   await page.getByRole('button', { name: '다시 생성', exact: true }).click()
   assert.equal(await page.getByRole('dialog').count(), 0)
   await preview.nth(1).waitFor({ timeout: 90000 })
-  assert.equal(revisions.length, 1)
-  assert.ok(revisions[0].some(({ content }) => content.includes('Prior validation')))
+  const rebuilt = plans.find((messages) =>
+    messages.some(({ content }) => content.includes('Prior validation')),
+  )
+  assert.ok(rebuilt?.some(({ images }) => images?.length === 3))
+  assert.ok(
+    !revisions.some((messages) =>
+      messages.some(({ content }) => content.includes('Prior validation')),
+    ),
+  )
   assert.equal(await readFile(path.join(data, 'image3d.json'), 'utf8'), obsoleteSettings)
   console.log('기존 옵션 설정 무시 및 별도 팝업 없는 재생성 통과')
+  failRegeneration = true
+  await page.getByRole('button', { name: '다시 생성', exact: true }).last().click()
+  await page
+    .getByText('요청한 부품의 설계를 검증하지 못했습니다. 이전 모델을 유지했습니다.')
+    .waitFor({ timeout: 90000 })
+  assert.equal(await preview.count(), 2)
+  console.log('재생성 실패 후 이전 결과 보존 및 생성 완료 중복 표시 방지 통과')
 } catch (cause) {
   console.error(cause)
   throw cause

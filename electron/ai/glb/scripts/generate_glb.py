@@ -10,11 +10,11 @@ from mathutils import Matrix, Vector
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from geometry import create_object, ensure_texture_coordinates
-from operations import align_objects, apply, signature
+from operations import align_objects, apply, mesh_evidence, signature
 from appearance import add_edge_detail, create_material
 
 
-def bounds_and_budget(objects):
+def bounds_and_budget(objects, measure_shapes=False):
     minimum = Vector((float("inf"),) * 3)
     maximum = -minimum
     vertices, polygons, meshes = 0, 0, 0
@@ -50,7 +50,8 @@ def bounds_and_budget(objects):
                 minimum[axis] = min(minimum[axis], lo[axis])
                 maximum[axis] = max(maximum[axis], hi[axis])
             parts.append({"id": obj.name, "lower": [round(x, 5) for x in lo],
-                          "upper": [round(x, 5) for x in hi]})
+                          "upper": [round(x, 5) for x in hi],
+                          **(mesh_evidence(mesh) if measure_shapes else {})})
         finally:
             evaluated.to_mesh_clear()
     size = maximum - minimum
@@ -82,7 +83,10 @@ def main():
     visible = []
     trace = []
     for item in spec["objects"]:
-        obj = create_object(item)
+        try:
+            obj = create_object(item)
+        except (RuntimeError, ValueError) as error:
+            raise ValueError(f"{item['id']}/{item['type']}: {error}") from error
         obj.name = item["id"]
         if "parentId" in item:
             obj.parent = objects[item["parentId"]]
@@ -107,7 +111,8 @@ def main():
                 )
 
         if item["type"] in {"curve", "sweep", "loft", "extrude", "revolve", "surface", "skin"}:
-            trace.append({"object":obj.name,"operation":item["type"],"after":signature(obj)})
+            trace.append({"object":obj.name,"operation":item["type"],"after":signature(obj),
+                          **({"relief": list(obj.get("surface_relief", []))} if item["type"] == "surface" else {})})
         for modifier in item.get("modifiers", []):
             try:
                 trace.append(apply(obj, modifier, objects))
@@ -132,7 +137,8 @@ def main():
         else:
             factors = tuple(ratios.get(axis, 1) for axis in ("width", "depth", "height"))
         if not all(0.2 <= value <= 5 for value in factors):
-            raise ValueError("정형 설계의 비율이 요청 치수와 너무 다릅니다.")
+            measured = dict(zip(("width", "depth", "height"), (round(value, 4) for value in size)))
+            raise ValueError(f"정형 설계의 비율이 요청 치수와 너무 다릅니다. 실측(m)={measured}, 요청(m)={expected}")
         correction = Matrix.Diagonal((*factors, 1)) @ Matrix.Translation(-pivot)
         for obj in objects.values():
             if obj.parent is None:
@@ -143,7 +149,17 @@ def main():
             if obj.parent is None:
                 obj.location -= pivot
         bpy.context.view_layer.update()
-    _, _, size, vertices, polygons, meshes, parts = bounds_and_budget(visible)
+    _, _, size, vertices, polygons, meshes, parts = bounds_and_budget(visible, measure_shapes=True)
+    planned = {item["id"]: item["planId"] for item in spec["objects"] if "planId" in item}
+    for part in parts:
+        part["meshId"] = objects[part["id"]].data.name
+        if part["id"] in planned:
+            part["planId"] = planned[part["id"]]
+    for index, operation in enumerate(trace, start=1):
+        operation["id"] = f"operation_{index}"
+        plan_id = planned.get(operation.get("object"))
+        if plan_id:
+            operation["planId"] = plan_id
     bpy.ops.object.select_all(action="DESELECT")
     for obj in visible:
         obj.select_set(True)

@@ -11,8 +11,8 @@ const { tmpdir } = require('node:os')
 const { randomUUID } = require('node:crypto')
 const { runBlender } = require('../electron/ai/glb/blender.cjs')
 const { createGlbService } = require('../electron/ai/glb/service.cjs')
-const { validateSpecification } = require('../electron/ai/glb/specification.cjs')
-const { verifyGlb } = require('../electron/ai/glb/validation.cjs')
+const { revise, validateSpecification } = require('../electron/ai/glb/specification.cjs')
+const { partGeometryIssues, planPartId, verifyGlb } = require('../electron/ai/glb/validation.cjs')
 
 const wood = {
   id: 'wood',
@@ -175,6 +175,8 @@ const run = async () => {
   let observationCount = 0
   let checkLayout = false
   let imagePlan
+  let planResponse
+  let designResponse
   let observation = {
     subject: '검증 대상',
     parts: [{ name: '몸체', count: 1, cue: '단순 외곽' }],
@@ -197,7 +199,9 @@ const run = async () => {
           done: true,
           message: {
             content: JSON.stringify({
-              parts: [{ id: 'top', intent: 'flat plate', construction: 'box', operations: [] }],
+              parts: planResponse?.(body) ?? [
+                { id: 'top', intent: 'flat plate', construction: 'box', operations: [] },
+              ],
             }),
           },
         }
@@ -234,12 +238,13 @@ const run = async () => {
           ? { review: '형상 검토 완료', issues: [] }
           : properties.subject
             ? observation
-            : payload
+            : (designResponse?.(body) ?? payload)
       return { done: true, message: { content: JSON.stringify(answer) } }
     },
   })
   const turn = (options = {}, callback = () => {}) =>
     service.turn({ id: randomUUID(), prompt: '검증', ...options }, callback)
+  const causedBy = (pattern) => (error) => pattern.test(error.cause?.message ?? error.message)
   try {
     assert.throws(() => validateSpecification({ ...fixtures[0], script: 'deny' }), /형식/)
 
@@ -257,11 +262,16 @@ const run = async () => {
         { depth: 2, profile: crossSection },
       ],
     }
+    const repairedOrder = validateSpecification({
+      ...fixtures[0],
+      objects: [{ ...loft, sections: [...loft.sections].reverse() }],
+    })
+    assert.deepEqual(repairedOrder.objects[0].sections, loft.sections)
     assert.throws(
       () =>
         validateSpecification({
           ...fixtures[0],
-          objects: [{ ...loft, sections: [...loft.sections].reverse() }],
+          objects: [{ ...loft, sections: [loft.sections[0], loft.sections[0]] }],
         }),
       /깊이 순서/,
     )
@@ -294,7 +304,7 @@ const run = async () => {
     await assert.rejects(service.read('../../other.glb'), /만료/)
 
     invalid = 3
-    await assert.rejects(turn(), /JSON/)
+    await assert.rejects(turn(), causedBy(/JSON/))
 
     // 기본 박스 치수가 누락되어도 원문의 전체 치수 보존
     const boxWithoutDimensions = { id: 'box_body', type: 'box', materialId: 'wood' }
@@ -317,7 +327,7 @@ const run = async () => {
       ...payload,
       objects: [boxWithoutDimensions, { ...boxWithoutDimensions, id: 'lid' }],
     }
-    await assert.rejects(turn({ prompt }), /objects\[0\]\.dimensions/)
+    await assert.rejects(turn({ prompt }), causedBy(/objects\[0\]\.dimensions/))
 
     // 상판의 가로와 깊이 및 두께를 유지하면서 평면 모서리 가공 검증
     const roundedTop = {
@@ -366,17 +376,96 @@ const run = async () => {
       )
     }
     const before = service.file(first.id).spec
+    const ambiguousPlan = { parts: [{ id: 'part-001' }, { id: 'part_001' }] }
+    assert.equal(planPartId({ id: 'part_001_shell' }, { parts: [{ id: 'part-001' }] }), 'part-001')
+    assert.equal(planPartId({ id: 'part_001_shell' }, ambiguousPlan), undefined)
+    assert.equal(planPartId({ id: 'part_001_shell', planId: 'foreign' }, ambiguousPlan), undefined)
+    const merged = revise(before, {
+      objects: [
+        { id: 'plank', position: ['0', '-44cm', '136mm'] },
+        { id: 'plank', position: [0, -0.44, 0.136], rotation: [0, 0, 1] },
+      ],
+    })
+    assert.deepEqual(merged.objects[0].position, [0, -0.44, 0.136])
+    assert.deepEqual(merged.objects[0].rotation, [0, 0, 1])
+    assert.throws(
+      () => revise(before, { objects: [{ id: 'plank', rotation: ['1mm', 0, 0] }] }),
+      /rotation/,
+    )
+    assert.throws(
+      () => revise(before, { objects: [{ id: 'absent', position: [0, 0, 0] }] }),
+      /존재하지 않는/,
+    )
+    assert.throws(() => revise(fixtures[1], { removeObjects: ['frame'] }), {
+      code: 'GLB_REFERENCE',
+      ids: ['frame'],
+    })
+    assert.throws(
+      () =>
+        revise(
+          {
+            ...fixtures[1],
+            objects: [{ id: 'second_group', type: 'group' }, ...fixtures[1].objects],
+          },
+          {
+            objects: [
+              { id: 'frame', parentId: 'second_group' },
+              { id: 'second_group', parentId: 'frame' },
+            ],
+          },
+        ),
+      /순환/,
+    )
+    assert.throws(
+      () => validateSpecification({ ...before, objects: [before.objects[0], before.objects[0]] }),
+      /중복/,
+    )
+    const conflict = { objects: [{ id: 'plank', rotation: [0, 0, 8] }], removeObjects: ['plank'] }
+    assert.throws(() => revise(before, conflict), { code: 'GLB_EDIT_CONFLICT' })
+    assert.throws(
+      () =>
+        revise(before, { objects: [...conflict.objects, { id: 'plank', rotation: [0, 0, 9] }] }),
+      { code: 'GLB_EDIT_CONFLICT' },
+    )
     action = 'revise'
     payload = { materials: [{ ...wood, id: 'unused_gray', color: '#808080' }] }
-    await assert.rejects(turn({ previous: first.id }), /적용할 변경 사항/)
-    payload = { materials: [{ id: wood.id, color: '#808080' }] }
+    const retained = await turn({ previous: first.id })
+    assert.equal(retained.id, first.id)
+    assert.match(retained.warnings.at(-1), /이전 모델을 유지/)
+    payload = conflict
+    assert.equal((await turn({ previous: first.id })).id, first.id)
+    payload = { removeObjects: ['plank'] }
+    assert.equal((await turn({ previous: first.id })).id, first.id)
+    assert.deepEqual(service.file(first.id).spec, before)
+    let corrections = 0
+    designResponse = (body) => {
+      if (body.messages.some(({ content }) => content.includes('GLB_EDIT_CONFLICT'))) {
+        corrections++
+        return { materials: [{ id: wood.id, color: '#808080' }] }
+      }
+      return conflict
+    }
     const revised = await turn({ previous: first.id })
+    designResponse = undefined
     const after = service.file(revised.id).spec
+    assert.equal(corrections, 1)
     assert.equal(revised.previous, first.id)
     assert.deepEqual(after.objects, before.objects)
     assert.equal(after.materials[0].color, '#808080')
     assert.equal(after.materials[0].roughness, before.materials[0].roughness)
     assert.equal(before.materials[0].color, wood.color)
+
+    // 전체 형상 개선을 재질 변경만으로 처리한 재설계 결과 차단
+    payload = { ...before, materials: [{ ...wood, color: '#111111' }] }
+    assert.equal(
+      (
+        await turn({
+          previous: first.id,
+          prompt: '전체적으로 더 정교하고 원본과 비슷하게 만들어 줘.',
+        })
+      ).id,
+      first.id,
+    )
     /** 내장 PBR 텍스처의 용도와 변경된 색상 리소스 확인 */
     const glbMaterial = async (id) => {
       const bytes = Buffer.from((await service.read(id)).bytes)
@@ -410,11 +499,11 @@ const run = async () => {
       }),
       /취소/,
     )
-    // 관찰 결과 검증에 실패해도 설계 호출에는 원래의 모든 사진을 전달
+    // 관찰 결과의 유효 여부와 관계없이 절차가 원본 사진을 참조하는지 검증
     vision = true
     observationFails = true
     payload = { ...fixtures[0], objects: [] }
-    await assert.rejects(turn({ images: multi }), /objects/)
+    await assert.rejects(turn({ images: multi }), causedBy(/objects/))
     assert.deepEqual(imagePlan.images, ['YWJj', 'ZGVm'])
     assert.ok(imagePlan.content.includes(JSON.stringify(['정면.png', '후면.png'])))
     observationFails = false
@@ -426,6 +515,8 @@ const run = async () => {
       const fromImage = await turn({ image: reference.iso })
       assert.equal(fromImage.visual.status, 'unavailable')
       assert.ok(sawImage)
+      assert.ok(imagePlan.images.length)
+      assert.ok((await service.read(fromImage.id)).neutral.iso)
       assert.deepEqual(service.file(fromImage.id).spec.expectedDimensions, {})
 
       // 이미지의 잘못 추정된 전체 치수보다 사용자 입력을 우선 적용
@@ -436,11 +527,26 @@ const run = async () => {
       })
       assert.deepEqual(service.file(sizedImage.id).spec.expectedDimensions, { width: 1.2 })
       const previousObservations = observationCount
-      payload = { materials: [{ id: wood.id, color: '#A36644' }] }
+      payload = { ...fixtures[0], materials: [{ ...wood, color: '#A36644' }] }
       const rebuilt = await turn({ previous: sizedImage.id, regenerate: true, prompt: '다시 생성' })
       assert.equal(rebuilt.previous, sizedImage.id)
       assert.equal(observationCount, previousObservations)
       assert.deepEqual(service.file(rebuilt.id).spec.expectedDimensions, { width: 1.2 })
+      assert.equal(service.file(rebuilt.id).spec.materials[0].color, '#A36644')
+      assert.ok(imagePlan.images.length)
+
+      // 이전 사진이 있더라도 텍스트 전용 모델에서 기존 모델의 채팅 수정 검증
+      vision = false
+      action = 'revise'
+      payload = { materials: [{ id: wood.id, color: '#775533' }] }
+      const edited = await turn({
+        previous: rebuilt.id,
+        prompt: '목재 색상을 진한 갈색으로 변경해 줘.',
+      })
+      assert.equal(service.file(edited.id).spec.materials[0].color, '#775533')
+      assert.equal(observationCount, previousObservations)
+      vision = true
+      action = 'create'
 
       // 여러 지지부와 개구 공간을 가진 물체의 단일 박스 대체 차단
       observation = {
@@ -453,7 +559,7 @@ const run = async () => {
         silhouette: '얇은 상판과 열린 하부',
       }
       payload = spec('단일 박스', [1, 1, 1], [box('body', [1, 1, 1], [0, 0, 0])])
-      await assert.rejects(turn({ image: reference.iso }), /단일 박스/)
+      await assert.rejects(turn({ image: reference.iso }), causedBy(/단일 박스/))
 
       // 상판만 추가하고 관찰된 반복 지지대를 누락한 기본 형상 차단
       payload = spec(
@@ -464,7 +570,7 @@ const run = async () => {
           box('leg', [0.03, 0.03, 0.97], [0.4, 0.4, 0.485]),
         ],
       )
-      await assert.rejects(turn({ image: reference.iso }), /반복 부품 4개/)
+      await assert.rejects(turn({ image: reference.iso }), causedBy(/반복 부품 4개/))
 
       // 사진에서 부품을 같은 위치의 동일한 박스로 생성한 설계 차단
       payload = spec(
@@ -472,7 +578,67 @@ const run = async () => {
         [1, 1, 1],
         [box('cover', [1, 1, 1], [0, 0, 0]), box('display', [1, 1, 1], [0, 0, 0])],
       )
-      await assert.rejects(turn({ image: reference.iso }), /occupy the same volume/)
+      await assert.rejects(turn({ image: reference.iso }), causedBy(/occupy the same volume/))
+
+      // 관찰 ID와 플랜 ID 오류 복구 및 실제 메시의 곡면 연결 검사
+      observation = {
+        subject: '곡면 시험체',
+        parts: [
+          {
+            id: 'ref-part-1',
+            name: '외피',
+            count: 1,
+            cue: '연결된 곡면',
+            evidence: [{ index: 0 }],
+            features: [{ id: 'side-curve', kind: 'curvature', source: 'observed' }],
+          },
+        ],
+        hasOpenSpace: false,
+        silhouette: '곡면 외형',
+      }
+      planResponse = (body) => [
+        {
+          id: 'part-001',
+          intent: '외피',
+          construction: 'sphere',
+          operations: [],
+          referenceId: body.messages.at(-1).content.includes('GLB_PART_REFERENCE')
+            ? 'ref_part_1'
+            : 'foreign',
+        },
+      ]
+      designResponse = (body) => {
+        if (body.format.properties.removeObjects) {
+          assert.ok(body.messages.some(({ content }) => content.includes('GLB_PART_REFERENCE')))
+          return { objects: [{ id: 'part_001_shell', planId: 'part_001' }] }
+        }
+        return spec(
+          '곡면 시험체',
+          [1, 1, 1],
+          [
+            {
+              ...box('part_001_shell', [1, 1, 1], [0, 0, 0.5]),
+              type: 'sphere',
+              planId: 'foreign',
+            },
+          ],
+        )
+      }
+      const linked = await turn({ image: reference.iso })
+      const linkedDesign = service.file(linked.id)
+      assert.equal(linkedDesign.spec.objects[0].planId, 'plan_part_1')
+      assert.equal(linkedDesign.plan.parts[0].evidence[0].photoId, 'photo_1')
+      assert.ok(linkedDesign.parts[0].meshId)
+      assert.deepEqual(
+        partGeometryIssues(linkedDesign.plan, linkedDesign.parts, linkedDesign.operations),
+        [],
+      )
+      assert.equal(
+        linkedDesign.metrics.recovery.filter(({ code }) => code === 'GLB_PART_REFERENCE').length,
+        2,
+      )
+      planResponse = undefined
+      designResponse = undefined
     }
     const workbench = fixtures[4]
     payload = {

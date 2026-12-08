@@ -7,6 +7,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { referenceKey } = require('./specification.cjs')
 
 /** 배포 환경의 GLTFLoader 애드온을 패키징된 외부 리소스에서 로드 */
 const threeModules = () => {
@@ -182,4 +183,162 @@ const verifyGlb = async (file, specification) => {
   }
 }
 
-module.exports = { verifyGlb }
+/** 명시적 계획 ID, 별칭 및 구분 기호를 기준으로 유일한 실제 부품 연결 */
+const planPartId = (part, plan) => {
+  const parts = plan?.parts ?? []
+  const key = part.planId ?? part.id
+  if (parts.some(({ id }) => id === key)) return key
+  const matching = (value) =>
+    parts.filter(({ id, alias }) =>
+      [id, alias].some((candidate) => referenceKey(candidate) === referenceKey(value)),
+    )
+  const exact = matching(key)
+  if (exact.length || part.planId) return exact.length === 1 ? exact[0].id : undefined
+  // 객체 ID의 구분 기호 경계를 기준으로만 계획 ID 접두사 허용
+  const boundaries = [...part.id.matchAll(/[-_]/g)].map(({ index }) => index).reverse()
+  for (const boundary of boundaries) {
+    const matches = matching(part.id.slice(0, boundary))
+    if (matches.length) return matches.length === 1 ? matches[0].id : undefined
+  }
+}
+
+/**
+ * 메시 바운드가 연결된 부품을 묶고 바닥과 분리된 묶음의 식별자 반환
+ * @param candidate 생성 결과의 부품 바운드와 실측 치수
+ * @returns 연결 검토가 필요한 묶음
+ */
+const detachedParts = ({ parts, measured }) => {
+  if (!parts || parts.length < 2) return []
+  const tolerance = Math.max(0.002, measured.dimensions.height * 0.004)
+  const pending = new Set(parts)
+  const issues = []
+  while (pending.size && issues.length < 4) {
+    const seed = pending.values().next().value
+    pending.delete(seed)
+    const connected = [seed]
+    for (const part of connected) {
+      for (const other of pending) {
+        const touches = part.lower.every(
+          (low, axis) =>
+            Math.max(low, other.lower[axis]) - Math.min(part.upper[axis], other.upper[axis]) <=
+            tolerance,
+        )
+        if (touches) {
+          pending.delete(other)
+          connected.push(other)
+        }
+      }
+    }
+    if (connected.every(({ lower }) => lower[2] > tolerance))
+      issues.push({
+        id: seed.id,
+        related: connected.map(({ id }) => id),
+        problem:
+          '연결된 부품 묶음이 바닥에 닿는 본체와 분리되어 있습니다. 의도한 간격인지 확인하세요.',
+      })
+  }
+  return issues
+}
+
+/** 계획 부품에 속한 메시와 실제 연산 기록에서 관찰한 특징 확인 */
+const partGeometryIssues = (plan, parts = [], operations = []) =>
+  (plan?.parts ?? []).flatMap(({ id, features = [] }) => {
+    const members = parts.filter((part) => planPartId(part, plan) === id)
+    return features.flatMap(({ id: featureId, kind, source, confidence, unit, value }) => {
+      if (source !== 'observed' || confidence === 'low') return []
+      const matches = members.some((mesh) => {
+        const traces = operations.filter(({ object }) => object === mesh.id)
+        const changed = (name, mode) =>
+          traces.some(
+            (entry) =>
+              entry.operation === name &&
+              (!mode || entry.booleanMode === mode) &&
+              !entry.ineffective &&
+              entry.before &&
+              entry.after &&
+              (Math.abs((entry.after.volume ?? 0) - (entry.before.volume ?? 0)) > 1e-9 ||
+                entry.after.faces > entry.before.faces),
+          )
+        const amplitude = Math.max(
+          0,
+          ...traces.flatMap(({ relief = [] }) =>
+            relief.map((offset) => (kind === 'ridge' ? offset : -offset)),
+          ),
+        )
+        const curved = mesh.curvedEdges >= 4 && mesh.curvedArea >= 0.08
+        const minimumSize = Math.min(...mesh.upper.map((n, axis) => n - mesh.lower[axis]))
+        const thickness =
+          traces.findLast((trace) => trace.operation === 'solidify')?.thickness ?? minimumSize
+        const found = {
+          curvature: curved,
+          bend: changed('bend') || curved,
+          recess: amplitude > 1e-5 || changed('boolean', 'DIFFERENCE'),
+          ridge: amplitude > 1e-5 || changed('boolean', 'UNION'),
+          opening: mesh.throughTopology,
+          rounding: changed('bevel') || curved,
+          thickness: thickness > 1e-5,
+        }[kind]
+        const tooShallow = unit === 'meter' && value && amplitude > 0 && amplitude < value * 0.8
+        const wrongThickness =
+          kind === 'thickness' &&
+          unit === 'meter' &&
+          value &&
+          Math.abs(thickness - value) > Math.max(0.001, value * 0.2)
+        return found && !tooShallow && !wrongThickness
+      })
+      return matches
+        ? []
+        : [
+            {
+              id: members[0]?.id ?? id,
+              featureId,
+              kind,
+              problem: kind + ' 형상의 실제 메시 증거 또는 지정 치수를 확인하지 못했습니다.',
+            },
+          ]
+    })
+  })
+
+/** 계획에서 빠진 명시적 형상 요청을 실제 메시 근거에서 확인 */
+const requestedGeometryIssues = (prompt, parts = [], operations = []) => {
+  const thickness = prompt.match(
+    /(?:두께|\bthickness\b)\s*(?:는|를|:|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m)(?![a-z])/i,
+  )
+  const value = thickness
+    ? Number(thickness[1]) * { mm: 0.001, cm: 0.01, m: 1 }[thickness[2].toLowerCase()]
+    : undefined
+  const requirements = [
+    [
+      /곡면|곡률|굴곡|단면.{0,18}둥글|둥근\s*단면|곡선형\s*(?:내부|외부|몸체)|\b(?:curved surface|compound curvature|rounded cross.section)\b/i,
+      'curvature',
+    ],
+    [/돌출\s*리브|리브|\braised rib\b/i, 'ridge'],
+    [/패임|오목한\s*홈|\brecess\b|\bgroove\b/i, 'recess'],
+    [/관통\s*구멍|\bthrough hole\b/i, 'opening'],
+  ]
+    .filter(([pattern]) => pattern.test(prompt))
+    .map(([, kind]) => ({ id: 'requested_' + kind, kind, source: 'observed' }))
+  if (value > 0)
+    requirements.push({
+      id: 'requested_thickness',
+      kind: 'thickness',
+      source: 'observed',
+      unit: 'meter',
+      value,
+    })
+  if (!parts.length || !requirements.length) return []
+  return requirements.flatMap((feature) => {
+    const plan = { parts: parts.map(({ id }) => ({ id, features: [feature] })) }
+    const failed = partGeometryIssues(plan, parts, operations)
+    if (failed.length < parts.length) return []
+    return [{ ...failed[0], global: true }]
+  })
+}
+
+module.exports = {
+  planPartId,
+  detachedParts,
+  partGeometryIssues,
+  requestedGeometryIssues,
+  verifyGlb,
+}

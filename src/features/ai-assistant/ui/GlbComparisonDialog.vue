@@ -14,6 +14,8 @@ const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ result: GlbResult }>()
 const data = shallowRef<GlbPreview>()
 const selected = ref(0)
+// 같은 시점의 무재질 메시 표시 상태
+const showNeutral = ref(false)
 const error = ref('')
 const loading = ref(false)
 const viewLabels: Record<GlbView, string> = {
@@ -38,9 +40,13 @@ const photo = computed(() => props.result.photos?.find(({ index }) => index === 
 const pair = computed(() =>
   props.result.visual?.pairs.find(({ index }) => index === selected.value),
 )
-const view = computed(() => pair.value?.view)
+const view = computed(() => pair.value?.view ?? photo.value?.view)
+const renderView = computed(() =>
+  view.value && data.value?.images[view.value] ? view.value : 'iso',
+)
+const neutral = computed(() => data.value?.neutral?.[renderView.value])
 const render = computed(
-  () => (view.value && data.value?.images[view.value]) || data.value?.images.iso,
+  () => (showNeutral.value && neutral.value) || data.value?.images[renderView.value],
 )
 watch(
   () => [open.value, props.result.id] as const,
@@ -55,6 +61,7 @@ watch(
     error.value = ''
     loading.value = true
     selected.value = props.result.photos?.find(({ used }) => used)?.index ?? 0
+    showNeutral.value = false
     try {
       const response = await window.desktop?.glbRead?.(id)
       if (current) data.value = response
@@ -111,8 +118,22 @@ watch(
           cols="12"
           sm="6"
         >
-          <div class="text-caption">
-            {{ view ? viewLabels[view] + ' · 추정 시점' : '사시도 · 방향 미확인' }}
+          <div class="d-flex align-center justify-space-between text-caption">
+            <span>
+              {{
+                view && view === renderView
+                  ? viewLabels[view] + ' · 추정 시점'
+                  : '사시도 · 대응 시점 미확인'
+              }}
+            </span>
+            <v-btn
+              v-if="neutral"
+              :text="showNeutral ? '재질 보기' : '무재질 보기'"
+              :aria-pressed="showNeutral"
+              size="x-small"
+              variant="text"
+              @click="showNeutral = !showNeutral"
+            />
           </div>
           <v-img
             :src="render"
@@ -130,6 +151,12 @@ watch(
         <span v-if="pair?.ratioError !== undefined">
           · 가로세로 비율 차이 {{ Math.round(pair.ratioError * 100) }}%
         </span>
+      </div>
+      <div
+        v-if="pair?.boundaryMatch !== undefined"
+        class="text-caption"
+      >
+        경계 일치도 {{ Math.round(pair.boundaryMatch * 100) }}%
       </div>
       <div
         v-if="pair?.edgeError !== undefined"

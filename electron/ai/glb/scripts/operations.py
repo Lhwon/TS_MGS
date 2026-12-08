@@ -21,6 +21,35 @@ def signature(obj):
             "extent": extent}
 
 
+def mesh_evidence(mesh):
+    """유효한 완성 메시에서 완만한 인접 면 변화와 관통 위상 측정."""
+    editable = bmesh.new()
+    try:
+        editable.from_mesh(mesh)
+        smooth_edges = 0
+        areas = {face: face.calc_area() for face in editable.faces}
+        weighted = {}
+        closed = bool(editable.edges)
+        for edge in editable.edges:
+            if not edge.is_manifold:
+                closed = False
+                continue
+            angle = edge.calc_face_angle(0.0)
+            if radians(0.35) < angle < radians(42):
+                smooth_edges += 1
+                # 모서리의 작은 베벨에서 맞닿은 큰 평면 전체가 곡면으로 집계되는 상황 방지
+                shared = min(areas[face] for face in edge.link_faces)
+                for face in edge.link_faces:
+                    weighted[face] = max(shared, weighted.get(face, 0))
+        area = sum(areas.values())
+        euler = len(editable.verts) - len(editable.edges) + len(editable.faces)
+        return {"curvedEdges": smooth_edges,
+                "curvedArea": sum(weighted.values()) / area if area else 0,
+                "throughTopology": closed and euler <= 0}
+    finally:
+        editable.free()
+
+
 def deform(obj, operation):
     """국소 축 범위에서 절곡 또는 변형을 적용하며 필요한 단면 수만 분할."""
     axis, transverse = ("XYZ".index(operation[key]) for key in ("axis","direction"))
@@ -304,5 +333,9 @@ def apply(obj, item, objects):
                 or mode == "INTERSECT" and not (epsilon < after["volume"] < before["volume"] - epsilon)):
             raise ValueError(f"{obj.name}: {mode} with {item['target']} did not change solid volume")
     elif not changed and abs(before["area"]-after["area"]) <= max(1e-10,before["area"]*1e-6):
+        if kind == "bevel":
+            return {"object": obj.name, "operation": kind, "ineffective": True, "before": before, "after": after}
         raise ValueError(f"{obj.name}: {kind} did not change the mesh")
-    return {"object":obj.name, "operation":item.get("method",kind), "before":before,"after":after}
+    return {"object":obj.name, "operation":item.get("method",kind), "before":before,"after":after,
+            **({"booleanMode": item["operation"]} if kind == "boolean" else {}),
+            **({"thickness": after["volume"] / before["area"]} if kind == "solidify" and before["area"] else {})}

@@ -31,6 +31,7 @@ export type GlbVisual = {
     ratioError?: number
     shapeScore?: number
     edgeError?: number
+    boundaryMatch?: number
   }[]
 }
 export const MAX_GLB_REFERENCE_IMAGES = 8
@@ -89,5 +90,6 @@ export type BlenderStatus = { path: string | null; version: string | null; error
 export type GlbPreview = {
   bytes: ArrayBuffer
   images: Partial<Record<GlbView, string>>
+  neutral?: Partial<Record<GlbView, string>>
   references?: readonly GlbReferenceImage[]
 }

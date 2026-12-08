@@ -57,10 +57,21 @@ def compare(reference, render):
     ratio_error = 1 - min(ratio, other_ratio) / max(ratio, other_ratio)
     edge_error = np.mean(np.abs(edges.reshape(8, 20, 8, 20).mean(axis=(1, 3)) -
                                 other_edges.reshape(8, 20, 8, 20).mean(axis=(1, 3))))
+    def boundary(values):
+        return values & ~(np.roll(values, 1, 0) & np.roll(values, -1, 0) &
+                          np.roll(values, 1, 1) & np.roll(values, -1, 1))
+
+    def nearby(values):
+        return np.logical_or.reduce([np.roll(np.roll(values, y, 0), x, 1)
+                                     for y in range(-2, 3) for x in range(-2, 3)])
+
+    a, b = boundary(mask), boundary(other)
+    boundary_match = (np.mean(nearby(b)[a]) + np.mean(nearby(a)[b])) / 2
     return {"iou": round(float(overlap), 4), "ratioError": round(ratio_error, 4),
             "edgeError": round(float(edge_error), 4),
-            "shapeScore": round(float(0.55*overlap + 0.25*(1-ratio_error)
-                                      + 0.20*(1-min(1, edge_error*4))), 4)}
+            "boundaryMatch": round(float(boundary_match), 4),
+            "shapeScore": round(float(0.45*overlap + 0.20*(1-ratio_error)
+                                      + 0.20*boundary_match + 0.15*(1-min(1, edge_error*4))), 4)}
 
 
 if __name__ == "__main__":

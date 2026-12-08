@@ -171,10 +171,15 @@ const run = async () => {
   let invalid = 0
   let vision = false
   let sawImage = false
+  let observationFails = false
+  let observationCount = 0
+  let checkLayout = false
+  let imagePlan
   let observation = {
     subject: '검증 대상',
     parts: [{ name: '몸체', count: 1, cue: '단순 외곽' }],
     hasOpenSpace: false,
+    silhouette: '단순한 외곽',
   }
   const service = createGlbService({
     userData,
@@ -184,12 +189,49 @@ const run = async () => {
       const body = JSON.parse(options.body)
       if (body.messages.some((message) => message.images?.length)) sawImage = true
       const properties = body.format.properties
+      if (properties.schemaVersion) imagePlan = body.messages.find(({ images }) => images)
+      if (properties.subject) observationCount++
+      if (properties.subject && observationFails) return { done: true, message: { content: '{}' } }
+      if (properties.parts?.minItems === 1 && !properties.subject)
+        return {
+          done: true,
+          message: {
+            content: JSON.stringify({
+              parts: [{ id: 'top', intent: 'flat plate', construction: 'box', operations: [] }],
+            }),
+          },
+        }
       if (!properties.action && !properties.review && !properties.subject && invalid-- > 0)
         return { done: true, message: { content: 'bad json' } }
+      if (checkLayout && properties.review) {
+        const { parts } = JSON.parse(body.messages.at(-1).content)
+        const top = parts.find(({ id }) => id === 'top')
+        return {
+          done: true,
+          message: {
+            content: JSON.stringify({
+              review: '측정된 부품 높이 검토',
+              issues: top.lower[2] < 0.8 ? [{ id: 'top', problem: '상판을 지지대 위에 배치' }] : [],
+            }),
+          },
+        }
+      }
+      if (checkLayout && properties.removeObjects)
+        return {
+          done: true,
+          message: {
+            content: JSON.stringify({
+              objects: [
+                { id: 'top', position: [0, 0, 0.87] },
+                { id: 'legs', position: [0, 0, 0.25] },
+              ],
+            }),
+          },
+        }
       const answer = properties.action
         ? { action, request: '검증' }
         : properties.review
-          ? { review: '형상 검토 완료' }
+          ? { review: '형상 검토 완료', issues: [] }
           : properties.subject
             ? observation
             : payload
@@ -200,6 +242,30 @@ const run = async () => {
     service.turn({ id: randomUUID(), prompt: '검증', ...options }, callback)
   try {
     assert.throws(() => validateSpecification({ ...fixtures[0], script: 'deny' }), /형식/)
+
+    const crossSection = [
+      [-0.8, 0],
+      [0.8, 0],
+      [0.7, 0.65],
+      [-0.7, 0.65],
+    ]
+    const loft = {
+      id: 'shell',
+      type: 'loft',
+      sections: [
+        { depth: -2, profile: crossSection },
+        { depth: 2, profile: crossSection },
+      ],
+    }
+    assert.throws(
+      () =>
+        validateSpecification({
+          ...fixtures[0],
+          objects: [{ ...loft, sections: [...loft.sections].reverse() }],
+        }),
+      /깊이 순서/,
+    )
+
     assert.throws(
       () => validateSpecification({ ...fixtures[0], objects: [{ id: 'unsafe', type: 'python' }] }),
       /형식/,
@@ -218,6 +284,11 @@ const run = async () => {
     await assert.rejects(runBlender(installed.path, ['--background'], { timeout: 10 }), /시간/)
     action = 'delegate'
     assert.equal(await turn(), null)
+    const single = { name: '정면.png', data: 'data:image/png;base64,YWJj' }
+    const multi = [single, { name: '후면.png', data: 'data:image/png;base64,ZGVm' }]
+    await assert.rejects(turn({ images: Array(9).fill(single) }), /최대 8장/)
+    await assert.rejects(turn({ images: [{ name: '손상.png', data: 'invalid' }] }), /사진 형식/)
+    await assert.rejects(turn({ image: single.data, images: multi }), /사진 요청 형식/)
     action = 'create'
     await assert.rejects(turn({ image: 'data:image/png;base64,YWJj' }), /Vision/)
     await assert.rejects(service.read('../../other.glb'), /만료/)
@@ -264,6 +335,14 @@ const run = async () => {
       [600, 400, 25],
     )
     assert.ok(rounded.polygons > 100)
+
+    payload = spec('단면 연결 형상', [1.6, 4, 0.65], [loft])
+    const loftResult = await turn()
+    assert.ok(loftResult.polygons >= 12)
+    assert.deepEqual(
+      Object.values(loftResult.dimensions).map((size) => Math.round(size * 1000)),
+      [1600, 4000, 650],
+    )
 
     invalid = 1
     let first
@@ -331,12 +410,21 @@ const run = async () => {
       }),
       /취소/,
     )
+    // 관찰 결과 검증에 실패해도 설계 호출에는 원래의 모든 사진을 전달
+    vision = true
+    observationFails = true
+    payload = { ...fixtures[0], objects: [] }
+    await assert.rejects(turn({ images: multi }), /objects/)
+    assert.deepEqual(imagePlan.images, ['YWJj', 'ZGVm'])
+    assert.ok(imagePlan.content.includes(JSON.stringify(['정면.png', '후면.png'])))
+    observationFails = false
+    payload = fixtures[0]
     const reference = (await service.read(first.id)).images
     if (reference.iso) {
       assert.deepEqual(Object.keys(reference), ['iso', 'front', 'side', 'top'])
       vision = true
       const fromImage = await turn({ image: reference.iso })
-      assert.equal(fromImage.review, '형상 검토 완료')
+      assert.equal(fromImage.visual.status, 'unavailable')
       assert.ok(sawImage)
       assert.deepEqual(service.file(fromImage.id).spec.expectedDimensions, {})
 
@@ -347,6 +435,12 @@ const run = async () => {
         prompt: '사진의 파렛트 가로 1200mm로 생성해 줘.',
       })
       assert.deepEqual(service.file(sizedImage.id).spec.expectedDimensions, { width: 1.2 })
+      const previousObservations = observationCount
+      payload = { materials: [{ id: wood.id, color: '#A36644' }] }
+      const rebuilt = await turn({ previous: sizedImage.id, regenerate: true, prompt: '다시 생성' })
+      assert.equal(rebuilt.previous, sizedImage.id)
+      assert.equal(observationCount, previousObservations)
+      assert.deepEqual(service.file(rebuilt.id).spec.expectedDimensions, { width: 1.2 })
 
       // 여러 지지부와 개구 공간을 가진 물체의 단일 박스 대체 차단
       observation = {
@@ -356,6 +450,7 @@ const run = async () => {
           { name: '다리', count: 4, cue: '모서리의 수직 원통' },
         ],
         hasOpenSpace: true,
+        silhouette: '얇은 상판과 열린 하부',
       }
       payload = spec('단일 박스', [1, 1, 1], [box('body', [1, 1, 1], [0, 0, 0])])
       await assert.rejects(turn({ image: reference.iso }), /단일 박스/)
@@ -379,7 +474,27 @@ const run = async () => {
       )
       await assert.rejects(turn({ image: reference.iso }), /occupy the same volume/)
     }
-    console.log('구조화 요청 분기, JSON 재시도, 실행 실패·시간 제한·취소, 변경 보존 통과')
+    const workbench = fixtures[4]
+    payload = {
+      ...workbench,
+      objects: workbench.objects.map((item) =>
+        item.id === 'top' ? { ...item, position: [0, 0, 0.03] } : item,
+      ),
+    }
+    checkLayout = true
+    const fixedLayout = await turn({
+      prompt: '상판이 다리 위에 놓인 산업용 작업대 GLB를 만들어 줘.',
+    })
+    const built = service.file(fixedLayout.id)
+    assert.deepEqual(built.spec.objects.find(({ id }) => id === 'top').position, [0, 0, 0.87])
+    assert.deepEqual(
+      built.spec.objects.find(({ id }) => id === 'legs'),
+      workbench.objects[1],
+    )
+    assert.ok(built.parts.find(({ id }) => id === 'top').lower[2] >= 0.8)
+    console.log(
+      '구조화 요청 분기, JSON 재시도, 실행 실패·시간 제한·취소, 부품 단위 자동 수정·변경 보존 통과',
+    )
   } finally {
     await service.dispose()
     await fs.rm(userData, { recursive: true, force: true })

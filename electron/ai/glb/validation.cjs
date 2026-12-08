@@ -113,8 +113,15 @@ const verifyGlb = async (file, specification) => {
     const positions = node.geometry.getAttribute('position')
     if (!positions || !positions.array.every(Number.isFinite))
       throw Error('GLB 정점이 손상되었습니다.')
+    const normals = node.geometry.getAttribute('normal')
+    const index = node.geometry.index
+    if (
+      (normals && (normals.count !== positions.count || !normals.array.every(Number.isFinite))) ||
+      (index && !index.array.every((value) => value < positions.count))
+    )
+      throw Error('GLB 노멀 또는 삼각형 인덱스가 손상되었습니다.')
     vertices += positions.count
-    polygons += (node.geometry.index?.count ?? positions.count) / 3
+    polygons += (index?.count ?? positions.count) / 3
     for (const material of Array.isArray(node.material) ? node.material : [node.material])
       materials.add(material)
   })
@@ -167,6 +174,10 @@ const verifyGlb = async (file, specification) => {
     vertices,
     polygons,
     materials: materials.size,
+    textures: gltf.images?.length ?? 0,
+    vertexColors: gltf.meshes.some(({ primitives }) =>
+      primitives.some(({ attributes }) => attributes.COLOR_0 !== undefined),
+    ),
     warnings,
   }
 }

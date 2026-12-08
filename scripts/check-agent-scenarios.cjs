@@ -24,6 +24,7 @@ if (baseline)
     global.fetch(...input),
   )
 const service = baseline ? baselineModule.exports : require(serviceFile)
+const { createGlbService } = require('../electron/ai/glb/service.cjs')
 const { tools } = require('../electron/assistant-tools.cjs')
 const rows = []
 const model = args.find((value) => value.startsWith('--model='))?.slice(8) ?? 'gpt-oss:20b'
@@ -53,6 +54,8 @@ const payload = (overrides = {}) => ({
   ...overrides,
 })
 const answer = { done: true, message: { role: 'assistant', content: '확인했습니다.' } }
+const contextOverflow =
+  'request (9474 tokens) exceeds the available context size (8192 tokens), try increasing it'
 
 /** 성공 여부와 지연 시간을 함께 기록하고 나머지 시나리오를 이어서 검증 */
 const scenario = async (name, run) => {
@@ -299,6 +302,71 @@ const regression = async () => {
           : Response.json(answer),
     },
   )
+  await mocked(
+    '서버 문맥 초과 오류에서 기존 요청과 도구 결과 보존',
+    async (requests) => {
+      const content = JSON.stringify({ ok: true, result: { answer: { values: { port: 'P1' } } } })
+      await service.aiPropose(
+        payload({
+          history: [
+            user('이전에 완료한 작업'),
+            { role: 'assistant', content: '이전 작업 내용 '.repeat(900) },
+            user(),
+            assistant([call('ask_user', { question: '포트 선택' })]),
+            observation(content, 'ask_user'),
+          ],
+        }),
+      )
+      assert.equal(requests.length, 2)
+      const [initial, retry] = requests
+      assert.equal(retry.options.num_ctx, 8192)
+      assert(retry.options.num_predict < initial.options.num_predict)
+      assert(
+        retry.messages.some((message) => message.role === 'user' && message.content === prompt),
+      )
+      assert.equal(retry.messages.at(-1).content, content)
+      assert(!JSON.stringify(retry.messages).includes('이전에 완료한 작업'))
+      assert.deepEqual(
+        retry.tools.map((tool) => tool.function.parameters),
+        initial.tools.map((tool) => tool.function.parameters),
+      )
+    },
+    {
+      chat: (_request, count) =>
+        count === 1
+          ? Response.json({ error: contextOverflow }, { status: 400 })
+          : Response.json(answer),
+    },
+  )
+  if (!baseline)
+    await mocked(
+      'GLB 요청이 서버 문맥 한도를 넘으면 입력과 스키마를 보존해 재전송',
+      async (requests) => {
+        const glb = createGlbService({
+          request: service.requestJson,
+          defaultModel: model,
+          userData: __dirname,
+        })
+        const result = await glb.turn(payload(), () => {})
+
+        assert.equal(result, null)
+        assert.equal(requests.length, 2)
+        const [initial, retry] = requests
+        assert.equal(initial.options.num_ctx, 8192)
+        assert.equal(retry.options.num_ctx, 12288)
+        assert.deepEqual(retry.messages, initial.messages)
+        assert.deepEqual(retry.format, initial.format)
+      },
+      {
+        chat: (_request, count) =>
+          count === 1
+            ? Response.json({ error: contextOverflow }, { status: 400 })
+            : Response.json({
+                done: true,
+                message: { content: JSON.stringify({ action: 'delegate', request: prompt }) },
+              }),
+      },
+    )
   await mocked(
     '도구 구문 오류의 단일 추론 복구',
     async (requests) => {

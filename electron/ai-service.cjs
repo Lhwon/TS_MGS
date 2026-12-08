@@ -32,6 +32,39 @@ const { tools, system, appToolsForRequest } = require('./assistant-tools.cjs')
 const OUTPUT_TOKENS = 4096
 const INPUT_TOKENS = 14336
 const CONTEXT_TOKENS = INPUT_TOKENS + OUTPUT_TOKENS
+const CONTEXT_TEMPLATE_RESERVE = 512
+const CONTEXT_RETRY_OUTPUT_TOKENS = 1536
+const CONTEXT_ERROR_MESSAGE =
+  '선택한 AI 모델의 문맥 한도로 요청을 처리할 수 없습니다. 작업 범위를 나누거나 문맥 한도가 더 큰 모델을 선택해 주세요.'
+
+/** 추론 서버가 보고한 입력 토큰 수와 문맥 한도 조회 */
+const readContextOverflow = (status, detail) => {
+  if (status !== 400) return undefined
+
+  const match = detail.match(
+    /request\s*\(\s*(\d+)\s+tokens\s*\)\s+exceeds the available context size\s*\(\s*(\d+)\s+tokens\s*\)/i,
+  )
+  if (!match) return undefined
+
+  const inputTokens = Number(match[1])
+  const contextTokens = Number(match[2])
+
+  if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(contextTokens)) return undefined
+
+  return inputTokens > contextTokens && contextTokens > 0
+    ? { inputTokens, contextTokens }
+    : undefined
+}
+
+/** 입력 규격을 유지하면서 긴 도구 설명을 첫 문장으로 축약 */
+const compactToolDescriptions = (activeTools) =>
+  activeTools.map((tool) => ({
+    ...tool,
+    function: {
+      ...tool.function,
+      description: tool.function.description.split(/(?<=\.)\s/, 1)[0],
+    },
+  }))
 
 /** 한국어와 영문 및 구조화된 데이터의 전송 토큰 사용량 추정 */
 const estimateTokens = (value) => {
@@ -94,11 +127,11 @@ const prepareChatMessages = (
   messages,
   context,
   supportsTools,
-  recovery = false,
-  activeTools = tools,
+  { recovery = false, activeTools = tools, inputTokens = INPUT_TOKENS } = {},
 ) => {
+  const isCompact = inputTokens < INPUT_TOKENS
   const instruction = supportsTools
-    ? system()
+    ? system(!isCompact)
     : '한국어로 대화하세요. 현재 선택한 모델은 도구 호출을 지원하지 않습니다. 맵 조회·편집을 실행하거나 실행했다고 말하지 마세요. 작업 요청에는 도구 호출을 지원하는 모델을 선택하도록 안내하세요.'
   /** 기능 스키마는 정식 도구로 제공하고 지도 상태 문맥의 가독성 유지 */
   let stateContext = context
@@ -109,7 +142,7 @@ const prepareChatMessages = (
   } catch {
     /* 구조화되지 않은 기존 문맥 유지 */
   }
-  let state = limitObservation(stateContext, recovery ? 400 : 1800)
+  let state = limitObservation(stateContext, recovery || isCompact ? 400 : 1800)
   let conversation = messages.map((message) => ({ ...message }))
   const prefix = () => [
     { role: 'system', content: instruction },
@@ -123,13 +156,13 @@ const prepareChatMessages = (
       messages: [...prefix(), ...conversation],
       ...(supportsTools ? { tools: activeTools } : {}),
     })
-  while (cost() > INPUT_TOKENS) {
+  while (cost() > inputTokens) {
     const next = conversation.findIndex((message, index) => index > 0 && message.role === 'user')
     if (next < 0) break
     conversation = conversation.slice(next)
   }
   for (const budget of [700, 350, 160]) {
-    if (!recovery && cost() <= INPUT_TOKENS) break
+    if (!recovery && cost() <= inputTokens) break
     conversation = conversation.map((message) => ({
       ...message,
       content:
@@ -137,11 +170,11 @@ const prepareChatMessages = (
           ? message.content
           : limitObservation(message.content, message.role === 'tool' ? budget : 800),
     }))
-    if (cost() <= INPUT_TOKENS) break
+    if (cost() <= inputTokens) break
     state = limitObservation(state, 400)
   }
   /** 긴 단일 작업도 질문과 최근 실행 묶음의 연결을 유지하는 이전 기록 축약 */
-  while (cost() > INPUT_TOKENS) {
+  while (cost() > inputTokens) {
     const calls = conversation
       .map((message, index) => (message.tool_calls?.length ? index : -1))
       .filter((index) => index >= 0)
@@ -157,8 +190,8 @@ const prepareChatMessages = (
       content: observationTrace(conversation.slice(old, next), 600),
     })
   }
-  if (!recovery && cost() > INPUT_TOKENS && conversation.length === 1) state = '{}'
-  if (recovery || cost() > INPUT_TOKENS) {
+  if (!recovery && cost() > inputTokens && conversation.length === 1) state = '{}'
+  if (recovery || cost() > inputTokens) {
     const user = conversation.findLast((message) => message.role === 'user')
     conversation = [
       user,
@@ -166,7 +199,7 @@ const prepareChatMessages = (
         role: 'assistant',
         content: observationTrace(
           conversation.filter((message) => message !== user),
-          1600,
+          isCompact ? 500 : 1600,
         ),
       },
       {
@@ -177,9 +210,11 @@ const prepareChatMessages = (
       },
     ]
   }
-  if (cost() > INPUT_TOKENS)
+  if (cost() > inputTokens)
     throw new Error(
-      'AI 요청의 질문 또는 도구 인수가 너무 큽니다. 작업 범위를 나누어 다시 요청해 주세요.',
+      isCompact
+        ? CONTEXT_ERROR_MESSAGE
+        : 'AI 요청의 질문 또는 도구 인수가 너무 큽니다. 작업 범위를 나누어 다시 요청해 주세요.',
     )
   if (!supportsTools)
     conversation = conversation.map((message) => ({
@@ -258,6 +293,7 @@ const requestJson = async (pathname, { signal, timeout = 120000, address = serve
       )
       failure.status = response.status
       failure.detail = detail
+      failure.contextOverflow = readContextOverflow(response.status, detail)
       throw failure
     }
     return await response.json()
@@ -377,37 +413,52 @@ const aiPropose = async (payload, signal) => {
     const isGptOss =
       info.model_info?.['general.architecture'] === 'gptoss' || /(^|\/)gpt-oss(?=:|$)/.test(model)
     /** 문맥 또는 도구 구문 오류 복구에서도 실행 없이 동일 추론 요청만 재구성하는 전송 */
-    const chat = (recovery) =>
-      requestJson('/api/chat', {
+    const chat = (recovery, contextLimit = null) => {
+      const contextTokens = contextLimit ?? CONTEXT_TOKENS
+      const outputTokens = contextLimit
+        ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor(contextTokens / 4))
+        : OUTPUT_TOKENS
+      const inputTokens = contextLimit
+        ? contextTokens - outputTokens - CONTEXT_TEMPLATE_RESERVE
+        : INPUT_TOKENS
+      const requestTools = contextLimit ? compactToolDescriptions(activeTools) : activeTools
+
+      return requestJson('/api/chat', {
         method: 'POST',
         signal: requestSignal,
         body: JSON.stringify({
           model,
           stream: false,
           ...(supportsThinking ? { think: isGptOss ? 'low' : false } : {}),
-          ...(supportsTools ? { tools: activeTools } : {}),
-          options: { temperature: 0, num_ctx: CONTEXT_TOKENS, num_predict: OUTPUT_TOKENS },
-          messages: prepareChatMessages(
-            messages,
-            payload.context,
-            supportsTools,
+          ...(supportsTools ? { tools: requestTools } : {}),
+          options: { temperature: 0, num_ctx: contextTokens, num_predict: outputTokens },
+          messages: prepareChatMessages(messages, payload.context, supportsTools, {
             recovery,
-            activeTools,
-          ),
+            activeTools: requestTools,
+            inputTokens,
+          }),
         }),
       })
+    }
     let result
     let recovered = false
     try {
       result = await chat(false)
     } catch (error) {
+      const contextLimit = error.contextOverflow?.contextTokens
       if (
-        ![400, 500].includes(error.status) ||
-        !/no user query found in messages|error parsing tool call/i.test(error.detail ?? '')
+        !contextLimit &&
+        (![400, 500].includes(error.status) ||
+          !/no user query found in messages|error parsing tool call/i.test(error.detail ?? ''))
       )
         throw error
       requestSignal.throwIfAborted()
-      result = await chat(true)
+      try {
+        result = await chat(!contextLimit, contextLimit)
+      } catch (retryError) {
+        if (retryError.contextOverflow) throw new Error(CONTEXT_ERROR_MESSAGE)
+        throw retryError
+      }
       recovered = true
     }
     /** 잘린 응답의 도구를 실행하지 않고 축약한 실행 기록으로 추론 한 번 복구 */

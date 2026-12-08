@@ -19,7 +19,8 @@ const {
   aiAddress, normalizeAiAddress, setAiAddress,
 } = require('./ai-service.cjs')
 const { createGlbService } = require('./ai/glb/service.cjs')
-const glb = createGlbService({ request: requestJson, defaultModel, userData: app.getPath('userData') })
+const glb = createGlbService({ request: requestJson, defaultModel, userData: app.getPath('userData'),
+  getOllamaAddress: () => aiAddress().address })
 const ollamaSettingsPath = path.join(app.getPath('userData'), 'ollama.json')
 const { readCadDrawing } = require('./cad-drawing.cjs')
 const mapLocations = new Map()

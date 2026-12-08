@@ -19,7 +19,18 @@ const images = ref<Partial<Record<GlbView, string>>>({})
 const selected = ref<GlbView | '3d'>('3d')
 const error = ref('')
 const loading = ref(false)
-const views = { iso: '사시도', front: '정면', side: '측면', top: '상단' } as const
+const views = {
+  iso: '사시도',
+  front: '정면',
+  rear: '후면',
+  side: '우측',
+  left: '좌측',
+  top: '상단',
+  bottom: '하단',
+  frontLeft: '정면 좌측',
+  rearLeft: '후면 좌측',
+  rearRight: '후면 우측',
+} as const
 let preview: ReturnType<typeof createGlbImportPreview> | undefined
 
 /** 팝업이 열린 동안에만 모델을 파싱하고 미리보기 종료 시 GPU 리소스 해제 */

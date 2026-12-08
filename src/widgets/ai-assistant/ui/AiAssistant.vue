@@ -5,7 +5,15 @@
   ● 작성일자: 2026-11-17
 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import {
   mdiAttachment,
   mdiArrowUp,
@@ -19,15 +27,24 @@ import {
   mdiCreation,
   mdiCogOutline,
   mdiImageEditOutline,
-  mdiFileImageOutline,
 } from '@mdi/js'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
-import { checkAssistant, type AssistantModel, type AssistantStatus } from '@/features/ai-assistant/model/transport.ts'
+import {
+  checkAssistant,
+  type AssistantModel,
+  type AssistantStatus,
+} from '@/features/ai-assistant/model/transport.ts'
 import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
 import GlbResultCard from '@/features/ai-assistant/ui/GlbResultCard.vue'
 import { glbError, requestGlbTurn } from '@/features/ai-assistant/api/glbApi.ts'
-import type { GlbResult, GlbStep } from '@/features/ai-assistant/model/glbTypes.ts'
+import {
+  MAX_GLB_REFERENCE_IMAGES,
+  type GlbReferenceImage,
+  type GlbResult,
+  type GlbStep,
+} from '@/features/ai-assistant/model/glbTypes.ts'
+import { prepareGlbImage } from '@/features/ai-assistant/model/glbImages.ts'
 import { runAgent } from '@/features/ai-assistant/model/agent.ts'
 import AgentQuestionCard from '@/features/ai-assistant/ui/AgentQuestionCard.vue'
 import {
@@ -51,6 +68,12 @@ import {
 import type { DrawingObject, MapDocument } from '@/entities/map/model/map.ts'
 import DrawingTools from '@/widgets/ai-assistant/ui/DrawingTools.vue'
 import { agentContext, executeAgentTool } from '@/widgets/ai-assistant/model/tools.ts'
+
+type PendingImage = Pick<DrawingAttachment, 'name' | 'width' | 'height' | 'visionImage'> & {
+  id: string
+  file: File
+  drawing?: DrawingAttachment
+}
 
 // 맵 생성 완료 알림과 지정 좌표로 화면 이동을 부모 컴포넌트에 전달하는 이벤트 정의
 const emit = defineEmits<{
@@ -106,8 +129,8 @@ const showTools = ref(false)
 // 이미 전송되었거나 기존 맵에서 복원하여 현재 추론에 사용하는 이미지 도면 참조
 const attachment = shallowRef<DrawingAttachment>()
 
-// 파일 준비가 완료되었으나 아직 사용자 메시지와 함께 전송하지 않은 대기 도면
-const pendingAttachment = shallowRef<DrawingAttachment>()
+// 사용자 메시지에 포함할 사진을 선택 순서대로 보관
+const pendingImages = shallowRef<PendingImage[]>([])
 
 // 데스크톱 앱에서 읽은 DWG 도면의 객체 요약 정보
 const cadAttachment = shallowRef<CadDrawingSummary>()
@@ -153,105 +176,89 @@ let internalDrawingChange = false
 const sceneSessions = new WeakMap<MapDocument, ReturnType<typeof facility.captureSession>>()
 
 /**
- * 첨부 파일 형식에 따라 CAD 요약 또는 분석용 이미지 도면 생성
- * 요청 번호를 비교하여 늦게 완료된 이전 첨부 결과와 오류 메시지의 반영 방지
- *
- * @param file 선택하거나 붙여넣은 이미지 또는 DWG 파일
- * @returns 첨부 데이터 준비와 상태 갱신이 완료되는 비동기 작업
+ * 선택 순서를 유지하며 사진을 준비하고 DWG 요약은 한 파일씩 적용
+ * @param files 선택하거나 붙여넣은 사진과 도면 파일 목록
  */
-const attachDrawing = async (file?: File) => {
-  // 파일이 없거나 질문 대기 상태가 아닌 추론 진행 중에는 새 첨부 처리 생략
-  if (!file || (sending.value && !awaiting.value)) return
-  // 현재 파일 읽기 요청의 고유 순서를 증가시켜 비동기 처리 결과 비교
+const attachFiles = async (files: ReadonlyArray<File>) => {
+  if (!files.length || attaching.value || (sending.value && !awaiting.value)) return
+
   const sequence = ++attachmentSequence
-  // 첨부 진행 상태 활성화 및 이전 오류 메시지 초기화
   attaching.value = true
   error.value = ''
   try {
-    // 파일 확장자를 기준으로 DWG 원본과 이미지 도면 분기
-    if (/\.dwg$/i.test(file.name)) {
-      // DWG 분석을 지원하는 데스크톱 브리지 기능의 존재 여부 검증
+    const dwg = files.find((file) => /\.dwg$/i.test(file.name))
+    if (dwg) {
+      if (files.length !== 1) throw new Error('DWG 도면은 한 파일씩 첨부하세요.')
       if (!window.desktop?.aiReadCad)
         throw new Error('DWG 첨부는 데스크톱 앱에서 사용할 수 있습니다.')
 
-      // 데스크톱 브리지를 통해 DWG 객체 요약 비동기 조회
-      const summary = await window.desktop.aiReadCad(file)
-
-      // 현재 요청이 최신 첨부인 경우에만 CAD 데이터를 반영하고 이미지 첨부 상태 초기화
-      if (sequence === attachmentSequence) {
-        cadAttachment.value = summary
-        pendingAttachment.value = undefined
-        attachment.value = undefined
-      }
-
+      const summary = await window.desktop.aiReadCad(dwg)
+      if (sequence !== attachmentSequence) return
+      cadAttachment.value = summary
+      pendingImages.value = []
+      attachment.value = undefined
       return
     }
 
-    // 이미지 원본으로부터 추론용 이미지와 도면 분석 데이터 생성
-    const drawing = await prepareDrawing(file)
+    const total = pendingImages.value.length + files.length
+    if (total > MAX_GLB_REFERENCE_IMAGES)
+      throw new Error(`사진은 최대 ${MAX_GLB_REFERENCE_IMAGES}장까지 첨부할 수 있습니다.`)
+    if (total > 1 && (awaiting.value || !window.desktop?.glbTurn))
+      throw new Error('여러 사진 첨부는 데스크톱의 새 GLB 생성 요청에서 사용할 수 있습니다.')
 
-    // 다른 첨부 또는 새 대화가 시작되지 않은 경우에만 대기 이미지 갱신
-    if (sequence === attachmentSequence) {
-      pendingAttachment.value = drawing
-      cadAttachment.value = undefined
-
-      // 도면의 가로 또는 세로 크기가 기준값을 초과하면 분석 타일 설정 확대
-      drawingSettings.value.tiles = Math.max(drawing.width, drawing.height) > 8000 ? 32 : 12
+    // 단일 이미지는 기존 도면 도구에 필요한 분석 데이터 준비
+    const prepared: PendingImage[] = []
+    for (const file of files) {
+      const id = crypto.randomUUID()
+      if (total === 1) {
+        const drawing = await prepareDrawing(file)
+        const { name, width, height, visionImage } = drawing
+        prepared.push({ id, file, name, width, height, visionImage, drawing })
+      } else {
+        prepared.push({ id, file, ...(await prepareGlbImage(file)) })
+      }
+      if (sequence !== attachmentSequence) return
     }
+
+    pendingImages.value = [...pendingImages.value, ...prepared]
+    cadAttachment.value = undefined
   } catch (cause) {
-    // 현재 첨부에 해당하는 실패만 사용자 오류 상태에 반영
     if (sequence === attachmentSequence)
       error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
-    // 이전 첨부가 완료되어도 후속 첨부의 진행 상태를 해제하지 않도록 최신 요청 확인
     if (sequence === attachmentSequence) attaching.value = false
   }
 }
 
-/**
- * 파일 선택 입력에서 첫 번째 파일을 읽어 도면 첨부 처리
- * 입력값을 비워 동일한 파일을 다시 선택할 때도 변경 이벤트 발생 유도
- *
- * @param event 파일 입력 요소의 변경 이벤트
- */
+/** 파일 선택 목록을 읽고 동일 파일을 다시 고를 수 있도록 입력 초기화 */
 const chooseDrawing = (event: Event) => {
-  // 변경 이벤트를 발생시킨 파일 입력 요소 참조
-  const input = event.target as HTMLInputElement
-  // 선택된 첫 번째 파일을 비동기 도면 준비 함수로 전달
-  void attachDrawing(input.files?.[0])
-  // 동일 파일을 다시 선택할 수 있도록 입력값 초기화
-  input.value = ''
+  if (!(event.target instanceof HTMLInputElement)) return
+
+  void attachFiles(Array.from(event.target.files ?? []))
+  event.target.value = ''
 }
 
-/**
- * 클립보드에서 이미지 파일을 찾아 도면으로 첨부
- * 이미지가 없으면 기본 붙여넣기 동작을 유지하여 일반 텍스트 입력 보존
- *
- * @param event 채팅 패널에서 전달된 클립보드 붙여넣기 이벤트
- */
+/** 클립보드의 이미지 파일을 첨부 목록에 추가 */
 const pasteDrawing = (event: ClipboardEvent) => {
-  // 클립보드 파일 목록에서 이미지 MIME 타입을 가진 첫 번째 항목 탐색
-  const file = [...(event.clipboardData?.files ?? [])].find((item) =>
-    item.type.startsWith('image/'),
+  const files = Array.from(event.clipboardData?.files ?? []).filter((file) =>
+    file.type.startsWith('image/'),
   )
-  // 이미지 첨부가 가능한 경우에만 브라우저 기본 붙여넣기 동작 차단
-  if (file) {
-    event.preventDefault()
-    void attachDrawing(file)
-  }
+  if (!files.length) return
+
+  event.preventDefault()
+  void attachFiles(files)
 }
 
-/**
- * 채팅 패널에 드롭한 파일을 도면 첨부 처리
- * 파일 드롭에 따른 브라우저 기본 열기 동작 차단
- *
- * @param event 도면 파일을 끌어 놓았을 때 발생하는 드래그 이벤트
- */
+/** 채팅 영역에 놓은 파일을 첨부 목록에 추가 */
 const dropDrawing = (event: DragEvent) => {
-  // 브라우저에서 드롭 파일을 직접 여는 기본 동작 차단
   event.preventDefault()
-  // 드래그 데이터의 첫 번째 파일을 도면 첨부 함수에 전달
-  void attachDrawing(event.dataTransfer?.files[0])
+  void attachFiles(Array.from(event.dataTransfer?.files ?? []))
+}
+
+/** 선택한 사진만 전송 대기 목록에서 제거 */
+const removePendingImage = (id: string) => {
+  pendingImages.value = pendingImages.value.filter((image) => image.id !== id)
+  error.value = ''
 }
 
 // 맵 문서 교체 시 인식 도면 및 포트 위치 변경을 삼차원 설비 편집 상태와 동기화하는 감시 등록
@@ -448,8 +455,8 @@ interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
   // 대화 영역에 표시할 본문
   content: string
-  // 사용자 메시지에 함께 표시할 첨부 도면 이미지
-  image?: string
+  // 사용자 메시지와 함께 전송한 이미지 미리보기
+  images?: GlbReferenceImage[]
   glb?: GlbResult
   glbProject?: string
   glbRevision?: number
@@ -564,13 +571,21 @@ const error = ref('')
 const glbAvailable = ref(false)
 const glbPreviewOpen = ref(false)
 const glbPreview = shallowRef<GlbResult>()
+const glbCompare = shallowRef<GlbResult>()
+const glbCompareOpen = ref(false)
+const GlbComparisonDialog = defineAsyncComponent(
+  () => import('@/features/ai-assistant/ui/GlbComparisonDialog.vue'),
+)
 const latestGlb = shallowRef<GlbResult>()
-const GlbPreviewDialog = defineAsyncComponent(() => import('@/features/ai-assistant/ui/GlbPreviewDialog.vue'))
+const GlbPreviewDialog = defineAsyncComponent(
+  () => import('@/features/ai-assistant/ui/GlbPreviewDialog.vue'),
+)
 const glbSteps: Record<GlbStep, string> = {
   routing: '요청 분석 중',
+  preprocessing: '이미지 전처리 중',
   planning: '모델링 설계 중',
   checking: '설계 데이터 검증 중',
-  queued: 'Blender 실행 대기 중',
+  queued: '생성 작업 대기 중',
   generating: 'Blender 모델 생성 중',
   exporting: 'GLB 추출 중',
   validating: '모델 검증 중',
@@ -620,10 +635,6 @@ const selectModel = (name: string) => {
     // 저장소 제한 환경에서 현재 실행의 모델 선택을 유지하는 메모리 설정
   }
 }
-// 대기 이미지 도면의 확장자를 대문자로 변환하여 첨부 카드에 표시하는 파생 상태
-const attachmentType = computed(
-  () => pendingAttachment.value?.name.split('.').pop()?.toUpperCase() ?? '이미지',
-)
 // 대화 실행 흐름을 유휴와 추론 진행 및 질문 응답 대기로 구분하는 상태
 const phase = ref<'idle' | 'running' | 'waiting'>('idle')
 // 유휴 상태가 아닌 추론 및 사용자 질문 대기를 모두 작업 진행으로 판단하는 파생 상태
@@ -740,33 +751,33 @@ const requireDrawing = async () => {
   // 현재 맵과 저장된 도면 또는 배경 도면 데이터 조회
   const map = editor.document,
     data = map.drawing ?? map.layout
-  
-    // 복원할 수 있는 도면 정보가 없는 경우 도구 실행 오류 반환
+
+  // 복원할 수 있는 도면 정보가 없는 경우 도구 실행 오류 반환
   if (!data) throw new Error('첨부하거나 불러온 도면이 없습니다.')
-  
+
   // 원본 이미지가 존재하면 우선 사용하고 없으면 저장된 표시용 이미지 사용
   const source = data.sourceImage ?? data.image,
     // Base64 이미지 문자열을 파일 생성에 필요한 바이트 배열로 복원
     bytes = Uint8Array.from(atob(source.split(',')[1]), (character) => character.charCodeAt(0))
-  
-    // 복원한 바이트와 기존 파일 이름 및 MIME 타입으로 분석용 도면 준비
+
+  // 복원한 바이트와 기존 파일 이름 및 MIME 타입으로 분석용 도면 준비
   const drawing = await prepareDrawing(
     new File([bytes], data.name, { type: source.slice(5, source.indexOf(';')) }),
   )
-  
+
   // 새 도면 준비 과정에서 기존 도면 식별자와 원본 치수가 바뀌지 않도록 문서 기준 정보 반영
   Object.assign(drawing, {
     id: data.id,
     width: map.drawing?.width ?? map.layout!.sourceWidth,
     height: map.drawing?.height ?? map.layout!.sourceHeight,
   })
-  
+
   // 도면 인식 결과를 깊은 복사하여 맵 문서와 첨부 객체 사이의 직접 참조 공유 방지
   drawing.detections = structuredClone(map.drawing?.objects ?? [])
-  
+
   // 복원한 도면을 이후 도구 실행에 재사용할 수 있도록 현재 첨부 상태에 기록
   attachment.value = drawing
-  
+
   return drawing
 }
 
@@ -820,14 +831,14 @@ const toolLabel = (name: string) =>
 const answerSummary = (question: AgentQuestion, answer: AgentAnswer) => {
   // 건너뛴 질문은 질문에 정의된 건너뛰기 표시 문구 사용
   if (answer.status === 'skipped') return question.skipLabel
-  
+
   // 자유 입력된 답변은 입력 문자열을 그대로 사용
   if (answer.text) return answer.text
-  
+
   // 선택형 응답은 내부 선택지 식별자를 사용자 표시 이름으로 변환
   if (answer.choice)
     return question.choices.find((choice) => choice.id === answer.choice)?.label ?? answer.choice
-  
+
   // 입력값이 전달된 필드만 대상으로 이름과 값 및 단위 조합
   return question.fields
     .filter((field) => answer.values[field.id] !== undefined)
@@ -870,38 +881,38 @@ const waitForAnswer = (
 
     // 질문을 표시할 현재 응답 메시지 조회
     const message = messages.value.find((message) => message.id === messageId)
-    
+
     // 질문을 연결할 수 없는 경우 비동기 대기 요청 종료
     if (!message) {
       reject(new Error('질문을 표시할 대화를 찾지 못했습니다.'))
       return
     }
-    
+
     // 기존 질문 기록이 없는 응답에는 배열을 초기화하여 질문 추가
     message.questions ??= []
-    
+
     // 사용자 답변 대기 상태로 질문 카드 기록 추가
     message.questions.push({
       question,
       state: 'waiting' as 'waiting' | 'answered' | 'skipped' | 'cancelled',
       summary: '',
     })
-    
+
     // 방금 생성한 질문 기록과 최근 실행 도구 기록 참조
     const record = message.questions.at(-1)!
     const task = message.tasks?.at(-1)
-    
+
     // 최근 도구의 실행 상태를 사용자 답변 대기 상태로 변경
     if (task) task.state = 'waiting'
-    
+
     // 추론 진행 상태를 해제하고 사용자에게 질문 사유 또는 기본 안내 표시
     message.state = undefined
     message.content = question.reason ?? '작업을 이어가기 위해 확인할 내용이 있습니다.'
-    
+
     // 대화 실행 단계를 질문 대기로 전환하고 현재 질문 정보 저장
     phase.value = 'waiting'
     awaiting.value = { messageId, question }
-    
+
     /**
      * 추론 중단 신호 수신 시 질문 카드를 취소 상태로 변경
      * 현재 질문의 대기 참조와 중단 이벤트를 정리하고 Promise를 AbortError로 종료
@@ -915,14 +926,14 @@ const waitForAnswer = (
         pendingAnswer = undefined
         awaiting.value = undefined
       }
-      
+
       // 더 이상 필요하지 않은 중단 이벤트 리스너 제거
       signal.removeEventListener('abort', abort)
-      
+
       // 사용자 확인 대기를 취소 오류로 종료하여 에이전트 실행에 전달
       reject(new DOMException('사용자 확인 작업을 중단했습니다.', 'AbortError'))
     }
-    
+
     // 답변 처리 함수에서 접근할 수 있도록 현재 질문의 Promise와 정리 콜백 저장
     pendingAnswer = {
       questionId: question.id,
@@ -931,12 +942,12 @@ const waitForAnswer = (
       cleanup: () => signal.removeEventListener('abort', abort),
       continued,
     }
-    
+
     // 중단 이벤트를 한 번만 처리하도록 리스너 등록
     signal.addEventListener('abort', abort, { once: true })
   })
 
-  /**
+/**
  * 대기 질문에 입력한 사용자 답변의 유효성을 검증하고 에이전트 실행에 전달
  * 질문 기록과 대화 상태를 갱신하고 첨부를 사용자 메시지에 연결한 뒤 이어지는 추론 실행
  *
@@ -949,46 +960,46 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
     pending = pendingAnswer
   // 현재 대기 중인 질문과 일치하지 않거나 이미 처리된 답변은 무시
   if (!waiting || !pending || waiting.question.id !== id || pending.questionId !== id) return
-  
+
   // 첨부 이미지 준비가 완료되기 전에는 답변 전송을 차단하여 자료 누락 방지
   if (attaching.value) {
     error.value = '첨부 파일을 준비하고 있습니다. 잠시 후 답변을 보내 주세요.'
     return
   }
-  
+
   try {
     // 질문 정의에 따라 전달된 답변의 필수 입력 및 형식 검증
     const checked = validateAgentAnswer(waiting.question, answer)
-    
+
     // 응답 메시지 내에서 실제로 갱신할 질문 카드 기록 조회
     const record = messages.value
       .find((message) => message.id === waiting.messageId)
       ?.questions?.find((item) => item.question.id === id)
-    
+
     // 검증된 답변을 사용자 화면의 요약 문구로 변환
     const summary = answerSummary(waiting.question, checked)
-    
+
     // 질문 기록이 존재할 때 건너뛰기 또는 답변 완료 상태와 요약 반영
     if (record) {
       record.state = checked.status === 'skipped' ? 'skipped' : 'answered'
       record.summary = summary
     }
-    
+
     // 답변 완료로 더 이상 필요 없는 중단 이벤트 정리
     pending.cleanup()
-    
+
     // 대기 중인 질문과 Promise 참조를 해제하고 실행 단계를 추론 진행으로 복원
     pendingAnswer = undefined
     awaiting.value = undefined
     phase.value = 'running'
-    
+
     // 성공적으로 답변을 제출한 경우 이전 오류 초기화
     error.value = ''
-    
+
     // 사용자 답변 내용을 새로운 메시지로 추가하고 대기 첨부 연결
     const answerId = addMessage('user', summary)
-    consumeAttachment(answerId)
-    
+    consumeAttachments(answerId)
+
     // 후속 AI 응답 메시지를 준비한 뒤 원래 질문 Promise를 완료하여 도구 실행 재개
     pending.continued()
     pending.resolve(checked)
@@ -998,30 +1009,23 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
   }
 }
 
-/**
- * 전송 대기 중인 이미지 도면을 현재 추론에서 사용할 첨부로 전환
- * 사용자 메시지에 분석용 이미지 미리보기를 연결하고 입력 영역의 대기 도면만 초기화
- *
- * @param messageId 첨부 이미지 미리보기를 연결할 사용자 메시지 식별자
- */
-const consumeAttachment = (messageId: string) => {
-  // 메시지와 함께 전송할 대기 이미지 도면 참조
-  const drawing = pendingAttachment.value
-
-  // 전송할 대기 이미지가 없는 경우 기존 첨부 및 메시지 상태 유지
-  if (!drawing) return
-
-  // 현재 추론 문맥에서 사용할 도면 참조 갱신
+/** 기존 도면 분석에 사용할 원본과 해상도에 맞는 타일 수 적용 */
+const applyDrawingAttachment = (drawing: DrawingAttachment) => {
   attachment.value = drawing
+  drawingSettings.value.tiles = Math.max(drawing.width, drawing.height) > 8000 ? 32 : 12
+}
 
-  // 첨부 미리보기를 표시할 사용자 메시지 조회
-  const message = messages.value.find((message) => message.id === messageId)
+/** 대기 사진을 사용자 메시지에 기록하고 해당 요청에서 사용할 사진 목록 반환 */
+const consumeAttachments = (messageId: string) => {
+  const images = pendingImages.value
+  if (!images.length) return images
 
-  // 대상 메시지에 분석용 도면 이미지를 설정하여 대화 내역에 표시
-  if (message) message.image = drawing.visionImage
+  const message = messages.value.find((item) => item.id === messageId)
+  if (message) message.images = images.map(({ name, visionImage }) => ({ name, data: visionImage }))
 
-  // 현재 추론 첨부는 유지하고 입력란에 표시되던 대기 첨부만 제거
-  pendingAttachment.value = undefined
+  if (images.length === 1 && images[0]?.drawing) applyDrawingAttachment(images[0].drawing)
+  pendingImages.value = []
+  return images
 }
 
 /**
@@ -1084,15 +1088,18 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
   prompt.value = ''
 
   // 사용자 요청을 대화 기록에 추가하고 도면 연결에 사용할 메시지 식별자 보관
-  const context = messages.value.slice(-6).filter((item) => item.content)
-    .map((item) => `${item.role}: ${item.content}`).join('\n').slice(-3500)
-  const glbImage = pendingAttachment.value?.visionImage
+  const context = messages.value
+    .slice(-6)
+    .filter((item) => item.content)
+    .map((item) => `${item.role}: ${item.content}`)
+    .join('\n')
+    .slice(-3500)
   const project = editor.projectToken
   const revision = editor.mapRevision
   const userId = addMessage('user', question)
 
-  // 전송 대기 도면을 해당 사용자 메시지 및 현재 추론 문맥에 반영
-  consumeAttachment(userId)
+  // 재생성 요청은 기존 결과의 사진을 사용하고 작성 중인 첨부는 보존
+  const sentImages = regenerate ? [] : consumeAttachments(userId)
 
   /**
    * 추론 시작 또는 질문 답변 직후에 새 AI 응답 메시지를 생성
@@ -1137,14 +1144,26 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
 
   try {
     if (glbAvailable.value || regenerate) {
-      const model = await requestGlbTurn({
-        prompt: question, model: selectedModel.value || undefined, context,
-        previous: regenerate ?? latestGlb.value?.id, image: regenerate ? undefined : glbImage,
-        regenerate: !!regenerate,
-      }, request.signal, (step) => {
-        if (step !== 'routing' && isCurrentRequest()) modelingController = request
-        progress(glbSteps[step])
-      })
+      const model = await requestGlbTurn(
+        {
+          prompt: question,
+          model: selectedModel.value || undefined,
+          context,
+          previous: regenerate ?? latestGlb.value?.id,
+          images: sentImages.length
+            ? sentImages.map(({ name, visionImage }) => ({
+                name: name.slice(0, 255),
+                data: visionImage,
+              }))
+            : undefined,
+          regenerate: !!regenerate,
+        },
+        request.signal,
+        (step) => {
+          if (step !== 'routing' && isCurrentRequest()) modelingController = request
+          progress(glbSteps[step])
+        },
+      )
       if (!isCurrentRequest()) return
       if (model) {
         latestGlb.value = model
@@ -1160,6 +1179,18 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
         return
       }
     }
+    // 맵 도면 처리에는 명시적으로 선택한 단일 이미지 적용
+    if (sentImages.length > 1)
+      throw new Error(
+        '여러 사진은 GLB 모델 생성 요청에 사용할 수 있습니다. 맵 도면은 한 장만 첨부하세요.',
+      )
+    const source = sentImages[0]
+    if (source && !source.drawing) {
+      const drawing = await prepareDrawing(source.file)
+      if (!isCurrentRequest()) return
+      applyDrawingAttachment(drawing)
+    }
+
     // 대화 이력과 현재 맵 문맥 및 도구 실행 콜백을 제공하여 에이전트 실행
     const answer = await runAgent({
       // 현재 사용자가 전송한 자연어 요청
@@ -1270,8 +1301,10 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
 
 /** 현재 프로젝트에서 생성한 모델만 기존 등록 화면으로 전달 */
 const canApplyGlb = (message: ChatMessage) =>
-  !editor.readOnly && editor.document.units !== 'px' &&
-  message.glbProject === editor.projectToken && message.glbRevision === editor.mapRevision
+  !editor.readOnly &&
+  editor.document.units !== 'px' &&
+  message.glbProject === editor.projectToken &&
+  message.glbRevision === editor.mapRevision
 
 /** 저장 및 등록 작업의 오류를 사용자에게 표시 */
 const useGlbResult = async (message: ChatMessage, action: 'save' | 'register' | 'place') => {
@@ -1285,16 +1318,31 @@ const useGlbResult = async (message: ChatMessage, action: 'save' | 'register' | 
     if (!canApplyGlb(message) || props.busy) return
     const data = await window.desktop.glbRead?.(message.glb.id)
     if (data && canApplyGlb(message) && !props.busy)
-      emit('importGlb', new File([data.bytes], message.glb.fileName, { type: 'model/gltf-binary' }), action === 'place')
+      emit(
+        'importGlb',
+        new File([data.bytes], message.glb.fileName, { type: 'model/gltf-binary' }),
+        action === 'place',
+      )
   } catch (cause) {
     error.value = glbError(cause)
   }
+}
+
+/** 이전 요청과 참조 이미지를 사용해 모델 재생성 */
+const rerunGlb = (result?: GlbResult) => {
+  if (result) void runConversationTurn(`${result.name} 다시 생성`, result.id)
 }
 
 /** 단일 미리보기 팝업을 선택 모델 결과에 연결 */
 const openGlbPreview = (result: GlbResult) => {
   glbPreview.value = result
   glbPreviewOpen.value = true
+}
+
+/** 선택한 생성 결과의 참조 사진 비교 창 표시 */
+const openGlbComparison = (result: GlbResult) => {
+  glbCompare.value = result
+  glbCompareOpen.value = true
 }
 
 /**
@@ -1323,13 +1371,14 @@ const newConversation = () => {
   copiedMessageId.value = undefined
   latestGlb.value = undefined
   glbPreviewOpen.value = false
+  glbCompareOpen.value = false
   history.value = []
   prompt.value = ''
   error.value = ''
   // 진행 중이던 이전 첨부 결과를 무효화하고 이미지 및 CAD 첨부 상태 초기화
   attachmentSequence++
   attachment.value = undefined
-  pendingAttachment.value = undefined
+  pendingImages.value = []
   cadAttachment.value = undefined
   attaching.value = false
 }
@@ -1352,10 +1401,15 @@ const composeKey = (event: KeyboardEvent) => {
 watch(() => [editor.document, facility.document, editor.readOnly], invalidate, { flush: 'sync' })
 
 // 다른 프로젝트에서는 이전 대화의 설계 문맥과 배치 권한 사용 차단
-watch(() => [editor.projectToken, editor.mapRevision], () => {
-  latestGlb.value = undefined
-  if (controller && controller === modelingController) cancel('프로젝트가 변경되어 모델 생성을 중단했습니다.')
-}, { flush: 'sync' })
+watch(
+  () => [editor.projectToken, editor.mapRevision],
+  () => {
+    latestGlb.value = undefined
+    if (controller && controller === modelingController)
+      cancel('프로젝트가 변경되어 모델 생성을 중단했습니다.')
+  },
+  { flush: 'sync' },
+)
 
 // AI 패널이 열리는 시점에 서비스 연결 및 모델 정보 확인
 watch(open, (value) => {
@@ -1414,7 +1468,10 @@ watch(
 )
 
 // 컴포넌트 해제 시 진행 중인 추론과 질문 대기를 중단하여 비동기 작업 정리
-onBeforeUnmount(() => cancel())
+onBeforeUnmount(() => {
+  attachmentSequence++
+  cancel()
+})
 </script>
 
 <template>
@@ -1435,10 +1492,11 @@ onBeforeUnmount(() => cancel())
       tag="header"
       class="assistant-header d-flex align-center ga-2 px-3 py-2 flex-shrink-0 border-b"
     >
-      <v-sheet color="transparent" class="flex-grow-1 overflow-hidden">
-        <strong class="d-block text-truncate text-body-2 font-weight-medium">
-          AI 에이전트
-        </strong>
+      <v-sheet
+        color="transparent"
+        class="flex-grow-1 overflow-hidden"
+      >
+        <strong class="d-block text-truncate text-body-2 font-weight-medium">AI 에이전트</strong>
 
         <span
           class="connection-state d-block text-caption"
@@ -1492,10 +1550,10 @@ onBeforeUnmount(() => cancel())
       />
     </v-sheet>
 
-    <!-- 대화 메시지와 작업 기록을 표시하고 최신 메시지 위치로 자동 스크롤하는 영역 -->
+    <!-- 대화 목록의 스크롤과 화면 낭독용 요소의 위치 기준 관리 -->
     <div
       ref="conversation"
-      class="conversation flex-grow-1 px-4 py-5 overflow-y-auto overflow-x-hidden"
+      class="conversation position-relative flex-grow-1 px-4 py-5 overflow-y-auto overflow-x-hidden"
       :class="{ 'conversation-empty d-flex align-center justify-center': !messages.length }"
       role="log"
       aria-label="AI 대화 내용"
@@ -1559,14 +1617,24 @@ onBeforeUnmount(() => cancel())
           {{ message.role === 'user' ? '나' : 'AI 에이전트' }}
         </span>
 
-        <!-- 사용자 메시지와 함께 전송된 이미지 도면 미리보기 -->
-        <v-img
-          v-if="message.image"
-          :src="message.image"
-          alt="첨부한 현장 도면"
-          class="drawing-thumbnail mb-2 rounded-md bg-white"
-          max-height="160"
-        />
+        <!-- 사용자 메시지와 함께 전송된 사진 미리보기 -->
+        <v-sheet
+          v-if="message.images?.length"
+          class="d-flex flex-wrap ga-2 mb-2"
+          color="transparent"
+        >
+          <v-img
+            v-for="(image, index) in message.images"
+            :key="index"
+            :src="image.data"
+            :alt="image.name"
+            :title="image.name"
+            :max-width="message.images.length === 1 ? undefined : 76"
+            :max-height="message.images.length === 1 ? 160 : 64"
+            class="drawing-thumbnail rounded-md bg-white"
+            data-testid="sent-ai-image"
+          />
+        </v-sheet>
 
         <!-- 현재 작업의 진행 상태 표시 -->
         <v-progress-linear
@@ -1601,7 +1669,8 @@ onBeforeUnmount(() => cancel())
           :can-apply="canApplyGlb(message)"
           @preview="openGlbPreview(message.glb)"
           @save="useGlbResult(message, 'save')"
-          @regenerate="runConversationTurn(`${message.glb.name} 다시 생성`, message.glb.id)"
+          @compare="openGlbComparison(message.glb)"
+          @regenerate="rerunGlb(message.glb)"
           @apply="useGlbResult(message, $event ? 'place' : 'register')"
         />
 
@@ -1712,6 +1781,7 @@ onBeforeUnmount(() => cancel())
         ref="fileInput"
         type="file"
         accept="image/png,image/jpeg,image/webp,.dwg"
+        multiple
         class="d-none"
         data-testid="drawing-file"
         @change="chooseDrawing"
@@ -1730,7 +1800,7 @@ onBeforeUnmount(() => cancel())
           class="mb-1"
           rounded
         />
-        도면을 준비하고 있습니다…
+        첨부 파일을 준비하고 있습니다…
       </v-sheet>
 
       <!-- 첨부 미리보기와 메시지 입력 및 실행 도구를 하나의 패널로 구성 -->
@@ -1739,41 +1809,58 @@ onBeforeUnmount(() => cancel())
         role="group"
         aria-label="AI 메시지 작성"
       >
-        <!-- 아직 전송되지 않은 이미지 도면의 이름과 원본 치수 및 미리보기 표시 -->
+        <!-- 사진 이름과 미리보기 및 개별 첨부 제거 -->
         <v-sheet
-          v-if="pendingAttachment"
-          class="drawing-attachment d-flex align-center ga-3 mb-3 pa-2"
+          v-if="pendingImages.length"
+          class="d-flex flex-column ga-1 overflow-y-auto mb-2"
           color="transparent"
-          border
-          rounded="lg"
-          data-testid="drawing-attachment"
+          max-height="168"
+          aria-label="첨부할 이미지"
         >
-          <v-img
-            v-if="pendingAttachment.visionImage"
-            :src="pendingAttachment.visionImage"
-            alt="첨부 도면 미리보기"
-            class="attachment-preview flex-shrink-0 bg-white"
-            :width="54"
-            :height="54"
-            :max-width="54"
-            rounded="md"
-            eager
-          />
-          <v-icon
-            v-else
-            :icon="[mdiFileImageOutline]"
-            size="28"
-          />
-          <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
-            <span
-              class="d-block text-truncate text-caption"
-              :title="pendingAttachment.name"
+          <v-sheet
+            v-for="image in pendingImages"
+            :key="image.id"
+            class="drawing-attachment d-flex align-center ga-2 px-2 py-1"
+            color="transparent"
+            border
+            rounded="lg"
+            data-testid="drawing-attachment"
+          >
+            <v-img
+              :src="image.visionImage"
+              :alt="image.name"
+              class="attachment-preview flex-shrink-0 bg-white"
+              width="42"
+              height="42"
+              max-width="42"
+              rounded="md"
+              eager
+            />
+            <v-sheet
+              class="flex-grow-1 overflow-hidden"
+              color="transparent"
             >
-              {{ pendingAttachment.name }}
-            </span>
-            <span class="text-caption text-medium-emphasis">
-              {{ attachmentType }} · {{ pendingAttachment.width }} × {{ pendingAttachment.height }}
-            </span>
+              <span
+                class="d-block text-truncate text-caption"
+                :title="image.name"
+              >
+                {{ image.name }}
+              </span>
+              <span class="text-caption text-medium-emphasis">
+                {{ image.width }} × {{ image.height }}
+              </span>
+            </v-sheet>
+            <v-btn
+              class="chat-icon-button flex-shrink-0"
+              variant="text"
+              rounded="circle"
+              size="small"
+              :icon="[mdiClose]"
+              :title="`${image.name} 첨부 제거`"
+              :aria-label="`${image.name} 첨부 제거`"
+              :disabled="attaching"
+              @click="removePendingImage(image.id)"
+            />
           </v-sheet>
         </v-sheet>
         <!-- DWG 파일의 객체 요약 정보와 첨부 해제 기능 표시 -->
@@ -1789,7 +1876,10 @@ onBeforeUnmount(() => cancel())
             :icon="[mdiAttachment]"
             size="24"
           />
-          <v-sheet class="flex-grow-1 overflow-hidden" color="transparent">
+          <v-sheet
+            class="flex-grow-1 overflow-hidden"
+            color="transparent"
+          >
             <span
               class="d-block text-truncate text-caption"
               :title="cadAttachment.name"
@@ -1850,7 +1940,7 @@ onBeforeUnmount(() => cancel())
             width="32"
             height="32"
             :icon="[mdiPlus]"
-            title="파일 첨부"
+            :title="`파일 첨부 · GLB 사진 최대 ${MAX_GLB_REFERENCE_IMAGES}장`"
             aria-label="파일 첨부"
             :disabled="(sending && !awaiting) || attaching"
             data-testid="attach-drawing"
@@ -1858,7 +1948,7 @@ onBeforeUnmount(() => cancel())
           />
 
           <v-btn
-            v-if="attachment || pendingAttachment || editor.document.drawing"
+            v-if="attachment || pendingImages.length === 1 || editor.document.drawing"
             type="button"
             class="chat-icon-button flex-shrink-0"
             :variant="showTools ? 'tonal' : 'text'"
@@ -1888,7 +1978,10 @@ onBeforeUnmount(() => cancel())
             aria-label="AI 모델 설정"
             @click="openSettings"
           >
-            <span class="text-truncate" data-testid="ai-selected-model">
+            <span
+              class="text-truncate"
+              data-testid="ai-selected-model"
+            >
               {{ selectedModel || '모델 선택' }}
             </span>
           </v-btn>
@@ -1941,6 +2034,11 @@ onBeforeUnmount(() => cancel())
     :model-error="modelError"
     @select="selectModel"
     @server-applied="syncAssistantStatus"
+  />
+  <GlbComparisonDialog
+    v-if="glbCompareOpen && glbCompare"
+    v-model="glbCompareOpen"
+    :result="glbCompare"
   />
   <GlbPreviewDialog
     v-if="glbPreviewOpen"

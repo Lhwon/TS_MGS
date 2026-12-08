@@ -44,22 +44,52 @@ const specification = {
     },
   ],
 }
+const observations = []
+const plans = []
+const revisions = []
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}
+  const properties = body.format?.properties
+  if (properties?.subject) observations.push(body.messages.find((message) => message.images))
+  if (properties?.schemaVersion) plans.push(body.messages)
+  if (properties?.removeObjects) revisions.push(body.messages)
   const output =
     request.url === '/api/tags'
       ? { models: [{ name: 'test-model' }] }
       : request.url === '/api/show'
-        ? { capabilities: ['completion'] }
+        ? { capabilities: ['completion', 'vision'] }
         : {
             done: true,
             message: {
               content: JSON.stringify(
-                body.format.properties.action
-                  ? { action: 'create', request: '산업용 작업대 생성' }
-                  : specification,
+                properties?.action
+                  ? {
+                      action: 'create',
+                      request: '산업용 작업대 생성',
+                    }
+                  : properties?.subject
+                    ? {
+                        subject: '작업대',
+                        parts: [
+                          { name: '상판', count: 1, cue: '수평 판' },
+                          { name: '다리', count: 4, cue: '모서리에 위치한 지지대' },
+                        ],
+                        hasOpenSpace: true,
+                        silhouette: '얇은 직사각형 상판과 네 모서리 지지대',
+                      }
+                    : properties?.parts
+                      ? {
+                          parts: [
+                            { id: 'top', intent: '수평 판', construction: 'box', operations: [] },
+                          ],
+                        }
+                      : properties?.review
+                        ? { review: '형상 검토 완료', issues: [] }
+                        : properties?.removeObjects
+                          ? { objects: [{ id: 'top', cornerRadius: 0.015 }] }
+                          : specification,
               ),
             },
           }
@@ -70,6 +100,8 @@ let app
 try {
   await mkdir(project, { recursive: true })
   await writeFile(path.join(data, 'map-project.json'), JSON.stringify({ folder: project }))
+  const obsoleteSettings = JSON.stringify({ mode: 'legacy-image', quality: 'fast' })
+  await writeFile(path.join(data, 'image3d.json'), obsoleteSettings)
   await Promise.all(
     [server, originalServer].map(
       (entry) => new Promise((resolve) => entry.listen(0, '127.0.0.1', resolve)),
@@ -90,6 +122,8 @@ try {
   let page = await app.firstWindow({ timeout: 20000 })
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
+  assert.equal(await page.getByRole('button', { name: 'GLB 생성', exact: true }).count(), 0)
+  assert.equal(await page.evaluate(() => 'image3dSettings' in window.desktop), false)
   const address = page.getByRole('textbox', { name: '서버 주소' })
   await page.waitForFunction(
     (value) =>
@@ -137,11 +171,62 @@ try {
   console.log('Electron Blender 연동 통과')
   await page.getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  // 파일 선택과 개별 삭제를 거친 여덟 시점이 한 요청에 유지되는지 검증
+  const names = [
+    '정면.png',
+    '후면.png',
+    '좌측.png',
+    '우측.png',
+    '상단.png',
+    '하단.png',
+    '사시도.png',
+    '전면-측면.png',
+  ]
+  const photographs = await page.evaluate(
+    (count) =>
+      Array.from({ length: count }, (_, index) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 32
+        canvas.height = 24
+        const context = canvas.getContext('2d')
+        context.fillStyle = `hsl(${index * 45}, 70%, 45%)`
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL('image/png').split(',')[1]
+      }),
+    names.length,
+  )
+  const photos = names.map((name, index) => ({
+    name,
+    mimeType: 'image/png',
+    buffer: Buffer.from(photographs[index], 'base64'),
+  }))
+  const input = page.getByTestId('drawing-file')
+  assert.equal(await input.getAttribute('multiple'), '')
+  await input.setInputFiles(photos)
+  await page.getByText(names.at(-1), { exact: true }).waitFor()
+  assert.equal(await page.getByTestId('drawing-attachment').count(), 8)
+  await input.setInputFiles(photos[0])
+  await page.getByText('사진은 최대 8장까지 첨부할 수 있습니다.').waitFor()
+  assert.equal(await page.getByTestId('drawing-attachment').count(), 8)
+  await page.getByRole('button', { name: '전면-측면.png 첨부 제거' }).click()
+  assert.equal(await page.getByTestId('drawing-attachment').count(), 7)
+  await input.setInputFiles(photos.at(-1))
+  await page.getByText(names.at(-1), { exact: true }).waitFor()
+
   const composition = page.getByTestId('ai-prompt')
-  await composition.fill('Create a standalone workbench GLB.')
+  await composition.fill('첨부한 다각도 사진의 작업대를 GLB로 만들어 줘.')
   await page.getByTestId('ai-send').click()
   const preview = page.getByRole('button', { name: '3D 미리보기', exact: true })
   await preview.waitFor({ timeout: 90000 })
+  assert.equal(await page.getByTestId('sent-ai-image').count(), 8)
+  assert.equal(await page.getByTestId('drawing-attachment').count(), 0)
+  assert.equal(observations.length, 1)
+  assert.ok(observations[0].content.includes(JSON.stringify(names)))
+  assert.equal(observations[0].images.length, 8)
+  assert.equal(new Set(observations[0].images).size, 8)
+  assert.equal(plans.length, 1)
+  assert.ok(!plans[0].some(({ images }) => images?.length))
+  console.log('사진 8장 선택·한도·개별 제거·Ollama 다각도 관찰 통과')
   await preview.click()
   await page.getByTestId('glb-preview-canvas').waitFor({ timeout: 30000 })
   await page.getByRole('button', { name: '격자', exact: true }).click()
@@ -151,6 +236,8 @@ try {
   await page.getByRole('button', { name: 'GLB 파일 저장', exact: true }).click()
   await page.waitForTimeout(750)
   assert.equal((await readFile(exportPath)).toString('ascii', 0, 4), 'glTF')
+  const approval = page.getByRole('checkbox', { name: '시각 품질 경고를 확인하고 사용' })
+  if (await approval.isVisible()) await approval.check()
   await page.getByRole('button', { name: '등록 후 맵 중앙에 배치' }).click()
   await page.getByTestId('glb-import-dialog').waitFor()
   await page.getByTestId('glb-register').click({ timeout: 30000 })
@@ -170,6 +257,13 @@ try {
   const projectAsset = await readFile(path.join(sceneDirectory, asset.glb.uri))
   assert.deepEqual(projectAsset, await readFile(exportPath))
   console.log('Electron 설정·GLB 생성·3D 미리보기·파일 저장·등록 승인·맵 배치·현장 폴더 저장 통과')
+  await page.getByRole('button', { name: '다시 생성', exact: true }).click()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await preview.nth(1).waitFor({ timeout: 90000 })
+  assert.equal(revisions.length, 1)
+  assert.ok(revisions[0].some(({ content }) => content.includes('Prior validation')))
+  assert.equal(await readFile(path.join(data, 'image3d.json'), 'utf8'), obsoleteSettings)
+  console.log('기존 옵션 설정 무시 및 별도 팝업 없는 재생성 통과')
 } catch (cause) {
   console.error(cause)
   throw cause

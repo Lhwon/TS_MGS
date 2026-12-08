@@ -21,7 +21,7 @@ def create_material(item, directory, normals):
     shader.inputs["Alpha"].default_value = item["opacity"]
     material.diffuse_color = color
     finish = item.get("finish", "smooth")
-    if finish == "smooth" or item["opacity"] < 1:
+    if finish in {"smooth", "painted_metal"} or item["opacity"] < 1:
         return material
 
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -46,30 +46,12 @@ def create_material(item, directory, normals):
     return material
 
 
-def add_modifier(obj, item, objects):
-    kind = item["type"]
-    modifier = obj.modifiers.new(kind, kind.upper())
-    if kind == "bevel":
-        modifier.width = item["width"]
-        modifier.segments = item["segments"]
-    elif kind == "array":
-        modifier.count = item["count"]
-        modifier.use_relative_offset = False
-        modifier.use_constant_offset = True
-        modifier.constant_offset_displace = item["offset"]
-    elif kind == "mirror":
-        modifier.use_axis = [axis == item["axis"] for axis in "XYZ"]
-    elif kind == "boolean":
-        modifier.object = objects[item["target"]]
-        modifier.operation = item["operation"]
-        modifier.solver = "EXACT"
-
-
 def add_edge_detail(obj, item, boolean_targets):
     """외곽 치수를 보존할 수 있는 직육면체에 미세 모서리 가공 적용."""
     if (item["type"] != "box" or item.get("helper") or item.get("modifiers")
             or item.get("parentId") or any(item.get("rotation", ()))
             or item["id"] in boolean_targets):
         return
-    width = min(0.006, min(item["dimensions"]) * 0.025)
-    add_modifier(obj, {"type": "bevel", "width": width, "segments": 2}, {})
+    modifier = obj.modifiers.new("Edge detail", "BEVEL")
+    modifier.width = min(0.006, min(item["dimensions"]) * 0.025)
+    modifier.segments = 2

@@ -56,9 +56,8 @@ const runBlender = (executable, args, { signal, timeout = 120000, cwd, progress 
       append(chunk)
       const lines = (pending + chunk).split('\n')
       pending = (lines.pop() ?? '').slice(-2000)
-      for (const line of lines) {
-        const match = /^TS_MGS_GLB (exporting|validating|previewing)\s*$/.exec(line)
-        if (match) progress?.(match[1])
+      for (const entry of lines) {
+        if (entry.trimEnd() === 'TS_MGS_GLB exporting') progress?.('exporting')
       }
     })
     child.once('error', (error) => {

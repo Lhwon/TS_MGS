@@ -7,7 +7,8 @@ from mathutils import Vector
 
 
 def main():
-    source, width, depth, height = sys.argv[sys.argv.index("--") + 1:]
+    source, width, depth, height, *flags = sys.argv[sys.argv.index("--") + 1:]
+    multiview = "multiview" in flags
     source = Path(source)
     width, depth, height = map(float, (width, depth, height))
     bpy.ops.object.select_all(action="SELECT")
@@ -28,13 +29,16 @@ def main():
         if links and links[0].from_node.type == "TEX_IMAGE":
             material.node_tree.nodes.active = links[0].from_node
             textured = True
-    scene.display.shading.color_type = "TEXTURE" if textured else "MATERIAL"
+    has_colors = any(obj.type == "MESH" and obj.data.color_attributes for obj in scene.objects)
+    scene.display.shading.color_type = "TEXTURE" if textured else "VERTEX" if has_colors else "MATERIAL"
     scene.display.shading.light = "STUDIO"
     scene.display.shading.show_shadows = True
-    scene.display.shading.show_cavity = True
+    scene.display.shading.show_cavity = not multiview
     scene.display.shading.background_type = "WORLD"
     scene.world.color = (0.09, 0.11, 0.14)
-    scene.render.film_transparent = False
+    scene.render.film_transparent = multiview
+    if multiview:
+        scene.render.image_settings.color_mode = "RGBA"
     camera_data = bpy.data.cameras.new("Preview")
     camera_data.type = "ORTHO"
     camera = bpy.data.objects.new("Preview", camera_data)
@@ -46,6 +50,10 @@ def main():
     camera_data.clip_start = max(0.0001, radius / 50)
     camera_data.clip_end = radius * 15
     poses = {"iso": (1, -1.4, 0.85), "front": (0, -1, 0), "side": (1, 0, 0), "top": (0, -0.00001, 1)}
+    if multiview:
+        poses.update({"left": (-1, 0, 0), "rear": (0, 1, 0), "iso": (1, -1.4, 0.45),
+                      "frontLeft": (-1, -1.4, 0.45), "rearLeft": (-1, 1.4, 0.45),
+                      "rearRight": (1, 1.4, 0.45), "bottom": (0, -0.00001, -1)})
     for label, direction in poses.items():
         camera.location = center + Vector(direction).normalized() * radius * 4
         camera.rotation_euler = (center - camera.location).to_track_quat("-Z", "Y").to_euler()

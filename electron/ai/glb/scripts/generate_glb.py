@@ -5,18 +5,20 @@ from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from geometry import create_object, ensure_texture_coordinates
-from appearance import add_edge_detail, add_modifier, create_material
+from operations import align_objects, apply, signature
+from appearance import add_edge_detail, create_material
 
 
 def bounds_and_budget(objects):
     minimum = Vector((float("inf"),) * 3)
     maximum = -minimum
     vertices, polygons, meshes = 0, 0, 0
+    parts = []
     graph = bpy.context.evaluated_depsgraph_get()
     for obj in objects:
         if obj.type != "MESH":
@@ -32,23 +34,34 @@ def bounds_and_budget(objects):
             meshes += 1
             if vertices > 250000 or polygons > 450000:
                 raise ValueError("메시의 정점 또는 삼각형 한도를 초과했습니다.")
+            if any(triangle.area <= 1e-16 or not all(isfinite(value) for value in triangle.normal)
+                   for triangle in mesh.loop_triangles):
+                raise ValueError(f"{obj.name}: 퇴화한 삼각형 또는 유효하지 않은 노멀")
+            lo = Vector((float("inf"),) * 3)
+            hi = -lo
             for vertex in mesh.vertices:
                 coord = evaluated.matrix_world @ vertex.co
                 if not all(isfinite(value) for value in coord):
                     raise ValueError("유한하지 않은 정점이 있습니다.")
                 for axis, value in enumerate(coord):
-                    minimum[axis] = min(minimum[axis], value)
-                    maximum[axis] = max(maximum[axis], value)
+                    lo[axis] = min(lo[axis], value)
+                    hi[axis] = max(hi[axis], value)
+            for axis in range(3):
+                minimum[axis] = min(minimum[axis], lo[axis])
+                maximum[axis] = max(maximum[axis], hi[axis])
+            parts.append({"id": obj.name, "lower": [round(x, 5) for x in lo],
+                          "upper": [round(x, 5) for x in hi]})
         finally:
             evaluated.to_mesh_clear()
     size = maximum - minimum
     if not all(isfinite(value) and 0.00001 < value <= 100 for value in size):
         raise ValueError("모델 외곽 치수가 허용 범위를 벗어났습니다.")
-    return minimum, maximum, size, vertices, polygons, meshes
+    return minimum, maximum, size, vertices, polygons, meshes, parts
 
 
 def main():
-    source, target = (Path(arg) for arg in sys.argv[sys.argv.index("--") + 1:])
+    input_path, output_path, *flags = sys.argv[sys.argv.index('--') + 1:]
+    source, target = Path(input_path), Path(output_path)
     spec = json.loads(source.read_text(encoding="utf-8"))
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
@@ -67,6 +80,7 @@ def main():
     }
     objects = {}
     visible = []
+    trace = []
     for item in spec["objects"]:
         obj = create_object(item)
         obj.name = item["id"]
@@ -92,19 +106,44 @@ def main():
                     longitudinal=material_id in wood and item["type"] in {"box", "plane", "extrude"},
                 )
 
+        if item["type"] in {"curve", "sweep", "loft", "extrude", "revolve", "surface", "skin"}:
+            trace.append({"object":obj.name,"operation":item["type"],"after":signature(obj)})
         for modifier in item.get("modifiers", []):
-            add_modifier(obj, modifier, objects)
+            try:
+                trace.append(apply(obj, modifier, objects))
+            except (RuntimeError, ValueError) as error:
+                raise ValueError(f"{obj.name}/{modifier.get('method', modifier['type'])}: {error}") from error
         add_edge_detail(obj, item, boolean_targets)
         objects[item["id"]] = obj
         if not item.get("helper"):
             visible.append(obj)
     bpy.context.view_layer.update()
-    lower, upper, size, vertices, polygons, meshes = bounds_and_budget(visible)
+    trace.extend(align_objects(spec.get("alignments", []), objects))
+    lower, upper, size, vertices, polygons, meshes, parts = bounds_and_budget(visible)
     pivot = Vector(((lower.x + upper.x) / 2, (lower.y + upper.y) / 2, lower.z))
-    for obj in objects.values():
-        if obj.parent is None:
-            obj.location -= pivot
-    bpy.context.view_layer.update()
+    proportional = next((flag.removeprefix("proportional-") for flag in flags
+                         if flag.startswith("proportional-")), None)
+    if ("exact" in flags or proportional) and spec["expectedDimensions"]:
+        expected = spec["expectedDimensions"]
+        ratios = {axis: expected[axis] / length for axis, length in zip(("width", "depth", "height"), size)
+                  if axis in expected}
+        if proportional:
+            factors = (ratios[proportional],) * 3
+        else:
+            factors = tuple(ratios.get(axis, 1) for axis in ("width", "depth", "height"))
+        if not all(0.2 <= value <= 5 for value in factors):
+            raise ValueError("정형 설계의 비율이 요청 치수와 너무 다릅니다.")
+        correction = Matrix.Diagonal((*factors, 1)) @ Matrix.Translation(-pivot)
+        for obj in objects.values():
+            if obj.parent is None:
+                obj.matrix_world = correction @ obj.matrix_world
+        bpy.context.view_layer.update()
+    else:
+        for obj in objects.values():
+            if obj.parent is None:
+                obj.location -= pivot
+        bpy.context.view_layer.update()
+    _, _, size, vertices, polygons, meshes, parts = bounds_and_budget(visible)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in visible:
         obj.select_set(True)
@@ -116,6 +155,8 @@ def main():
         "dimensions": dict(zip(("width", "depth", "height"), size)),
         "vertices": vertices, "polygons": polygons, "objects": len(visible),
         "meshes": meshes, "materials": len(materials), "pivot": "BOTTOM_CENTER",
+        "operations": trace,
+        "parts": parts,
         "unit": "meter", "coordinateSystem": "Y_UP"
     }, allow_nan=False), encoding="utf-8")
 

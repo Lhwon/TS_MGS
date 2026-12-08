@@ -17,6 +17,36 @@ const object = (properties, required = Object.keys(properties)) => ({
   required,
   additionalProperties: false,
 })
+const uv = (minimum, maximum) => array(number(minimum, maximum), 2, 2)
+const polygon = array(uv(-10, 10), 128, 3)
+const curveKinds = ['polyline', 'arc', 'bezier', 'bspline', 'nurbs']
+const curveFields = {
+  points: array(vec(-30, 30), 40, 2),
+  weights: array(number(0.05, 20), 40, 4),
+}
+const segment = object({ kind: choice(...curveKinds), ...curveFields }, ['kind', 'points'])
+const curvePath = object(
+  {
+    kind: choice(...curveKinds, 'composite'),
+    ...curveFields,
+    closed: { type: 'boolean' },
+    segments: array(segment, 8, 1),
+  },
+  ['kind'],
+)
+const sectionShape = object(
+  {
+    kind: choice('circle', 'ellipse', 'rectangle', 'polygon'),
+    size: uv(0.0001, 30),
+    outline: polygon,
+  },
+  ['kind'],
+)
+const surfaceFeature = object({
+  line: array(uv(0, 1), 12, 2),
+  width: number(0.008, 0.35),
+  amount: number(-1, 1),
+})
 
 const material = object(
   {
@@ -43,6 +73,33 @@ const modifier = {
     object({ type: choice('array'), count: integer(2, 64), offset: vec(-30, 30) }),
     object({ type: choice('mirror'), axis: choice('X', 'Y', 'Z') }),
     object({
+      type: choice('radialArray'),
+      axis: choice('X', 'Y', 'Z'),
+      count: integer(2, 32),
+      angle: number(1, 360),
+    }),
+    object({ type: choice('solidify'), thickness: number(0.0001, 1) }),
+    object({ type: choice('subdivision'), levels: integer(1, 2) }),
+    object({ type: choice('lattice'), offsets: array(vec(-0.5, 0.5), 8, 8) }),
+    object({ type: choice('join'), target: identifier }),
+    object({
+      type: choice('split'),
+      axis: choice('X', 'Y', 'Z'),
+      at: number(0.05, 0.95),
+      gap: number(0.0001, 1),
+    }),
+    object(
+      {
+        type: choice('deform'),
+        method: choice('bend', 'twist', 'taper', 'stretch', 'shear', 'local'),
+        axis: choice('X', 'Y', 'Z'),
+        direction: choice('X', 'Y', 'Z'),
+        amount: number(-170, 170),
+        range: uv(0, 1),
+      },
+      ['type', 'method', 'axis', 'direction', 'amount'],
+    ),
+    object({
       type: choice('boolean'),
       target: identifier,
       operation: choice('UNION', 'DIFFERENCE', 'INTERSECT'),
@@ -51,7 +108,7 @@ const modifier = {
 }
 // 전체 치수가 필요한 형상과 정점·경로·그룹 기반 형상 구분
 const dimensionedTypes = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'plane', 'extrude']
-const otherTypes = ['mesh', 'curve', 'group']
+const otherTypes = ['mesh', 'loft', 'curve', 'sweep', 'revolve', 'surface', 'skin', 'group']
 const shapeProperties = {
   id: identifier,
   type: choice(...dimensionedTypes, ...otherTypes),
@@ -62,25 +119,105 @@ const shapeProperties = {
   scale: vec(0.05, 20),
   materialId: identifier,
   parentId: identifier,
-  vertices: array(vec(-10, 10), 2048, 3),
-  faces: array(array(integer(0, 2047), 24, 3), 4096, 1),
-  profile: array(array(number(-10, 10), 2, 2), 128, 3),
+  vertices: array(vec(-10, 10), 256, 3),
+  faces: array(array(integer(0, 255), 24, 3), 512, 1),
+  profile: polygon,
+  sections: array(
+    object(
+      {
+        depth: number(-30, 30),
+        profile: array(uv(-10, 10), 24, 3),
+        offset: uv(-10, 10),
+        roll: number(-45, 45),
+      },
+      ['depth', 'profile'],
+    ),
+    24,
+    2,
+  ),
   points: array(vec(-30, 30), 128, 2),
   radius: number(0.0001, 5),
-  modifiers: array(modifier, 4),
+  path: curvePath,
+  crossSection: sectionShape,
+  interpolation: choice('linear', 'smooth'),
+  angle: number(5, 360),
+  grid: array(array(vec(-10, 10), 8, 2), 8, 2),
+  edges: array(array(integer(0, 63), 2, 2), 63, 1),
+  radii: array(uv(0.001, 2), 64, 2),
+  features: array(surfaceFeature, 6),
+  modifiers: array(modifier, 6),
   helper: { type: 'boolean' },
 }
+const shapeFields = {
+  box: ['dimensions', 'cornerRadius'],
+  cylinder: ['dimensions'],
+  sphere: ['dimensions'],
+  cone: ['dimensions'],
+  torus: ['dimensions'],
+  plane: ['dimensions'],
+  extrude: ['dimensions', 'profile'],
+  mesh: ['vertices', 'faces'],
+  loft: ['sections', 'interpolation'],
+  sweep: ['path', 'crossSection'],
+  curve: ['radius', 'path', 'points'],
+  revolve: ['profile', 'angle'],
+  surface: ['grid', 'features'],
+  skin: ['points', 'edges', 'radii'],
+  group: [],
+}
+const optionalFields = new Set(['cornerRadius', 'interpolation', 'angle', 'features'])
 const shape = {
-  anyOf: [
-    object({ ...shapeProperties, type: choice(...dimensionedTypes) }, ['id', 'type', 'dimensions']),
-    object({ ...shapeProperties, type: choice(...otherTypes) }, ['id', 'type']),
-  ],
+  anyOf: Object.entries(shapeFields).map(([type, fields]) => {
+    const keys = ['id', 'position', 'rotation', 'scale', 'parentId', ...fields]
+    if (type !== 'group') keys.push('materialId', 'modifiers', 'helper')
+    const properties = Object.fromEntries(keys.map((key) => [key, shapeProperties[key]]))
+    return object({ type: choice(type), ...properties }, [
+      'id',
+      'type',
+      ...fields.filter(
+        (key) => !optionalFields.has(key) && !(type === 'curve' && key !== 'radius'),
+      ),
+    ])
+  }),
+}
+const constructionFields = new Set(Object.values(shapeFields).flat())
+
+/** 선택한 형상에서 사용하지 않는 다른 형상의 입력과 빈 부모 표기 정리 */
+const prepareSpecification = (value) => {
+  if (!Array.isArray(value?.objects)) return value
+  const namedNull = value.objects.some((item) => item?.id === 'null')
+  return {
+    ...value,
+    objects: value.objects.map((item) => {
+      if (typeof item?.type !== 'string' || !Object.hasOwn(shapeFields, item.type)) return item
+      const used = new Set(shapeFields[item.type])
+      return Object.fromEntries(
+        Object.entries(item).filter(
+          ([key, value]) =>
+            !(key === 'parentId' && (value === null || (!namedNull && value === 'null'))) &&
+            (!constructionFields.has(key) || used.has(key)),
+        ),
+      )
+    }),
+  }
 }
 const expectedDimensions = object(
   { width: number(0.001, 100), depth: number(0.001, 100), height: number(0.001, 100) },
   [],
 )
-const specificationSchema = object({
+const anchor = choice('min', 'center', 'max')
+const alignment = object(
+  {
+    object: identifier,
+    target: identifier,
+    axis: choice('X', 'Y', 'Z'),
+    anchor,
+    targetAnchor: anchor,
+    offset: number(-10, 10),
+  },
+  ['object', 'target', 'axis', 'anchor', 'targetAnchor'],
+)
+const specificationFields = {
   schemaVersion: { type: 'integer', const: 1 },
   name: string(80),
   description: string(350),
@@ -90,12 +227,16 @@ const specificationSchema = object({
   expectedDimensions,
   materials: array(material, 32),
   objects: array(shape, 96, 1),
-})
+}
+const specificationSchema = object(
+  { ...specificationFields, alignments: array(alignment, 24) },
+  Object.keys(specificationFields),
+)
 const revisionSchema = object(
   {
     ...Object.fromEntries(
       Object.entries(specificationSchema.properties).filter(([key]) =>
-        ['name', 'description', 'assumptions', 'expectedDimensions'].includes(key),
+        ['name', 'description', 'assumptions', 'expectedDimensions', 'alignments'].includes(key),
       ),
     ),
     objects: array(object(shapeProperties, ['id']), 96),
@@ -105,14 +246,56 @@ const revisionSchema = object(
   },
   [],
 )
-const routeSchema = object({
-  action: choice('delegate', 'create', 'revise'),
-  request: { type: 'string', maxLength: 4000 },
-})
-const photoReferenceSchema = object({
-  subject: string(120),
-  parts: array(object({ name: string(80), count: integer(1, 64), cue: string(150) }), 16, 1),
-  hasOpenSpace: { type: 'boolean' },
+const routeSchema = object(
+  {
+    action: choice('delegate', 'create', 'revise'),
+    request: { type: 'string', maxLength: 4000 },
+    name: string(80),
+    complexity: choice('regular', 'complex'),
+  },
+  ['action', 'request'],
+)
+const photoReferenceSchema = object(
+  {
+    subject: string(120),
+    parts: array(object({ name: string(80), count: integer(1, 64), cue: string(150) }), 16, 1),
+    hasOpenSpace: { type: 'boolean' },
+    silhouette: string(350),
+    views: array(
+      object({
+        index: integer(0, 7),
+        view: choice(
+          'front',
+          'rear',
+          'side',
+          'left',
+          'top',
+          'iso',
+          'frontLeft',
+          'rearLeft',
+          'rearRight',
+          'unknown',
+        ),
+      }),
+      8,
+    ),
+  },
+  ['subject', 'parts', 'hasOpenSpace', 'silhouette'],
+)
+const planSchema = object({
+  parts: array(
+    object({
+      id: identifier,
+      intent: string(160),
+      construction: choice(...dimensionedTypes, ...otherTypes),
+      operations: array(
+        choice(...modifier.anyOf.map(({ properties }) => properties.type.enum[0])),
+        6,
+      ),
+    }),
+    20,
+    1,
+  ),
 })
 
 /** 명세와 구조화 응답에서 사용하는 제한된 JSON Schema 규칙 검증 */
@@ -171,17 +354,190 @@ const replaceById = (items, updates = [], removals = []) => {
   return [...merged.values()]
 }
 
+/** 평면 단면의 퇴화 및 교차 여부와 감김 방향 계산 */
+const profileWinding = (profile) => {
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+  const onSegment = (a, b, point) =>
+    Math.abs(cross(a, b, point)) < 1e-10 &&
+    point.every(
+      (value, axis) =>
+        value >= Math.min(a[axis], b[axis]) - 1e-10 && value <= Math.max(a[axis], b[axis]) + 1e-10,
+    )
+  const boundary = profile.map((point, index) => [point, profile[(index + 1) % profile.length]])
+  const area = boundary.reduce((sum, [[x1, y1], [x2, y2]]) => sum + x1 * y2 - y1 * x2, 0)
+  if (
+    Math.abs(area) < 1e-10 ||
+    new Set(profile.map((point) => point.join(','))).size !== profile.length
+  )
+    throw Error('단면에 중복 점이나 면적이 없는 영역이 있습니다.')
+  for (const [i, [a, b]] of boundary.entries()) {
+    for (const [c, d] of boundary.slice(i + 2, i === 0 ? -1 : undefined)) {
+      if (
+        (cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) ||
+        onSegment(a, b, c) ||
+        onSegment(a, b, d) ||
+        onSegment(c, d, a) ||
+        onSegment(c, d, b)
+      )
+        throw Error('단면 가장자리가 교차합니다.')
+    }
+  }
+  return Math.sign(area)
+}
+
+/** 명시적으로 닫힌 프로파일을 정점이 반복되지 않는 내부 표현으로 정규화 */
+const openProfile = (profile, simplify = true) => {
+  if (!profile?.length) return profile
+  const [x, y] = profile[0]
+  const last = profile.at(-1)
+  const ring = x === last[0] && y === last[1] ? profile.slice(0, -1) : [...profile]
+  let index = 0
+  while (simplify && ring.length > 3 && index < ring.length) {
+    const [ax, ay] = ring[(index - 1 + ring.length) % ring.length]
+    const [bx, by] = ring[index]
+    const [cx, cy] = ring[(index + 1) % ring.length]
+    if (Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) < 1e-10) {
+      ring.splice(index, 1)
+      index = 0
+    } else index++
+  }
+  return ring
+}
+
+/** 경로 표현마다 제어점 개수와 구간 연속성 검증 */
+const validatePath = (path) => {
+  if (!path) throw Error('Sweep의 경로가 필요합니다.')
+  const segments = path.kind === 'composite' ? path.segments : [path]
+  if (!segments?.length) throw Error('합성 경로의 구간이 필요합니다.')
+  for (const [index, { kind, points, weights }] of segments.entries()) {
+    if (
+      !points ||
+      points.some((point, at) => at && point.every((n, axis) => n === points[at - 1][axis])) ||
+      (kind === 'arc' && points.length !== 3) ||
+      (kind === 'bezier' && (points.length < 4 || (points.length - 1) % 3 !== 0)) ||
+      (['bspline', 'nurbs'].includes(kind) && points.length < 4) ||
+      (weights && (kind !== 'nurbs' || weights.length !== points.length))
+    )
+      throw Error('경로 종류와 제어점 개수 또는 가중치를 확인하세요.')
+    if (
+      index &&
+      points[0].some((n, axis) => Math.abs(n - segments[index - 1].points.at(-1)[axis]) > 0.00001)
+    )
+      throw Error('합성 경로의 인접 구간 끝점을 연결하세요.')
+  }
+}
+
+/** Skin 골격이 중복되지 않은 하나의 연결된 트리인지 검증 */
+const validateSkin = (item) => {
+  const count = item.points.length
+  const joints = item.points.map((_, index) => index)
+  const root = (joint) => {
+    while (joint !== joints[joint]) joint = joints[joint]
+    return joint
+  }
+  if (
+    count > 64 ||
+    item.radii.length !== count ||
+    item.edges.length !== count - 1 ||
+    new Set(item.points.map((point) => point.join(','))).size !== count
+  )
+    throw Error(
+      item.id +
+        '/skin: provide one radius pair per distinct joint and connect the joints in a tree.',
+    )
+  for (const [a, b] of item.edges) {
+    if (a >= count || b >= count || root(a) === root(b))
+      throw Error(item.id + '/skin: use valid joint indices and avoid cycles.')
+    joints[root(a)] = root(b)
+  }
+}
+
+/** 그룹 및 연산 대상이 먼저 실행되도록 정렬하고 참조 오류와 순환 차단 */
+const dependencyOrder = (objects) => {
+  const byId = new Map(objects.map((item) => [item.id, item]))
+  if (byId.size !== objects.length) throw Error('객체 ID가 중복되었습니다.')
+  const ordered = []
+  const visited = new Set()
+  const visiting = new Set()
+  const visit = (item) => {
+    if (visited.has(item.id)) return
+    if (visiting.has(item.id)) throw Error('객체 참조가 순환합니다: ' + item.id)
+    visiting.add(item.id)
+    if (item.parentId) {
+      const parent = byId.get(item.parentId)
+      if (parent?.type !== 'group') throw Error(item.id + ': 존재하는 그룹을 부모로 지정하세요.')
+      visit(parent)
+    }
+    for (const operation of item.modifiers ?? []) {
+      if (!('target' in operation)) continue
+      const target = byId.get(operation.target)
+      if (!target || target.type === 'group')
+        throw Error(item.id + ': 실제 메시를 연산 대상으로 지정하세요.')
+      visit(target)
+    }
+    visiting.delete(item.id)
+    visited.add(item.id)
+    ordered.push(item)
+  }
+  objects.forEach(visit)
+  return ordered
+}
+
 /** 명세 형식과 선행 참조 및 수정자 실행 예산 검증 */
 const validateSpecification = (value) => {
+  value = prepareSpecification(value)
+  verify(specificationSchema, value)
+  value = {
+    ...value,
+    objects: value.objects.map((item) => {
+      if (item.profile) return { ...item, profile: openProfile(item.profile) }
+      if (item.crossSection?.outline)
+        return {
+          ...item,
+          crossSection: { ...item.crossSection, outline: openProfile(item.crossSection.outline) },
+        }
+      if (item.sections)
+        return {
+          ...item,
+          sections: item.sections.map((section) => ({
+            ...section,
+            profile: openProfile(section.profile, false),
+          })),
+        }
+      return item
+    }),
+  }
   verify(specificationSchema, value)
   const materials = new Set(value.materials.map(({ id }) => id))
   const preceding = new Map()
   let estimated = 0
   if (materials.size !== value.materials.length) throw new Error('재질 ID가 중복되었습니다.')
+  value.objects = dependencyOrder(value.objects)
+  const solidIds = new Set(
+    value.objects.filter(({ type, helper }) => type !== 'group' && !helper).map(({ id }) => id),
+  )
+  const axes = new Map()
+  for (const constraint of value.alignments ?? []) {
+    const key = constraint.object + ':' + constraint.axis
+    if (
+      constraint.object === constraint.target ||
+      !solidIds.has(constraint.object) ||
+      !solidIds.has(constraint.target) ||
+      axes.has(key)
+    )
+      throw Error('형상 정렬에는 서로 다른 표시 객체와 축별 한 개의 제약을 지정하세요: ' + key)
+    axes.set(key, constraint.target + ':' + constraint.axis)
+  }
+  for (const key of axes.keys()) {
+    const visited = new Set([key])
+    let dependency = axes.get(key)
+    while (dependency) {
+      if (visited.has(dependency)) throw Error('형상 정렬 제약이 순환합니다: ' + key)
+      visited.add(dependency)
+      dependency = axes.get(dependency)
+    }
+  }
   for (const item of value.objects) {
-    if (preceding.has(item.id)) throw new Error('객체 ID가 중복되었습니다: ' + item.id)
-    if (item.parentId && preceding.get(item.parentId)?.type !== 'group')
-      throw new Error('부모 그룹을 자식보다 먼저 선언하세요: ' + item.id)
     if (item.materialId && !materials.has(item.materialId))
       throw new Error('존재하지 않는 재질입니다: ' + item.id)
     if (
@@ -195,29 +551,104 @@ const validateSpecification = (value) => {
         ))
     )
       throw new Error('사용자 정의 메시의 정점과 면을 확인하세요: ' + item.id)
+    if (
+      item.type === 'loft' &&
+      (!item.sections ||
+        item.sections.some(
+          (section, index, sections) =>
+            section.profile.length !== sections[0].profile.length ||
+            (index > 0 && section.depth <= sections[index - 1].depth),
+        ))
+    )
+      throw new Error(
+        'Loft 단면은 깊이 순서대로 정렬하고 각 단면의 정점 수를 일치시키세요: ' + item.id,
+      )
     if (item.type === 'extrude' && !item.profile)
       throw new Error('돌출 단면을 지정하세요: ' + item.id)
+    if (item.type === 'loft') {
+      const winds = item.sections.map(({ profile }) => profileWinding(profile))
+      if (winds.some((wind) => wind !== winds[0]))
+        throw Error('Loft 단면의 감김 방향을 맞추세요: ' + item.id)
+    }
+    if (['extrude', 'revolve'].includes(item.type) && item.profile) profileWinding(item.profile)
+    if (item.type === 'revolve' && (!item.profile || item.profile.some(([radius]) => radius < 0)))
+      throw Error('회전 프로파일에 0 이상의 반경과 높이를 지정하세요: ' + item.id)
+    if (item.type === 'sweep' || (item.type === 'curve' && item.path)) validatePath(item.path)
+    if (item.type === 'sweep') {
+      const section = item.crossSection
+      if (!section || (section.kind === 'polygon' ? !section.outline : !section.size))
+        throw Error('Sweep 단면과 치수를 지정하세요: ' + item.id)
+      if (section.outline) profileWinding(section.outline)
+    }
+    if (
+      item.type === 'surface' &&
+      (!item.grid || item.grid.some((row) => row.length !== item.grid[0].length))
+    )
+      throw Error('곡면 제어점 행의 개수를 맞추세요: ' + item.id)
+    if (item.type === 'skin') validateSkin(item)
     if (
       item.cornerRadius !== undefined &&
       (item.type !== 'box' || item.cornerRadius >= Math.min(...item.dimensions.slice(0, 2)) / 2)
     )
       throw new Error('박스의 모서리 반경은 가로와 깊이의 절반보다 작아야 합니다: ' + item.id)
-    if (item.type === 'curve' && (!item.points || !item.radius))
+    if (item.type === 'curve' && ((!item.points && !item.path) || !item.radius))
       throw new Error('곡선의 점과 반지름을 지정하세요: ' + item.id)
     let vertices =
       item.type === 'group' ? 0 : (item.vertices?.length ?? (item.points?.length ?? 32) * 16)
-    for (const mod of item.modifiers ?? []) {
+    if (item.type === 'skin') vertices = item.points.length * 32
+    if (item.type === 'loft')
+      vertices =
+        item.sections.length *
+        item.sections[0].profile.length *
+        (item.interpolation === 'smooth' ? 6 : 1)
+    if (item.type === 'sweep' || item.path || item.type === 'surface' || item.type === 'revolve')
+      vertices =
+        item.type === 'surface' ? 4225 : item.type === 'revolve' ? item.profile.length * 72 : 8192
+    for (const [index, mod] of (item.modifiers ?? []).entries()) {
       if (!vertices) throw new Error('그룹에는 형상 연산을 적용할 수 없습니다.')
-      if (mod.type === 'array' && mod.count && mod.offset) vertices *= mod.count
+      if (mod.type === 'array' && mod.offset.some((value) => value !== 0)) vertices *= mod.count
+      else if (mod.type === 'radialArray') vertices *= mod.count
       else if (mod.type === 'mirror' && mod.axis) vertices *= 2
       else if (mod.type === 'bevel' && mod.width && mod.segments) vertices *= mod.segments * 4
-      else if (mod.type === 'boolean' && mod.operation && preceding.get(mod.target)?.vertices)
+      else if (mod.type === 'solidify') vertices *= 3
+      else if (mod.type === 'subdivision') vertices *= 4 ** mod.levels
+      else if (
+        mod.type === 'lattice' &&
+        mod.offsets.some((offset) => offset.some((value) => value !== 0))
+      )
+        vertices = Math.max(vertices, 512)
+      else if (
+        mod.type === 'join' &&
+        preceding.get(mod.target)?.helper &&
+        preceding.get(mod.target).vertices
+      )
+        vertices += preceding.get(mod.target).vertices
+      else if (mod.type === 'split') vertices *= 3
+      else if (
+        mod.type === 'deform' &&
+        mod.axis !== mod.direction &&
+        Math.abs(mod.amount) >= 0.0001 &&
+        (['bend', 'twist'].includes(mod.method) || Math.abs(mod.amount) <= 2) &&
+        (!mod.range || mod.range[1] - mod.range[0] >= 0.02)
+      ) {
+        if (index === 0 && ['box', 'plane'].includes(item.type) && mod.method === 'bend') {
+          const [start, end] = mod.range ?? [0, 1]
+          const length = item.dimensions['XYZ'.indexOf(mod.axis)] * (end - start)
+          const halfThickness = item.dimensions['XYZ'.indexOf(mod.direction)] / 2
+          if (length <= halfThickness * Math.abs((mod.amount * Math.PI) / 180))
+            throw Error(
+              item.id +
+                '/bend: radius intersects the cross-section. Increase bend length, reduce angle, or use a thickened surface.',
+            )
+        }
+        vertices = Math.max(80, vertices) * (vertices < 70 ? 8 : 1)
+      } else if (mod.type === 'boolean' && mod.operation && preceding.get(mod.target)?.vertices)
         vertices += preceding.get(mod.target).vertices * 3
       else throw new Error('수정자 매개변수나 선행 Boolean 대상을 확인하세요: ' + item.id)
       if (vertices > 180000) throw new Error('객체의 예상 형상 예산을 초과했습니다.')
     }
     estimated += vertices
-    preceding.set(item.id, { type: item.type, vertices })
+    preceding.set(item.id, { type: item.type, vertices, helper: item.helper })
   }
   if (!value.objects.some((item) => item.type !== 'group' && !item.helper) || estimated > 240000)
     throw new Error('표시 가능한 모델과 정점 예산을 확인하세요.')
@@ -234,16 +665,29 @@ const revise = (base, patch) => {
     ...fields,
     expectedDimensions: { ...base.expectedDimensions, ...expectedDimensions },
     materials: replaceById(base.materials, materials, removeMaterials),
-    objects: replaceById(base.objects, objects, removeObjects),
+    objects: replaceById(base.objects, objects, removeObjects).map((item) => {
+      const previous = base.objects.find(({ id }) => id === item.id)
+      if (!previous || previous.type === item.type) return item
+      const explicit = new Set(Object.keys(objects.find(({ id }) => id === item.id) ?? {}))
+      const oldFields = new Set(shapeFields[previous.type])
+      const currentFields = new Set(shapeFields[item.type])
+      return Object.fromEntries(
+        Object.entries(item).filter(
+          ([key]) => explicit.has(key) || !oldFields.has(key) || currentFields.has(key),
+        ),
+      )
+    }),
   })
 }
 
 module.exports = {
   specificationSchema,
+  planSchema,
   revisionSchema,
   routeSchema,
   photoReferenceSchema,
   verify,
+  prepareSpecification,
   validateSpecification,
   revise,
 }

@@ -11,9 +11,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
-const {
-  _electron,
-} = require('./playwright.cjs')
+const { _electron } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'ts-mgs-ipc-'))
 const server = await createServer({
@@ -22,6 +20,11 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
 })
 let app
+const longReply = Array.from(
+  { length: 12 },
+  (_, index) => `응답 문단 ${index + 1}. 긴 대화에서 채팅 목록과 작업 화면의 스크롤을 확인합니다.`,
+).join('\n\n')
+
 try {
   await server.listen()
   const main = path.join(temp, 'main.cjs')
@@ -29,7 +32,7 @@ try {
     main,
     `const {app,BrowserWindow,ipcMain}=require('electron');
 let count=0;global.payloads=[];ipcMain.handle('ai:status',()=>({ready:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
-ipcMain.handle('ai:propose',(_event,payload)=>{global.payloads.push(payload);count++;return {role:'assistant',content:'desktop reply '+count}});
+ipcMain.handle('ai:propose',(_event,payload)=>{global.payloads.push(payload);count++;return {role:'assistant',content:payload.prompt.startsWith('layout turn ')?${JSON.stringify(longReply)}:'desktop reply '+count}});
 ipcMain.handle('ai:ollama-settings',()=>({address:'http://127.0.0.1:11434',defaultAddress:'http://127.0.0.1:11434'}));
 app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
   )
@@ -46,7 +49,10 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   await page.getByTestId('ai-settings').click()
   await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
   await page.locator('[data-model="model-b"]').click()
-  await page.getByTestId('ai-settings-dialog').getByRole('button', { name: '취소', exact: true }).click()
+  await page
+    .getByTestId('ai-settings-dialog')
+    .getByRole('button', { name: '취소', exact: true })
+    .click()
   assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'model-a')
   await page.getByTestId('ai-settings').click()
   await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
@@ -110,7 +116,44 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     return await requestProposal('nested', '{}', history, new AbortController().signal)
   })
   assert.equal(nested.content, 'desktop reply 4')
-  console.log('Desktop IPC: consecutive chat and nested reactive tool history OK')
+
+  // 긴 응답이 누적되어도 앱 화면과 입력창을 유지하고 대화 목록만 스크롤되는지 검증
+  for (let turn = 1; turn <= 8; turn++) {
+    await page.getByTestId('ai-prompt').fill('layout turn ' + turn)
+    await page.getByTestId('ai-send').click()
+    await page.waitForFunction(() => !document.querySelector('[data-testid="ai-cancel"]'))
+    assert.equal(await page.getByTestId('ai-answer').last().textContent(), longReply)
+  }
+  assert.equal(await page.getByTestId('ai-answer').count(), 11)
+  const conversation = page.getByRole('log', { name: 'AI 대화 내용' })
+  for (const viewport of [
+    { width: 1366, height: 768 },
+    { width: 1024, height: 600 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.getByRole('button', { name: 'AI 대화 닫기' }).click()
+    await page.getByTestId('open-ai').click()
+    const layout = await conversation.evaluate((list) => ({
+      viewport: window.innerHeight,
+      document: document.documentElement.scrollHeight,
+      workspace: document.querySelector('.workspace-main').getBoundingClientRect().bottom,
+      input: document.querySelector('[data-testid="ai-prompt"]').getBoundingClientRect().bottom,
+      scrollRange: list.scrollHeight - list.clientHeight,
+      scrollTop: list.scrollTop,
+    }))
+    assert.equal(layout.document, layout.viewport, 'The document must fit the viewport.')
+    assert.ok(
+      Math.abs(layout.workspace - layout.viewport) <= 1,
+      'The workspace must fill the viewport.',
+    )
+    assert.ok(layout.input <= layout.viewport, 'The chat input must stay visible.')
+    assert.ok(layout.scrollRange > 0, 'The long conversation must scroll within the panel.')
+    assert.ok(
+      Math.abs(layout.scrollTop - layout.scrollRange) <= 1,
+      'Reopening must show the latest reply.',
+    )
+  }
+  console.log('Desktop IPC: chat history, nested tool data and long conversation layout OK')
 } finally {
   if (app) await app.close()
   await server.close()

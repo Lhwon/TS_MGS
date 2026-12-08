@@ -5,17 +5,41 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import {
+  mdiImageMultipleOutline,
   mdiCubeScan,
   mdiDownload,
   mdiRefresh,
   mdiPackageVariantPlus,
   mdiMapMarkerPlus,
 } from '@mdi/js'
+
 import type { GlbResult } from '@/features/ai-assistant/model/glbTypes.ts'
 
-defineProps<{ result: GlbResult; busy: boolean; canApply: boolean }>()
-const emit = defineEmits<{ preview: []; save: []; regenerate: []; apply: [place: boolean] }>()
+const props = defineProps<{ result: GlbResult; busy: boolean; canApply: boolean }>()
+const emit = defineEmits<{
+  preview: []
+  compare: []
+  save: []
+  regenerate: []
+  apply: [place: boolean]
+}>()
+const approval = ref(false)
+const visualLabels = {
+  passed: '외형 유사성 양호',
+  fair: '외형 유사성 보통',
+  warning: '외형 초안 · 확인 필요',
+  failed: '외형 유사성 낮음',
+  unavailable: '시각 검증 미수행',
+}
+const confirmation = computed(() => props.result.visual && props.result.visual.status !== 'passed')
+watch(
+  () => props.result.id,
+  () => {
+    approval.value = false
+  },
+)
 
 const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
 </script>
@@ -32,7 +56,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
       >
         {{ result.name }}
       </strong>
-      <span class="text-caption text-success text-no-wrap">생성 완료</span>
+      <span class="text-caption text-success text-no-wrap">생성 완료 · 기술 검증 통과</span>
     </div>
     <v-img
       v-if="result.iso"
@@ -52,8 +76,37 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
         mm
       </div>
       {{ number.format(result.bytes / 1024) }} KB · 객체 {{ result.objects }} · 삼각형
-      {{ number.format(result.polygons) }}
+      {{ number.format(result.polygons) }} · 텍스처 {{ result.textures ?? 0 }}장
+      <span v-if="result.vertexColors">· 정점 색상</span>
     </div>
+    <v-alert
+      v-if="result.visual"
+      variant="tonal"
+      density="compact"
+      :type="confirmation ? 'warning' : 'info'"
+    >
+      {{ visualLabels[result.visual.status] }}
+      <span v-if="result.visual.shapeScore !== undefined">
+        · 외형 {{ number.format(result.visual.shapeScore * 100) }}점
+      </span>
+      <span v-if="result.visual.mean !== undefined">
+        · 평균 윤곽 겹침 {{ number.format(result.visual.mean * 100) }}%
+      </span>
+      <span v-if="result.visual.ratioError !== undefined">
+        · 가로세로 비율 차이 최대 {{ number.format(result.visual.ratioError * 100) }}%
+      </span>
+      <span v-if="result.visual.referenceCount">
+        · 시점 정합 {{ result.visual.matchCount }}/{{ result.visual.referenceCount }}장
+      </span>
+      <div class="text-caption">{{ result.visual.detail }}</div>
+    </v-alert>
+    <v-checkbox
+      v-if="confirmation"
+      v-model="approval"
+      label="시각 품질 경고를 확인하고 사용"
+      density="compact"
+      hide-details
+    />
     <div
       v-if="result.warnings.length"
       class="text-warning text-caption"
@@ -86,6 +139,15 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
     </details>
     <div class="d-flex flex-wrap ga-1 justify-end">
       <v-btn
+        v-if="result.photos?.length"
+        :icon="[mdiImageMultipleOutline]"
+        title="원본 이미지 비교"
+        aria-label="원본 이미지 비교"
+        size="small"
+        variant="text"
+        @click="emit('compare')"
+      />
+      <v-btn
         :icon="[mdiCubeScan]"
         title="3D 미리보기"
         aria-label="3D 미리보기"
@@ -103,8 +165,8 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
       />
       <v-btn
         :icon="[mdiRefresh]"
-        title="같은 설계로 다시 생성"
-        aria-label="같은 설계로 다시 생성"
+        title="다시 생성"
+        aria-label="다시 생성"
         size="small"
         variant="text"
         :disabled="busy"
@@ -116,7 +178,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
         aria-label="에셋 등록"
         size="small"
         variant="text"
-        :disabled="busy || !canApply"
+        :disabled="busy || !canApply || (confirmation && !approval)"
         @click="emit('apply', false)"
       />
       <v-btn
@@ -125,7 +187,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
         aria-label="등록 후 맵 중앙에 배치"
         size="small"
         variant="text"
-        :disabled="busy || !canApply"
+        :disabled="busy || !canApply || (confirmation && !approval)"
         @click="emit('apply', true)"
       />
     </div>

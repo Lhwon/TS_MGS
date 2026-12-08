@@ -208,10 +208,19 @@ onMounted(() => {
     apply-test-id="ai-settings-apply"
     @apply="apply"
   >
-    <v-container fluid class="pa-0">
-      <v-row no-gutters align="stretch">
+    <v-container
+      fluid
+      class="pa-0"
+    >
+      <v-row
+        no-gutters
+        align="stretch"
+      >
         <!-- 좌측 설정 메뉴 -->
-        <v-col cols="3" class="border-e pe-2">
+        <v-col
+          cols="3"
+          class="border-e pe-2"
+        >
           <v-list
             tag="nav"
             aria-label="AI 설정 항목"
@@ -234,7 +243,10 @@ onMounted(() => {
               @click="activeSection = section.id"
             >
               <template #prepend>
-                <v-icon :icon="[section.icon]" size="18" />
+                <v-icon
+                  :icon="[section.icon]"
+                  size="18"
+                />
               </template>
 
               <v-list-item-title class="text-caption font-weight-medium">
@@ -245,11 +257,21 @@ onMounted(() => {
         </v-col>
 
         <!-- 우측 설정 콘텐츠 -->
-        <v-col cols="9" class="ps-3">
-          <v-sheet min-height="270" color="transparent">
+        <v-col
+          cols="9"
+          class="ps-3"
+        >
+          <v-sheet
+            min-height="270"
+            color="transparent"
+          >
             <!-- Ollama 서버 연결 설정 -->
             <template v-if="activeSection === 'ollama'">
-              <v-card v-if="desktop?.ollamaSettings" variant="outlined" rounded="lg">
+              <v-card
+                v-if="desktop?.ollamaSettings"
+                variant="outlined"
+                rounded="lg"
+              >
                 <v-card-title class="text-caption font-weight-bold pa-3">
                   서버 연결 설정
                 </v-card-title>
@@ -257,7 +279,10 @@ onMounted(() => {
                 <v-divider />
 
                 <v-card-text class="pa-3">
-                  <v-row density="compact" align="center">
+                  <v-row
+                    density="compact"
+                    align="center"
+                  >
                     <v-col cols="12">
                       <FormField
                         label="서버 주소"
@@ -282,7 +307,10 @@ onMounted(() => {
                     </v-col>
 
                     <v-col cols="12">
-                      <v-sheet color="transparent" class="d-flex align-center ga-2">
+                      <v-sheet
+                        color="transparent"
+                        class="d-flex align-center ga-2"
+                      >
                         <v-sheet
                           width="88"
                           color="transparent"
@@ -291,14 +319,20 @@ onMounted(() => {
                           현재 적용 주소
                         </v-sheet>
 
-                        <v-sheet color="transparent" class="text-caption text-break">
+                        <v-sheet
+                          color="transparent"
+                          class="text-caption text-break"
+                        >
                           {{ serverAddress || '—' }}
                         </v-sheet>
                       </v-sheet>
                     </v-col>
 
                     <v-col cols="12">
-                      <v-sheet color="transparent" class="d-flex align-center ga-2">
+                      <v-sheet
+                        color="transparent"
+                        class="d-flex align-center ga-2"
+                      >
                         <v-sheet
                           width="88"
                           color="transparent"
@@ -307,7 +341,10 @@ onMounted(() => {
                           환경 기본 주소
                         </v-sheet>
 
-                        <v-sheet color="transparent" class="text-caption text-break">
+                        <v-sheet
+                          color="transparent"
+                          class="text-caption text-break"
+                        >
                           {{ defaultAddress || '—' }}
                         </v-sheet>
                       </v-sheet>

@@ -3,15 +3,22 @@ from math import cos, pi, sin
 
 import bpy
 import bmesh
-from mathutils import Matrix
+from mathutils import Matrix, Vector
+
+from curves import interpolate, profile_points, revolved, ring_faces, surfaced, swept
 
 
-def mesh_object(name, points, faces):
+def mesh_object(name, points, faces, weld=False, smooth=False):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points, [], faces)
     mesh.update()
     editable = bmesh.new()
     editable.from_mesh(mesh)
+    if weld:
+        bmesh.ops.remove_doubles(editable, verts=list(editable.verts), dist=1e-7)
+    if smooth:
+        for face in editable.faces:
+            face.smooth = len(face.verts) == 4
     bmesh.ops.recalc_face_normals(editable, faces=list(editable.faces))
     editable.to_mesh(mesh)
     editable.free()
@@ -32,6 +39,33 @@ def extruded(item):
     return mesh_object(item["id"], points, faces)
 
 
+def lofted(item):
+    """깊이 방향의 단면을 연결해 폭과 높이가 달라지는 외피 구성."""
+    sections = item["sections"]
+    count = len(sections[0]["profile"])
+    sections_world = []
+    for section in sections:
+        turn = section.get("roll", 0)*pi/180
+        ox,oz = section.get("offset", (0,0))
+        sections_world.append([Vector((ox+x*cos(turn)-z*sin(turn), section["depth"], oz+x*sin(turn)+z*cos(turn)))
+                               for x,z in section["profile"]])
+    smooth = item.get("interpolation") == "smooth"
+    rings = [point for point in sections_world]
+    if smooth:
+        rings = []
+        columns = [list(column) for column in zip(*sections_world)]
+        for i in range((len(sections)-1)*6+1):
+            position = i/6
+            depth_index = min(int(position), len(sections)-2)
+            depth = (sections[depth_index+1]["depth"] - sections[depth_index]["depth"])*(position-depth_index) + sections[depth_index]["depth"]
+            ring = [interpolate(column, position) for column in columns]
+            for point in ring:
+                point.y = depth
+            rings.append(ring)
+    return mesh_object(item["id"], [p for ring in rings for p in ring],
+                       ring_faces(len(rings),count), smooth=smooth)
+
+
 def rounded_box(item):
     """바닥 투영 모서리만 둥글게 가공하고 가로 및 깊이와 판재 두께 유지."""
     width, depth, _ = item["dimensions"]
@@ -43,25 +77,6 @@ def rounded_box(item):
             angle = (corner + step / 6) * pi / 2
             profile.append((cx + radius * cos(angle), cy + radius * sin(angle)))
     return extruded({**item, "profile": profile})
-
-
-def tube(item):
-    curve = bpy.data.curves.new(item["id"], "CURVE")
-    curve.dimensions = "3D"
-    curve.bevel_depth = item["radius"]
-    curve.bevel_resolution = 1
-    curve.use_fill_caps = True
-    spline = curve.splines.new("POLY")
-    spline.points.add(len(item["points"]) - 1)
-    for point, position in zip(spline.points, item["points"]):
-        point.co = (*position, 1)
-    obj = bpy.data.objects.new(item["id"], curve)
-    bpy.context.collection.objects.link(obj)
-    bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.select_all(action="DESELECT")
-    obj.select_set(True)
-    bpy.ops.object.convert(target="MESH")
-    return bpy.context.object
 
 
 def primitive(item):
@@ -109,6 +124,25 @@ def ensure_texture_coordinates(mesh, longitudinal=False):
             layer.data[loop].uv = ((point[u] - minimum[u]) / extent[u], (point[v] - minimum[v]) / extent[v])
 
 
+def skinned(item):
+    """연결된 골격의 분기와 단면 반경을 Blender Skin으로 입체화."""
+    mesh = bpy.data.meshes.new(item["id"])
+    mesh.from_pydata(item["points"], item["edges"], [])
+    mesh.update()
+    obj = bpy.data.objects.new(item["id"], mesh)
+    bpy.context.collection.objects.link(obj)
+    modifier = obj.modifiers.new("skin", "SKIN")
+    bpy.context.view_layer.objects.active = obj
+    bpy.context.view_layer.update()
+    vertices = mesh.skin_vertices[0].data
+    for vertex, radius in zip(vertices, item["radii"]):
+        vertex.radius = radius
+    vertices[0].use_root = True
+    bpy.context.view_layer.update()
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    return obj
+
+
 def create_object(item):
     kind = item["type"]
     if kind == "group":
@@ -117,10 +151,21 @@ def create_object(item):
         return obj
     if kind == "mesh":
         return mesh_object(item["id"], item["vertices"], item["faces"])
+    if kind == "loft":
+        return lofted(item)
     if kind == "extrude":
         return extruded(item)
-    if kind == "curve":
-        return tube(item)
+    if kind in {"curve", "sweep"}:
+        path = item.get("path") or {"kind": "polyline", "points": item["points"]}
+        section = item["crossSection"] if kind == "sweep" else {"kind":"circle","size":[2*item["radius"]]*2}
+        return mesh_object(item["id"], *swept(path, profile_points(section)),
+                           smooth=section["kind"] in {"circle","ellipse"})
+    if kind == "revolve":
+        return mesh_object(item["id"], *revolved(item["profile"],item.get("angle",360)), weld=True, smooth=True)
+    if kind == "surface":
+        return mesh_object(item["id"], *surfaced(item["grid"],item.get("features",[])), smooth=True)
+    if kind == "skin":
+        return skinned(item)
     if kind == "box" and "cornerRadius" in item:
         return rounded_box(item)
     return primitive(item)

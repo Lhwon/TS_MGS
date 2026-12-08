@@ -4,58 +4,40 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
-export type Triple = [number, number, number]
 export type GlbDimensions = { width: number; depth: number; height: number }
-export type GlbView = 'iso' | 'front' | 'side' | 'top'
+export type GlbView =
+  | 'iso'
+  | 'front'
+  | 'side'
+  | 'top'
+  | 'left'
+  | 'rear'
+  | 'frontLeft'
+  | 'rearLeft'
+  | 'rearRight'
+  | 'bottom'
+export type GlbVisual = {
+  status: 'passed' | 'fair' | 'warning' | 'failed' | 'unavailable'
+  detail: string
+  mean?: number
+  ratioError?: number
+  shapeScore?: number
+  matchCount?: number
+  referenceCount?: number
+  pairs: {
+    index: number
+    view: GlbView
+    iou: number
+    ratioError?: number
+    shapeScore?: number
+    edgeError?: number
+  }[]
+}
+export const MAX_GLB_REFERENCE_IMAGES = 8
 
-export interface ModelingSpecification {
-  schemaVersion: 1
+export interface GlbReferenceImage {
   name: string
-  description: string
-  unit: 'meter'
-  coordinateSystem: 'Z_UP'
-  assumptions: string[]
-  expectedDimensions: Partial<GlbDimensions>
-  materials: {
-    id: string
-    color: string
-    metalness: number
-    roughness: number
-    opacity: number
-    finish?: 'smooth' | 'painted_metal' | 'brushed_metal' | 'plastic' | 'wood' | 'rubber' | 'fabric'
-  }[]
-  objects: {
-    id: string
-    type:
-      | 'box'
-      | 'cylinder'
-      | 'sphere'
-      | 'cone'
-      | 'torus'
-      | 'plane'
-      | 'mesh'
-      | 'extrude'
-      | 'curve'
-      | 'group'
-    position?: Triple
-    rotation?: Triple
-    scale?: Triple
-    dimensions?: Triple
-    materialId?: string
-    parentId?: string
-    vertices?: Triple[]
-    faces?: number[][]
-    profile?: [number, number][]
-    points?: Triple[]
-    radius?: number
-    helper?: boolean
-    modifiers?: (
-      | { type: 'bevel'; width: number; segments: number }
-      | { type: 'array'; count: number; offset: Triple }
-      | { type: 'mirror'; axis: 'X' | 'Y' | 'Z' }
-      | { type: 'boolean'; target: string; operation: 'UNION' | 'DIFFERENCE' | 'INTERSECT' }
-    )[]
-  }[]
+  data: string
 }
 
 export interface GlbTurn {
@@ -63,6 +45,7 @@ export interface GlbTurn {
   prompt: string
   model?: string
   image?: string
+  images?: readonly GlbReferenceImage[]
   previous?: string
   context?: string
   regenerate?: boolean
@@ -84,10 +67,15 @@ export interface GlbResult {
   warnings: string[]
   iso?: string
   review?: string
+  visual?: GlbVisual
+  photos?: { index: number; name: string; used: boolean; view?: GlbView }[]
+  textures?: number
+  vertexColors?: boolean
 }
 
 export type GlbStep =
   | 'routing'
+  | 'preprocessing'
   | 'planning'
   | 'checking'
   | 'queued'
@@ -96,5 +84,10 @@ export type GlbStep =
   | 'validating'
   | 'previewing'
   | 'reviewing'
+
 export type BlenderStatus = { path: string | null; version: string | null; error?: string }
-export type GlbPreview = { bytes: ArrayBuffer; images: Partial<Record<GlbView, string>> }
+export type GlbPreview = {
+  bytes: ArrayBuffer
+  images: Partial<Record<GlbView, string>>
+  references?: readonly GlbReferenceImage[]
+}

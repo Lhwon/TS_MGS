@@ -11,8 +11,8 @@ import type { Layers, PortDisplayType } from '@/entities/map/model/view.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
 import { MIN_MAP_LABEL_PIXELS } from '@/entities/map/lib/createMapLabels.ts'
-import { DEFAULT_LAYERS, mgsTheme, viewStep, PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
-import { mgsFit, layoutCorners, pickMgsNode } from '@/entities/map/model/interaction.ts'
+import { DEFAULT_LAYERS, mapDraftSymbolScale, mgsTheme, viewStep, PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
+import { mapDrawingBackdrop, mgsFit, layoutCorners, pickMgsNode } from '@/entities/map/model/interaction.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 interface Callbacks {
   click(id: number | null, x: number, y: number): void
@@ -183,10 +183,12 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   drawingPlane.visible = false
   let drawingImageKey = ''
   let drawingVisible = true
+  let activeDrawing: ReturnType<typeof mapDrawingBackdrop>
   let disposed = false
   /** 첨부 도면을 동일한 월드 좌표에 표시하는 배경 갱신 */
   const updateDrawing = () => {
-    const drawing = mapDocument?.layout
+    const drawing = mapDrawingBackdrop(mapDocument ?? undefined)
+    activeDrawing = drawing
     if (!drawing) {
       drawingPlane.visible = false
       drawingImageKey = ''
@@ -199,14 +201,14 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     drawingPlane.position.set(
       (corners[0].x + corners[2].x) / 2,
       (corners[0].y + corners[2].y) / 2,
-      0,
+      -1,
     )
     drawingPlane.rotation.z = (drawing.rotation * Math.PI) / 180
     drawingPlane.material.transparent = drawing.opacity < 1
     drawingPlane.material.opacity = drawing.opacity
     const imageKey = `${drawing.id}:${mapTheme.dark}:${JSON.stringify(drawing.crop)}`
     if (drawingImageKey === imageKey) {
-      drawingPlane.visible = drawingVisible && !!mapDocument?.layout?.visible
+      drawingPlane.visible = drawingVisible && !!activeDrawing?.visible && !!drawingPlane.material.map
       return
     }
     drawingImageKey = imageKey
@@ -245,7 +247,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
       texture.needsUpdate = true
       drawingPlane.material.map = texture
       drawingPlane.material.needsUpdate = true
-      drawingPlane.visible = drawingVisible && !!mapDocument?.layout?.visible
+      drawingPlane.visible = drawingVisible && !!activeDrawing?.visible
       requestRender()
     }
     image.src = drawing.image
@@ -253,7 +255,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   /** 원본 도면 배경의 표시 여부 전환 */
   const setDrawingVisible = (visible: boolean) => {
     drawingVisible = visible
-    drawingPlane.visible = visible && !!mapDocument?.layout?.visible && !!drawingPlane.material.map
+    drawingPlane.visible = visible && !!activeDrawing?.visible && !!drawingPlane.material.map
     requestRender()
   }
   let labelCanvas = document.createElement('canvas')
@@ -537,7 +539,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   const updateNodeDisplaySize = () => {
     const pixelsPerUnit = getScale() / 10
     updateTopologyNodeSize?.(pixelsPerUnit)
-    highlightMesh.scale.setScalar(Math.max(1, 8 / (150 * pixelsPerUnit)))
+    highlightMesh.scale.setScalar(Math.max(mapDraftSymbolScale(mapDocument ?? undefined), 8 / (150 * pixelsPerUnit)))
   }
   /**
    * 원본 지도 배율 범위를 적용하고 카메라 및 확대 표시를 갱신하는 배율 반영
@@ -545,7 +547,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    * @param value 현재 처리 단계에서 검증하거나 반영할 입력 값
    */
   const setScale = (value: number) => {
-    camera.zoom = (Math.max(0.01, Math.min(5, value)) * 800) / viewportHeight
+    camera.zoom = (Math.max(0.01, Math.min(mapDocument?.units === 'px' ? 40 : 5, value)) * 800) / viewportHeight
     camera.updateProjectionMatrix()
     updateNodeDisplaySize()
     events.zoom(getScale())
@@ -596,6 +598,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
         world,
         'right',
         unitsPerPixel,
+        mapDocument?.units,
       )
       events.context(
         target.node?.id ?? null,
@@ -705,6 +708,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
       previousDrag.anchor,
       'left',
       10 / getScale(),
+      mapDocument?.units,
     )
     events.click(target.node?.id ?? null, previousDrag.anchor.x, previousDrag.anchor.y)
   }

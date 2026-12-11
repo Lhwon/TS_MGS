@@ -137,12 +137,32 @@ const prepareChatMessages = (
   let stateContext = context
   try {
     const current = JSON.parse(context)
-    if (current.capabilities) delete current.capabilities.commands
-    stateContext = JSON.stringify(current)
+    if (isCompact) {
+      // 작은 문맥에서도 도면과 맵 단위 및 현재 선택을 독립 필드로 유지
+      const { map, drawing, attachment, cadDrawing, selection, layout, equipment } = current
+      stateContext = JSON.stringify({
+        map,
+        drawing,
+        attachment: attachment && { name: attachment.name, width: attachment.width, height: attachment.height, colors: attachment.colors },
+        cadDrawing: cadDrawing && { name: cadDrawing.name, units: cadDrawing.units, bounds: cadDrawing.bounds },
+        selection: selection && {
+          nodeIds: selection.nodeIds?.slice(0, 12),
+          nodeCount: selection.nodeCount,
+          portId: selection.portId,
+          assetId: selection.assetId,
+          instanceId: selection.instance?.id,
+        },
+        layout,
+        equipment,
+      })
+    } else {
+      if (current.capabilities) delete current.capabilities.commands
+      stateContext = JSON.stringify(current)
+    }
   } catch {
     /* 구조화되지 않은 기존 문맥 유지 */
   }
-  let state = limitObservation(stateContext, recovery || isCompact ? 400 : 1800)
+  let state = limitObservation(stateContext, isCompact ? 620 : recovery ? 400 : 1800)
   let conversation = messages.map((message) => ({ ...message }))
   const prefix = () => [
     { role: 'system', content: instruction },
@@ -171,7 +191,7 @@ const prepareChatMessages = (
           : limitObservation(message.content, message.role === 'tool' ? budget : 800),
     }))
     if (cost() <= inputTokens) break
-    state = limitObservation(state, 400)
+    if (!isCompact) state = limitObservation(state, 400)
   }
   /** 긴 단일 작업도 질문과 최근 실행 묶음의 연결을 유지하는 이전 기록 축약 */
   while (cost() > inputTokens) {

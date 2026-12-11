@@ -13,6 +13,17 @@ import type {
 } from '@/features/drawing-import/model/types.ts'
 
 /**
+ * 검정 도면선과 문자를 제외한 주행 후보 색상의 빈도순 조회
+ * @param drawing 도면 픽셀 분석 결과
+ * @returns 색상과 검출 픽셀 수의 내림차순 목록
+ */
+export const rankedDrawingColors = ({ colors }: Pick<DrawingAttachment, 'colors'>) =>
+  (Object.keys(colors) as RouteColor[])
+    .filter((color) => color !== 'black')
+    .map((color) => ({ color, pixels: colors[color] }))
+    .sort((left, right) => right.pixels - left.pixels)
+
+/**
  * 원본 해상도와 식별값을 보관하며 분석 영상과 비전 입력을 생성하는 도면 첨부 준비
  * @param file 사용자가 첨부한 이미지
  * @returns 워커 분석용 픽셀과 도면 표시용 이미지

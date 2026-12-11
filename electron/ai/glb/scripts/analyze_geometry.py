@@ -79,21 +79,78 @@ def spans(mask):
     return samples
 
 
+def profile_candidate(loops, width, height):
+    """외곽 후보의 직선·곡선 구간과 방향이 바뀌는 표본을 추출."""
+    outline = next((loop for loop in loops if not loop["hole"]), None)
+    if outline is None:
+        return None
+    points = np.array(outline["points"]) * [width, height]
+    incoming = points - np.roll(points, 1, axis=0)
+    outgoing = np.roll(points, -1, axis=0) - points
+    cross = incoming[:, 0] * outgoing[:, 1] - incoming[:, 1] * outgoing[:, 0]
+    turns = np.arctan2(cross, np.sum(incoming * outgoing, axis=1))
+    angle = np.abs(turns)
+    curved = (angle >= .13) & (angle < 1.10)
+    inflections = np.flatnonzero(curved & np.roll(curved, 1) & (turns * np.roll(turns, 1) < 0))
+    return {"points": outline["points"],
+            "usable": len(loops) == 1 and len(points) <= 24,
+            "curveRatio": round(float(np.mean(curved)), 3),
+            "straightAt": np.flatnonzero(angle < .13).tolist(),
+            "curvedAt": np.flatnonzero(curved).tolist(),
+            "corners": np.flatnonzero(angle >= 1.10).tolist(),
+            "inflections": inflections.tolist()}
+
+
+def interior_candidates(mask, edges):
+    """반복 경계와 오목하거나 돌출된 구간일 수 있는 내부 경계 후보 추출."""
+    height, width = mask.shape
+    repeat = []
+    for axis, projection in (("u", edges.mean(axis=0)), ("v", edges.mean(axis=1))):
+        threshold = max(.08, float(projection.mean() + 1.5 * projection.std()))
+        positions = np.flatnonzero((projection >= threshold) &
+                                  (projection >= np.roll(projection, 1)) &
+                                  (projection > np.roll(projection, -1)))
+        selected = []
+        for position in sorted(positions, key=lambda index: projection[index], reverse=True):
+            if all(abs(position - other) > len(projection) * .06 for other in selected):
+                selected.append(position)
+        ordered = sorted(selected[:8])
+        gaps = np.diff(ordered)
+        if len(gaps) >= 2 and gaps.min() / gaps.max() >= .65:
+            repeat.append({"axis": axis, "positions": [round(float(p) / len(projection), 3)
+                                                       for p in ordered]})
+    regions = []
+    for v, rows in enumerate(np.array_split(np.arange(height), 6)):
+        for u, columns in enumerate(np.array_split(np.arange(width), 6)):
+            sector = np.ix_(rows, columns)
+            if np.mean(mask[sector]) < .75:
+                continue
+            density = float(np.mean(edges[sector]))
+            if density > .09:
+                regions.append((density, {"region": [u / 6, v / 6, (u + 1) / 6, (v + 1) / 6],
+                                           "edgeDensity": round(density, 3),
+                                           "kind": "internalReliefOrPartBoundary"}))
+    return repeat, [entry for _, entry in sorted(regions, key=lambda item: item[0], reverse=True)[:4]]
+
+
 def matte(path, output):
     """투명 원본 또는 단색 배경 제품 사진에서 외곽 전경 검출."""
     pixels = read_pixels(path)
     if pixels is None:
         return False
+    provenance = "alpha"
     if np.min(pixels[..., 3]) >= 0.98:
+        provenance = "uniformBackground"
         rgb = pixels[..., :3]
         border = np.concatenate((rgb[:4].reshape(-1, 3), rgb[-4:].reshape(-1, 3),
                                  rgb[:, :4].reshape(-1, 3), rgb[:, -4:].reshape(-1, 3)))
         background = np.median(border, axis=0)
-        if np.median(np.linalg.norm(border - background, axis=1)) > 0.18:
+        variation = np.median(np.linalg.norm(border - background, axis=1))
+        if variation > 0.18:
             return False
         distance = np.linalg.norm(rgb - background, axis=2)
-        # 제품 사진 배경과 연한 바닥 그림자 제거
-        pixels[..., 3] = (distance > 0.39).astype(np.float32)
+        # 배경의 색 변동에 따라 저대비 제품 윤곽 보존
+        pixels[..., 3] = (distance > np.clip(.13 + 2.2 * variation, .13, .39)).astype(np.float32)
     image = cutout(pixels)
     if image is None or np.mean(pixels[..., 3] >= 0.5) > 0.985:
         return False
@@ -101,6 +158,13 @@ def matte(path, output):
     scale = min(1, 460 / max(height, width))
     image = image[np.ix_(np.linspace(0, height - 1, round(height * scale)).astype(int),
                         np.linspace(0, width - 1, round(width * scale)).astype(int))]
+    if provenance == "uniformBackground":
+        foreground = image[..., 3] >= 0.5
+        padded = np.pad(foreground.astype(np.uint8), 1)
+        height, width = foreground.shape
+        neighbors = sum(padded[y:y + height, x:x + width]
+                        for y in range(3) for x in range(3) if (y, x) != (1, 1))
+        image[..., 3] = (foreground & (neighbors >= 2)) | (neighbors >= 7)
     height, width = image.shape[:2]
     frame = np.zeros((512, 512, 4), dtype=np.float32)
     y, x = (512 - height) // 2, (512 - width) // 2
@@ -113,7 +177,7 @@ def matte(path, output):
         asset.save()
     finally:
         bpy.data.images.remove(asset)
-    return True
+    return provenance
 
 
 def analyze(directory):
@@ -123,7 +187,8 @@ def analyze(directory):
     for index, source in enumerate(references):
         output = directory / f"mask-{index}.png"
         try:
-            if not matte(directory / f"reference-{index}.image", output):
+            provenance = matte(directory / f"reference-{index}.image", output)
+            if not provenance:
                 continue
             image = cutout(read_pixels(output))
             height, width = image.shape[:2]
@@ -132,12 +197,23 @@ def analyze(directory):
                 continue
             luminance = np.mean(image[:, :, :3], axis=2)
             dy, dx = np.gradient(luminance)
-            edge = (np.hypot(dx, dy) > 0.08) & foreground
+            interior = foreground & np.roll(foreground, 1, 0) & np.roll(foreground, -1, 0) & (
+                np.roll(foreground, 1, 1) & np.roll(foreground, -1, 1))
+            edge = (np.hypot(dx, dy) > 0.08) & interior
+            loops = contours(foreground)
+            repeat, boundaries = interior_candidates(foreground, edge)
+            mirrored = foreground[:, ::-1]
+            symmetry = np.count_nonzero(foreground ^ mirrored) / np.count_nonzero(foreground | mirrored)
             results.append({"index": index, "name": source["name"],
+                            "maskSource": provenance,
                             "widthHeight": round(width / height, 3),
                             "leftRightCoverage": spans(foreground),
                             "topBottomCoverage": spans(foreground.T),
-                            "contours": contours(foreground),
+                            "contours": loops,
+                            "profile": profile_candidate(loops, width, height),
+                            "horizontalSymmetryError": round(float(symmetry), 3),
+                            "repeatCandidates": repeat,
+                            "boundaryCandidates": boundaries,
                             "edgeDensity": round(float(np.mean(edge[foreground])), 3)})
         except (RuntimeError, ValueError):
             continue

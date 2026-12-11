@@ -9,7 +9,7 @@ import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { assistantContext, validateProposal, inspectMap } from '@/features/ai-assistant/model/proposal.ts'
 import { analyzeDrawing } from '@/features/ai-assistant/model/transport.ts'
-import { extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion } from '@/features/drawing-import/model/drawing.ts'
+import { extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion, rankedDrawingColors } from '@/features/drawing-import/model/drawing.ts'
 import { alignDrawingToLayout } from '@/features/drawing-import/model/layout.ts'
 import { recognizeDrawing, visionDrawingGraph } from '@/features/drawing-import/model/recognition.ts'
 import { applyDrawingObjects, drawingObjectBounds, drawingObjectPixelBox, patchDrawingObjects, roundDrawingPaths, validateDrawingMap, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
@@ -98,18 +98,14 @@ export const executeDrawingTool = async (
       plan.drawingColor && plan.drawingColor !== 'auto' ? plan.drawingColor : 'auto'
 
     const preferredColor = requestedColor !== 'auto' ? requestedColor : drawing.vision?.routeColor
+    const [dominant] = rankedDrawingColors(drawing)
 
     const color = (
       preferredColor && preferredColor !== 'unknown'
         ? preferredColor
-        : Object.entries(drawing.colors)
-              .filter(([key]) => key !== 'black')
-              .sort((a, b) => b[1] - a[1])[0][1] <
-            drawing.analysisWidth * drawing.analysisHeight * 0.002
+        : !dominant || dominant.pixels < drawing.analysisWidth * drawing.analysisHeight * 0.002
           ? 'vision'
-          : Object.entries(drawing.colors)
-              .filter(([key]) => key !== 'black')
-              .sort((a, b) => b[1] - a[1])[0][0]
+          : dominant.color
     ) as RouteColor | 'vision'
 
     let detected = drawing.detections ?? []
@@ -148,6 +144,8 @@ export const executeDrawingTool = async (
 
     if (request.signal.aborted || editor.document !== map)
       throw new Error('지도 변경으로 작업을 중단했습니다.')
+    if (!graph.edges.length)
+      throw new Error('도면에서 연결된 주행선을 찾지 못했습니다.')
 
     const scale = map.drawing?.id === drawing.id ? map.drawing.scaleMmPerPixel : null
 

@@ -262,8 +262,10 @@ try {
   await page.getByRole('button', { name: 'GLB 파일 저장', exact: true }).click()
   await page.waitForTimeout(750)
   assert.equal((await readFile(exportPath)).toString('ascii', 0, 4), 'glTF')
-  const approval = page.getByRole('checkbox', { name: '시각 품질 경고를 확인하고 사용' })
-  if (await approval.isVisible()) await approval.check()
+  assert.equal(
+    await page.getByRole('checkbox', { name: '시각 품질 경고를 확인하고 사용' }).count(),
+    0,
+  )
   await page.getByRole('button', { name: '등록 후 맵 중앙에 배치' }).click()
   await page.getByTestId('glb-import-dialog').waitFor()
   await page.getByTestId('glb-register').click({ timeout: 30000 })
@@ -300,7 +302,7 @@ try {
   failRegeneration = true
   await page.getByRole('button', { name: '다시 생성', exact: true }).last().click()
   await page
-    .getByText('요청한 부품의 설계를 검증하지 못했습니다. 이전 모델을 유지했습니다.')
+    .getByText(/새 결과가 생성되지 않아 기존 모델을 보존했습니다/)
     .waitFor({ timeout: 90000 })
   assert.equal(await preview.count(), 2)
   console.log('재생성 실패 후 이전 결과 보존 및 생성 완료 중복 표시 방지 통과')

@@ -7,11 +7,22 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { tmpdir } = require('node:os')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
 const { isDeepStrictEqual } = require('node:util')
+const {
+  assertFormedGeometry,
+  compileSinglePanel,
+  geometryIntent,
+  modelingEngine,
+  reliefTerms,
+  requestsSinglePanel,
+  selectModelingFamily,
+  singlePanelGuide,
+} = require('./modeling.cjs')
 const { discover, probe, runBlender } = require('./blender.cjs')
 const {
   routeSchema,
+  panelParameters,
   photoReferenceSchema,
   specificationSchema,
   planSchema,
@@ -23,7 +34,15 @@ const {
   prepareSpecification,
   validateSpecification,
   revise,
+  recoverSpecification,
 } = require('./specification.cjs')
+const {
+  meshEditKind,
+  selectDraft,
+  meshEditSchema,
+  meshEditGuide,
+  applyMeshPlan,
+} = require('./mesh-edit.cjs')
 const {
   planPartId,
   detachedParts,
@@ -175,8 +194,7 @@ const identifyObservation = (reference, attachments) => ({
 const featureTerms = {
   curvature: /곡면|곡률|굴곡|둥글|curv|rounded/i,
   bend: /절곡|구부|굽|bend|fold/i,
-  recess: /패임|홈|오목|recess|groove|concave/i,
-  ridge: /돌출|리브|ridge|rib|raised/i,
+  ...reliefTerms,
   opening: /개구|관통|구멍|open|hole/i,
   rounding: /둥글|라운드|round|fillet/i,
   thickness: /두께|thick/i,
@@ -527,9 +545,15 @@ const explicitDimensions = (prompt) => {
     for (const axis of ['width', 'depth', 'height'])
       if (tuple[axis]) dimensions[axis] = Number(tuple[axis]) * unit
   }
+  const reliefStart =
+    /표면\s*(?:중앙|위|에)|(?:돌출\s*리브|돌출\s*라인|홈|리브)의?\s*(?:폭|가로)|\bsurface\s+(?:ridge|groove)\b/i.exec(
+      prompt,
+    )
   const text = prompt.includes('전체')
     ? prompt.slice(prompt.indexOf('전체')).split(/,(?!\d{3})(?!\s*(?:전체|가로|깊이|높이))|\n/)[0]
-    : prompt
+    : reliefStart
+      ? prompt.slice(0, reliefStart.index)
+      : prompt
   for (const [, label, amount, unit] of text.matchAll(
     /(?:^|[\s,(])(가로|폭|깊이|높이|width\b|depth\b|height\b)\s*(?:는|을|를|이|가|:|=|of)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mm|cm|m|밀리미터|센티미터|미터)(?![a-z])/gi,
   )) {
@@ -746,19 +770,33 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
     progress('generating')
     const log = await runBlender(
       executable,
-      [...prefix, script('generate_glb.py'), '--', input, output, ...(scale ? [scale] : [])],
+      [
+        ...prefix,
+        script('generate_glb.py'),
+        '--',
+        input,
+        output,
+        'partial',
+        ...(scale ? [scale] : []),
+      ],
       { cwd: directory, signal, progress },
     )
     await fs.writeFile(path.join(directory, 'blender.log'), log)
     signal.throwIfAborted()
     progress('validating')
     const measured = await verifyGlb(output, spec)
-    const { operations, parts } = JSON.parse(
-      await fs.readFile(path.join(directory, 'model.json'), 'utf8'),
-    )
+    const {
+      operations,
+      parts,
+      warnings = [],
+    } = JSON.parse(await fs.readFile(path.join(directory, 'model.json'), 'utf8'))
+    measured.warnings.push(...warnings)
     for (const { object, operation } of operations.filter(({ ineffective }) => ineffective))
       measured.warnings.push(object + ' · ' + operation + ' 연산으로 형상이 바뀌지 않았습니다.')
-    return { output, measured, operations, parts }
+    const digest = createHash('sha256')
+      .update(await fs.readFile(output))
+      .digest('hex')
+    return { output, measured, operations, parts, digest }
   }
 
   const test = async () => {
@@ -823,6 +861,10 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
       (payload.context !== undefined &&
         (typeof payload.context !== 'string' || payload.context.length > 3500)) ||
       (payload.previous !== undefined && !validId(payload.previous)) ||
+      (payload.drafts !== undefined &&
+        (!Array.isArray(payload.drafts) ||
+          payload.drafts.length > 8 ||
+          !payload.drafts.every(validId))) ||
       (payload.regenerate !== undefined && typeof payload.regenerate !== 'boolean')
     )
       throw Error('모델 생성 요청 형식을 확인하세요.')
@@ -890,11 +932,18 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
     let committed = false
     try {
       const previous = payload.previous ? results.get(payload.previous) : undefined
+      const drafts = [...new Set([payload.previous, ...(payload.drafts ?? [])])]
+        .map((id) => results.get(id))
+        .filter(Boolean)
       if (payload.regenerate && !previous) throw Error('다시 생성할 결과가 만료되었습니다.')
       const prompt = payload.regenerate ? previous.originalPrompt : payload.prompt
       progress('routing')
-      const route = payload.regenerate
-        ? { action: 'create', request: prompt, complexity: 'complex' }
+      const routed = payload.regenerate
+        ? {
+            action: 'create',
+            request: prompt,
+            form: previous.metrics.engine === 'curved' ? 'formedSurface' : 'planarAssembly',
+          }
         : await structured(
             modelRequest,
             model,
@@ -903,10 +952,11 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
               {
                 role: 'system',
                 content:
-                  'Classify the user message. create creates a GLB or standalone 3D model. revise changes the current generated draft. delegate handles chat, map operations and other requests. ' +
+                  'Classify the latest user message. create creates a standalone 3D asset. revise changes a previously generated asset. Delegate map or floor-plan creation, edits to map nodes, ports, routes, drawing import, placement of existing assets, and ordinary questions. A photo or a previous draft alone does not turn a map request into an asset request. ' +
                   'Use the actual user request for request and a short object name for name. Keep explicit measurements. ' +
                   'Set complexity to complex only if curved parts, folds, variable sections or recesses are required. Simple rectangular assemblies and repeated straight parts are regular. ' +
-                  'For revise set edit: appearance for explicitly cosmetic changes, geometry for a named local shape change, redesign for broad requests for realism, closer resemblance, or detail across the model. Preserve the scope of the request.',
+                  'Set form from the main geometry: planarAssembly for straight panels and repetition; formedSurface for meaningful face curvature; changingProfile for swept or varying sections; bentProfile for folds; surfaceRelief for a physical recess or ridge; roundedEnvelope for intentional rounded outer proportions. Classify features, not the subject name. Small edge bevels and straight round stock do not change a planar assembly. ' +
+                  'For revise set edit: appearance for explicitly cosmetic changes, geometry for a named local shape change, redesign for broad requests. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Omit draftId for the current model only.',
               },
               {
                 role: 'user',
@@ -914,9 +964,8 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                   prompt: payload.prompt,
                   hasImage: submittedImages.length > 0,
                   imageCount: submittedImages.length,
-                  draft: previous
-                    ? { name: previous.spec.name, description: previous.spec.description }
-                    : null,
+                  currentDraft: previous?.info.id,
+                  drafts: drafts.map(({ info }) => ({ id: info.id, name: info.name })),
                   ...(payload.context ? { recentConversation: payload.context } : {}),
                 }),
               },
@@ -933,9 +982,13 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
               console.warn('GLB 요청 분기 실패:', cause.message)
               return { action: 'delegate' }
             })
+      const route = geometryIntent(routed, prompt)
       if (route.action === 'delegate') return null
       if (activeProbe) throw Error('Blender 설정 테스트가 완료된 뒤 다시 시도하세요.')
-      const editing = route.action === 'revise' ? previous : undefined
+      const editing =
+        route.action === 'revise'
+          ? selectDraft({ prompt, draftId: route.draftId }, drafts, previous)
+          : undefined
       if (route.action === 'revise' && !editing) throw Error('수정할 생성 모델이 없습니다.')
       const broadRequest =
         /실사|원본.{0,18}비슷|전체.{0,16}정교|photoreal|more realistic|closer.{0,24}(?:original|reference)/i.test(
@@ -943,7 +996,9 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         )
       const cosmeticOnly =
         /(?:색상|재질|텍스처)만\s|\bonly\b.{0,20}\b(?:color|material|texture)\b/i.test(prompt)
-      const redesign = !!editing && !cosmeticOnly && (route.edit === 'redesign' || broadRequest)
+      const localEdit = editing && !cosmeticOnly && meshEditKind(prompt)
+      const redesign =
+        !!editing && !localEdit && !cosmeticOnly && (route.edit === 'redesign' || broadRequest)
       const shapeEdit =
         !!editing &&
         !cosmeticOnly &&
@@ -969,7 +1024,10 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
           : undefined
       const source = payload.regenerate ? previous : editing
       const rebuilding = !!(payload.regenerate || redesign)
-      const dimensions = { ...source?.spec.expectedDimensions, ...explicitDimensions(prompt) }
+      const dimensions = {
+        ...source?.spec.expectedDimensions,
+        ...(!localEdit ? explicitDimensions(prompt) : {}),
+      }
       const references = submittedImages.length ? submittedImages : (source?.referenceImages ?? [])
       const visionAddress = getOllamaAddress?.()
       if (references.length && visionAddress) {
@@ -1006,6 +1064,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
           return selection
         }
         let analysis = []
+        const designWarnings = []
         if (references.length) {
           progress('preprocessing')
           try {
@@ -1067,8 +1126,13 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         }
 
         const envelope = projectionRatios(photos, analysis)
+        const projections = analysis.map((item) => {
+          const photo = photos.find(({ index }) => index === item.index)
+          return { ...item, view: photo?.view, viewSource: photo?.viewSource }
+        })
         let plan = base?.plan
-        if (!base && (route.complexity === 'complex' || reference || redesign)) {
+        const initialFamily = selectModelingFamily(route, reference, plan, projections)
+        if (!base && (initialFamily === 'curved' || reference || redesign)) {
           progress('planning')
           let problem
           for (let attempt = 0; attempt < 2 && !plan; attempt++) {
@@ -1082,7 +1146,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                   {
                     role: 'system',
                     content:
-                      'Design an assembly part by part in shared metric coordinates. Choose the construction by shape: loft for varying solid sections, sweep for curved members, surface for curved panels, revolve for rotational symmetry. Bevel on a flat box only rounds its edge. A taper or slope is not necessarily curved. For each feature directly stated in the user message set source observed and include a verbatim short quote. Set inferred features to estimated. Copy the exact ref_part ID into referenceId when the plan models that observed part; otherwise omit referenceId. Never reuse one plan ID for independent parts.',
+                      'Design an assembly part by part in shared metric coordinates. Choose the construction by shape: box for solid flat faces with rounded footprint corners, loft for varying solid sections, sweep for curved members, surface for curved or folded panels, revolve for rotational symmetry. Record cutouts, ribs, recessed grooves and boundary rounding as features of their host part. For each feature directly stated in the user message set source observed and include a verbatim short quote. Set inferred features to estimated. Copy the exact ref_part ID into referenceId when the plan models that observed part; otherwise omit referenceId. Never reuse one plan ID for independent parts.',
                   },
                   {
                     role: 'user',
@@ -1091,6 +1155,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                       '\nReference evidence: ' +
                       JSON.stringify({
                         reference,
+                        form: route.form,
                         envelope,
                         attachments: planning.selected,
                         correction: problem && diagnostic(problem),
@@ -1125,23 +1190,27 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
               ))
           ) {
             console.warn('GLB 부품 계획 복구 실패:', diagnostic(problem))
-            if (source)
-              return {
-                ...source.info,
-                warnings: [
-                  ...new Set([
-                    ...source.info.warnings,
-                    '보완할 형상 계획을 검증하지 못해 이전 모델을 유지했습니다.',
-                  ]),
-                ],
-              }
-            throw Error(
-              '사진에서 확인한 부품을 모델에 연결하지 못했습니다. 다른 각도의 사진이나 부품 설명을 추가해 주세요.',
-              { cause: problem },
-            )
+            designWarnings.push('사진과 부품 계획의 대응을 일부 확인하지 못했습니다.')
           }
         }
 
+        const engine = modelingEngine(
+          selectModelingFamily(route, reference, plan, projections),
+          projections,
+          route.form,
+        )
+        if (engine.family === 'rectilinear' && meshEditKind(prompt))
+          engine.schema = specificationSchema
+        const curved = engine.family === 'curved'
+        const singlePanel =
+          curved && !base && requestsSinglePanel(prompt) && Object.keys(dimensions).length >= 2
+            ? {
+                ...(plan?.parts[0] ?? { id: 'panel' }),
+                intent: route.name ?? plan?.parts[0]?.intent ?? '곡면 패널',
+              }
+            : undefined
+        metrics.engine = engine.family
+        const designGuide = !base && curved ? engine.guide : operationsGuide
         const designEvidence = attachment(plan?.parts ?? reference?.parts ?? [])
         const instructions =
           question +
@@ -1161,7 +1230,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
           (analysis.length
             ? '\nMeasured projections (not physical dimensions): ' +
               JSON.stringify(
-                analysis.filter(({ index }) =>
+                projections.filter(({ index }) =>
                   designEvidence.selected.some((photo) => photo.index === index),
                 ),
               )
@@ -1173,7 +1242,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             role: 'system',
             content:
               planner +
-              operationsGuide +
+              designGuide +
               (references.length ? photoGuidance : '') +
               (base
                 ? ' Return a minimal patch: only changed IDs and fields; preserve unrelated parts. Supply complete entries for new IDs. Keep materials attached to the parts they describe. Remove IDs only for requested deletion. '
@@ -1223,10 +1292,17 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         ]
         const expected = (previousDesign) =>
           base ? { ...previousDesign.expectedDimensions, ...dimensions } : dimensions
+        let technicallyValid
         const validateDesign = (design) => {
           design = validateSpecification({ ...design, expectedDimensions: expected(design) })
-          if (references.length) assertPhotoPartLayout(design, reference)
-          assertRequestedOperations(prompt, design, base ? undefined : plan)
+          try {
+            if (!base && curved) assertFormedGeometry(design)
+            if (references.length) assertPhotoPartLayout(design, reference)
+            assertRequestedOperations(prompt, design, base ? undefined : plan)
+          } catch (error) {
+            if (!technicallyValid) technicallyValid = { design, warning: error.message }
+            throw error
+          }
           if (plan)
             design.objects = design.objects.map((object) => {
               const id = planPartId(object, plan)
@@ -1247,24 +1323,21 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         let draft
         let lastError
         let proposal
+        let localFeatures
 
-        /** 실패한 명세를 내부 로그에 남기고 이전 검증 결과가 있으면 그대로 반환 */
-        const preserveResult = (error, reason) => {
+        /** 실제 실행된 새 결과가 없음을 안내하고 기존 버전의 파일과 명세 보존 */
+        const failedResult = (error, reason) => {
           console.warn(
             'GLB 명세 복구 실패:',
             diagnostic(error),
             JSON.stringify(proposal)?.slice(0, 5000),
           )
-          if (source)
-            return {
-              ...source.info,
-              warnings: [
-                ...new Set([...source.info.warnings, reason + ' 이전 모델을 유지했습니다.']),
-              ],
-            }
-          throw Error(reason + ' 형상 설명이나 다른 각도의 사진을 추가해 다시 시도해 주세요.', {
-            cause: error,
-          })
+          throw Error(
+            reason + (source ? ' 새 결과가 생성되지 않아 기존 모델을 보존했습니다.' : ''),
+            {
+              cause: error,
+            },
+          )
         }
 
         /** 부품 묶음별 원본 참조와 공통 조립 좌표를 유지한 분할 생성 */
@@ -1280,13 +1353,17 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             const result = await structured(
               modelRequest,
               model,
-              batchSpecificationSchema(parts, !!modelDraft),
+              batchSpecificationSchema(
+                parts,
+                !!modelDraft,
+                curved && route.form !== 'roundedEnvelope',
+              ),
               [
                 {
                   role: 'system',
                   content:
                     planner +
-                    operationsGuide +
+                    designGuide +
                     ' Design only this batch in a shared Z-up world frame with floor at 0. Use each planned construction for that part, and set planId to its exact ID. Put connected parts at their contact coordinates; check neighboring bounds before returning. Prefer a short profile over custom vertices. Preserve existing materials and earlier parts.',
                 },
                 {
@@ -1296,6 +1373,9 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                     dimensions,
                     envelope,
                     parts,
+                    projections: projections.filter(({ index }) =>
+                      views.selected.some((photo) => photo.index === index),
+                    ),
                     attachments: views.selected,
                     existing: modelDraft?.objects
                       .filter(({ helper }) => !helper)
@@ -1314,6 +1394,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
               2400,
               contextSize,
             )
+            const compiled = engine.compile(result)
             if (modelDraft) {
               const existing = new Set(modelDraft.objects.map(({ id }) => id))
               const materials = new Set(modelDraft.materials.map(({ id }) => id))
@@ -1327,11 +1408,11 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             }
             modelDraft = modelDraft
               ? revise(modelDraft, {
-                  ...result,
-                  alignments: [...(modelDraft.alignments ?? []), ...(result.alignments ?? [])],
+                  ...compiled,
+                  alignments: [...(modelDraft.alignments ?? []), ...(compiled.alignments ?? [])],
                 })
               : validateSpecification({
-                  ...prepareSpecification(result),
+                  ...prepareSpecification(compiled),
                   expectedDimensions: dimensions,
                 })
           }
@@ -1341,6 +1422,59 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         for (let attempt = 0; attempt < 3; attempt++) {
           progress('planning')
           try {
+            if (localEdit) {
+              const parts = base.spec.objects.filter(
+                ({ helper, type }) => !helper && type !== 'group',
+              )
+              const schema = meshEditSchema(
+                localEdit,
+                parts.map(({ id }) => id),
+              )
+              proposal = await structured(
+                modelRequest,
+                model,
+                schema,
+                [
+                  { role: 'system', content: meshEditGuide },
+                  {
+                    role: 'user',
+                    content: JSON.stringify({
+                      request: prompt,
+                      parts: parts.map(
+                        ({ id, type, dimensions, rotation, scale, modifiers, features }) => ({
+                          id,
+                          type,
+                          dimensions,
+                          rotation,
+                          scale,
+                          existingFeatures: [
+                            ...(modifiers ?? []).flatMap(({ id, type }) =>
+                              id ? [{ id, type }] : [],
+                            ),
+                            ...(features ?? []).map(({ id }) => ({ id, type: 'surfaceFeature' })),
+                          ],
+                        }),
+                      ),
+                      measuredParts: source.parts,
+                      correction: lastError && diagnostic(lastError),
+                    }),
+                  },
+                ],
+                AbortSignal.any([
+                  signal,
+                  AbortSignal.timeout(Math.max(1000, stageTime(950, 42000, 20000))),
+                ]),
+                1250,
+              )
+              progress('checking')
+              const result = applyMeshPlan(base.spec, schema, proposal, designWarnings, prompt)
+              spec = result.spec
+              localFeatures = result.applied
+              if (isDeepStrictEqual(geometryDesign(spec), geometryDesign(base.spec)))
+                throw Error('기존 부품에 새로 적용할 가공이 없습니다.')
+              lastError = undefined
+              break
+            }
             const patchDraft = !base && draft && attempt === 1
             const staged =
               !base &&
@@ -1350,41 +1484,77 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                 (plan.parts.length >= 6 ||
                   plan.parts.filter(({ features }) => features?.length).length >= 4)) ||
                 (attempt === 1 && lastError?.invalidStructuredOutput))
-            const answer = staged
-              ? await buildInGroups()
-              : await structured(
-                  modelRequest,
-                  model,
-                  base || patchDraft
-                    ? scopedRevisionSchema(
-                        !!base && requestsRemoval(prompt),
-                        keepMaterials,
-                        edgeEditIds,
-                      )
-                    : specificationSchema,
-                  patchDraft
-                    ? [
-                        ...messages,
+            const answer =
+              singlePanel && attempt < 2 && !patchDraft
+                ? compileSinglePanel(
+                    await structured(
+                      modelRequest,
+                      model,
+                      panelParameters,
+                      [
+                        { role: 'system', content: singlePanelGuide },
                         {
                           role: 'user',
-                          content:
-                            'The existing draft failed validation. Patch only the offending fields by ID, preserving other parts: ' +
-                            JSON.stringify(draft),
+                          content: JSON.stringify({
+                            request: prompt,
+                            dimensions,
+                            features: singlePanel.features,
+                            correction: lastError && diagnostic(lastError),
+                          }),
+                          ...(designEvidence.images.length
+                            ? { images: designEvidence.images }
+                            : {}),
                         },
-                      ]
-                    : messages,
-                  AbortSignal.any([
-                    signal,
-                    AbortSignal.timeout(
-                      Math.max(1000, stageTime(base ? 2200 : 3600, 100000, 14000)),
+                      ],
+                      AbortSignal.any([
+                        signal,
+                        AbortSignal.timeout(Math.max(1000, stageTime(1200, 45000, 18000))),
+                      ]),
+                      1250,
+                      contextSize,
                     ),
-                  ]),
-                  base || patchDraft ? 2200 : references.length ? 4600 : 3400,
-                  contextSize,
-                )
+                    singlePanel,
+                    dimensions,
+                    prompt,
+                  )
+                : staged
+                  ? await buildInGroups()
+                  : await structured(
+                      modelRequest,
+                      model,
+                      base || patchDraft
+                        ? scopedRevisionSchema(
+                            !!base && requestsRemoval(prompt),
+                            keepMaterials,
+                            edgeEditIds,
+                          )
+                        : engine.schema,
+                      patchDraft
+                        ? [
+                            ...messages,
+                            {
+                              role: 'user',
+                              content:
+                                'The existing draft failed validation. Patch only the offending fields by ID, preserving other parts: ' +
+                                JSON.stringify(draft),
+                            },
+                          ]
+                        : messages,
+                      AbortSignal.any([
+                        signal,
+                        AbortSignal.timeout(
+                          Math.max(1000, stageTime(base ? 2200 : 3600, 100000, 14000)),
+                        ),
+                      ]),
+                      base || patchDraft ? 2200 : references.length ? 4600 : 3400,
+                      contextSize,
+                    )
             progress('checking')
             proposal = answer
-            let received = fillSingleBoxDimensions(answer, dimensions)
+            let received = fillSingleBoxDimensions(
+              base || patchDraft || staged ? answer : engine.compile(answer),
+              dimensions,
+            )
             if (base || patchDraft) {
               const prior = base?.spec ?? draft
               const patch = normalizeRevision(prior, answer)
@@ -1446,29 +1616,73 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             })
           }
         }
-        const keepPrevious = (reason) => ({
-          ...source.info,
-          warnings: [...new Set([...source.info.warnings, reason])],
-        })
+        if (
+          lastError &&
+          technicallyValid &&
+          (!base ||
+            (!isDeepStrictEqual(
+              effectiveDesign(technicallyValid.design),
+              effectiveDesign(base.spec),
+            ) &&
+              (!shapeEdit ||
+                !isDeepStrictEqual(
+                  geometryDesign(technicallyValid.design),
+                  geometryDesign(base.spec),
+                ))))
+        ) {
+          spec = technicallyValid.design
+          designWarnings.push(technicallyValid.warning)
+          lastError = undefined
+        }
+        if (lastError && !base && proposal?.schemaVersion === 1) {
+          try {
+            const prepared = engine.compile(proposal, designWarnings)
+            spec = recoverSpecification(
+              {
+                ...prepared,
+                name: prepared.name ?? route.name ?? 'GLB 초안',
+                description: prepared.description ?? prompt.slice(0, 400),
+                assumptions: prepared.assumptions ?? [],
+                materials: prepared.materials ?? [],
+                expectedDimensions: dimensions,
+              },
+              designWarnings,
+            )
+            designWarnings.push('일부 요청 형상을 복구하지 못해 실행 가능한 설계를 생성했습니다.')
+            lastError = undefined
+          } catch (error) {
+            metrics.recovery.push(diagnostic(error))
+          }
+        }
         if (lastError || !spec) {
-          return preserveResult(
+          return failedResult(
             lastError ?? Error('생성 명세 없음'),
             '요청한 부품의 설계를 검증하지 못했습니다.',
           )
         }
 
-        const evaluate = async (design, tag) => {
+        const evaluate = async (design, tag, candidateSignal = signal) => {
           const candidate = path.join(directory, tag)
           await fs.mkdir(candidate)
           const axes = Object.keys(dimensions)
-          const scale = !axes.length
-            ? ''
-            : references.length && axes.length === 1
-              ? 'proportional-' + axes[0]
-              : 'exact'
-          const output = await execute(design, candidate, installed.path, signal, progress, scale)
+          const scale =
+            !axes.length || localEdit
+              ? ''
+              : references.length && axes.length === 1
+                ? 'proportional-' + axes[0]
+                : 'exact'
+          const output = await execute(
+            design,
+            candidate,
+            installed.path,
+            candidateSignal,
+            progress,
+            scale,
+          )
           progress('previewing')
           try {
+            const previewBudget = Math.min(45000, deadline - Date.now() - 6000)
+            if (previewBudget < 1000) throw Error('미리보기 작업을 완료할 남은 시간이 부족합니다.')
             return {
               ...output,
               ...(await previewGeometry({
@@ -1478,7 +1692,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                 executable: installed.path,
                 prefix: blenderArgs,
                 script,
-                signal,
+                signal: AbortSignal.any([candidateSignal, AbortSignal.timeout(previewBudget)]),
                 photos,
                 analysis,
               })),
@@ -1498,6 +1712,22 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
           signal.throwIfAborted()
           failure = error
         }
+        if (
+          localFeatures &&
+          current &&
+          !localFeatures.some(({ objectId, id }) =>
+            current.operations.some(
+              ({ object, featureId, failed, ineffective }) =>
+                object === objectId && featureId === id && !failed && !ineffective,
+            ),
+          )
+        ) {
+          return failedResult(
+            Error(current.measured.warnings.join(' ') || '국소 메시 변위를 확인하지 못했습니다.'),
+            '요청한 국소 가공을 적용할 수 없습니다.' +
+              (current.measured.warnings.length ? ' ' + current.measured.warnings[0] : ''),
+          )
+        }
 
         /** 실제 메시의 바운드와 대응 사진으로 배치 및 누락 부분 검토 */
         const inspect = async (candidate, design) => {
@@ -1513,6 +1743,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             ...requestedGeometryIssues(prompt, candidate.parts, candidate.operations),
           ]
           const spatial = !!candidate.parts?.length
+          if (localFeatures) return { issues: spatialIssues, spatial }
           if (budget < 4000) return { issues: spatialIssues, spatial }
           const ranked = [...(candidate.visual?.pairs ?? [])].sort(
             (a, b) => a.shapeScore - b.shapeScore,
@@ -1582,6 +1813,9 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                     request: prompt,
                     views: reviewPairs.map(({ view }) => view),
                     parts: candidate.parts,
+                    surfaceEvidence: candidate.operations.filter(({ operation }) =>
+                      ['surface', 'solidify'].includes(operation),
+                    ),
                     spatialIssues,
                     design: design.objects
                       .filter(({ helper }) => !helper)
@@ -1614,7 +1848,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             }
           } catch {
             signal.throwIfAborted()
-            return { issues: spatialIssues, spatial }
+            return { issues: spatialIssues, spatial, reviewUnavailable: true }
           }
         }
         let assessment = await inspect(current, spec)
@@ -1624,11 +1858,20 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             .findLast((line) => /(?:ValueError|RuntimeError):/.test(line)) ?? failure?.message
         const score = (candidate) =>
           (candidate.visual?.shapeScore ?? 0) - candidate.measured.warnings.length * 0.15
+        const dimensionGap = (candidate) =>
+          Math.max(
+            0,
+            ...Object.entries(dimensions).map(
+              ([axis, measured]) =>
+                Math.abs(candidate.measured.dimensions[axis] - measured) / measured,
+            ),
+          )
         let improved = false
         let repairFailure
         for (
           let attempt = 0;
           attempt < 2 &&
+          !localEdit &&
           (!current ||
             assessment.issues.length ||
             current.measured.warnings.length ||
@@ -1652,9 +1895,11 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             !base &&
             ((!current && attempt === 1) ||
               (attempt === 0 &&
-                current?.visual?.shapeScore < 0.55 &&
-                current.visual.matchCount >= 2 &&
-                Object.keys(envelope).length === 2))
+                current &&
+                (dimensionGap(current) > 0.25 ||
+                  (current.visual?.shapeScore < 0.55 &&
+                    current.visual.matchCount >= 2 &&
+                    Object.keys(envelope).length === 2))))
           const evidence = attachment(rebuild ? (plan?.parts ?? []) : focusParts, rebuild ? 3 : 2)
           const renders = evidence.selected
             .map(({ view }) => current?.neutral?.[view] ?? current?.images?.[view])
@@ -1672,13 +1917,13 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             const patch = await structured(
               modelRequest,
               model,
-              rebuild ? specificationSchema : revisionSchema,
+              rebuild ? engine.schema : revisionSchema,
               [
                 {
                   role: 'system',
                   content:
                     planner +
-                    operationsGuide +
+                    (rebuild ? designGuide : operationsGuide) +
                     (rebuild
                       ? ' Build a complete alternate assembly to resolve the measured model failure. Recover connected solids and curved shapes. Keep horizontal length along Y and vertical height along Z. Copy evidenced plan IDs. Match the requested physical dimensions before scaling. Source photos are first, previous renders follow.'
                       : ' Repair only failed parts by ID. Source photos appear first, neutral or color renders follow. Preserve other parts and dimensions. Output a minimal patch.'),
@@ -1697,6 +1942,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                     dimensions: current?.measured.dimensions,
                     warnings: current?.measured.warnings,
                     comparison: current?.visual?.pairs,
+                    projections: rebuild ? projections : undefined,
                     issues,
                     parts: focusParts,
                     photoOrder: evidence.selected,
@@ -1717,7 +1963,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             )
             progress('checking')
             let revised
-            if (rebuild) revised = validateDesign(patch)
+            if (rebuild) revised = validateDesign(engine.compile(patch))
             else {
               const scoped = focusRepair(patch, spec, affected)
               assertRemovalIntent(scoped, spec, '')
@@ -1725,7 +1971,12 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             }
             if (isDeepStrictEqual(effectiveDesign(revised), effectiveDesign(spec))) break
             {
-              const next = await evaluate(revised, 'repair-' + attempt)
+              const remaining = deadline - Date.now() - 10000
+              if (current && remaining < 12000) break
+              const repairSignal = current
+                ? AbortSignal.any([signal, AbortSignal.timeout(Math.min(60000, remaining))])
+                : signal
+              const next = await evaluate(revised, 'repair-' + attempt, repairSignal)
 
               const checked = await inspect(next, revised)
               const improvedGeometry =
@@ -1736,9 +1987,16 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
                 checked.issues.length <= issues.length &&
                 current &&
                 score(next) - score(current) >= 0.06
+              const improvedDimensions =
+                rebuild &&
+                current &&
+                dimensionGap(current) > 0.25 &&
+                dimensionGap(next) + 0.05 < dimensionGap(current)
               if (
                 !current ||
-                ((checked.issues.length === 0 || improvedGeometry || improvedEnvelope) &&
+                improvedDimensions ||
+                (dimensionGap(next) <= dimensionGap(current) + 0.05 &&
+                  (checked.issues.length === 0 || improvedGeometry || improvedEnvelope) &&
                   (improvedGeometry ? score(next) >= score(current) : score(next) > score(current)))
               ) {
                 spec = revised
@@ -1757,21 +2015,17 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         if (metrics.repairs && !improved && current)
           current.measured.warnings.push('자동 검토 후 추가로 개선된 후보를 확인하지 못했습니다.')
         if (!current) {
-          return preserveResult(
+          return failedResult(
             repairFailure ?? failure ?? Error('유효한 메시 없음'),
             '요청한 형상을 만들거나 검증하지 못했습니다.',
           )
         }
-        const unmetShape = assessment.issues.filter(
-          ({ featureId, kind }) => featureId && ['curvature', 'bend'].includes(kind),
-        )
-        if (unmetShape.length)
-          return preserveResult(
-            Object.assign(Error('실제 메시에서 곡면 근거를 확인하지 못했습니다.'), {
-              code: 'GLB_PART_GEOMETRY',
-              ids: unmetShape.map(({ id }) => id),
-            }),
-            '요청한 곡면을 검증하지 못했습니다.',
+        if (assessment.reviewUnavailable)
+          current.measured.warnings.push('Ollama 시각 검토를 완료하지 못했습니다.')
+        if (base && current.digest === source.digest)
+          return failedResult(
+            Error('GLB 내용 동일'),
+            '실제 메시나 재질에서 변경 사항을 확인하지 못했습니다.',
           )
         if (
           rebuilding &&
@@ -1779,7 +2033,11 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
             (current.visual?.shapeScore ?? -1) < source.info.visual.shapeScore) ||
             assessment.issues.length > (source.assessment?.issues.length ?? 0))
         )
-          return keepPrevious('재생성 형상의 비교 결과가 낮아 이전 모델을 유지했습니다.')
+          current.measured.warnings.push(
+            '이전 버전보다 외형 검토 결과가 낮습니다. 두 버전을 비교해 주세요.',
+          )
+
+        current.measured.warnings = [...new Set([...designWarnings, ...current.measured.warnings])]
 
         if (assessment.issues.length) {
           current.measured.warnings.push(
@@ -1798,6 +2056,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         }
         const record = {
           id: randomUUID(),
+          specificationId: randomUUID(),
           previous: source?.info.id,
           name: spec.name,
           fileName: filename(spec.name),
@@ -1814,6 +2073,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
         results.set(record.id, {
           directory,
           output: current.output,
+          digest: current.digest,
           images: current.images,
           neutral: current.neutral,
           metrics,
@@ -1825,6 +2085,7 @@ const createGlbService = ({ request, defaultModel, userData, getOllamaAddress })
           plan,
           assessment,
           operations: current.operations,
+          revisionRequest: source ? payload.prompt : undefined,
           parts: current.parts,
         })
         committed = true

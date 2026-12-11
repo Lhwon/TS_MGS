@@ -308,6 +308,13 @@ const regression = async () => {
       const content = JSON.stringify({ ok: true, result: { answer: { values: { port: 'P1' } } } })
       await service.aiPropose(
         payload({
+          context: JSON.stringify({
+            map: { units: 'mm', nodes: 3 },
+            capabilities: { note: '기능 설명 '.repeat(800) },
+            selection: { nodeIds: [2], nodeCount: 1, details: '좌표 '.repeat(300) },
+            attachment: { name: 'warehouse.png', width: 1200, height: 900 },
+            drawing: { name: 'warehouse.png', calibrated: true },
+          }),
           history: [
             user('이전에 완료한 작업'),
             { role: 'assistant', content: '이전 작업 내용 '.repeat(900) },
@@ -325,6 +332,12 @@ const regression = async () => {
         retry.messages.some((message) => message.role === 'user' && message.content === prompt),
       )
       assert.equal(retry.messages.at(-1).content, content)
+      assert.match(retry.messages[0].content, /check direction and obstacle intersections/)
+      const state = JSON.parse(retry.messages[1].content.split('\n')[1])
+      assert.equal(state.map.units, 'mm')
+      assert.equal(state.drawing.calibrated, true)
+      assert.equal(state.attachment.name, 'warehouse.png')
+      assert.deepEqual(state.selection.nodeIds, [2])
       assert(!JSON.stringify(retry.messages).includes('이전에 완료한 작업'))
       assert.deepEqual(
         retry.tools.map((tool) => tool.function.parameters),

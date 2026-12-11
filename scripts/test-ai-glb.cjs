@@ -429,13 +429,11 @@ const run = async () => {
     )
     action = 'revise'
     payload = { materials: [{ ...wood, id: 'unused_gray', color: '#808080' }] }
-    const retained = await turn({ previous: first.id })
-    assert.equal(retained.id, first.id)
-    assert.match(retained.warnings.at(-1), /이전 모델을 유지/)
+    await assert.rejects(turn({ previous: first.id }), /새 결과가 생성되지 않아 기존 모델을 보존/)
     payload = conflict
-    assert.equal((await turn({ previous: first.id })).id, first.id)
+    await assert.rejects(turn({ previous: first.id }), causedBy(/수정과 삭제/))
     payload = { removeObjects: ['plank'] }
-    assert.equal((await turn({ previous: first.id })).id, first.id)
+    await assert.rejects(turn({ previous: first.id }), causedBy(/삭제 의도/))
     assert.deepEqual(service.file(first.id).spec, before)
     let corrections = 0
     designResponse = (body) => {
@@ -455,17 +453,16 @@ const run = async () => {
     assert.equal(after.materials[0].roughness, before.materials[0].roughness)
     assert.equal(before.materials[0].color, wood.color)
 
-    // 전체 형상 개선을 재질 변경만으로 처리한 재설계 결과 차단
+    // 기술 검증을 통과한 부분 재설계를 새로운 버전으로 제공하고 원본 유지
     payload = { ...before, materials: [{ ...wood, color: '#111111' }] }
-    assert.equal(
-      (
-        await turn({
-          previous: first.id,
-          prompt: '전체적으로 더 정교하고 원본과 비슷하게 만들어 줘.',
-        })
-      ).id,
-      first.id,
-    )
+    const partialRedesign = await turn({
+      previous: first.id,
+      prompt: '전체적으로 더 정교하고 원본과 비슷하게 만들어 줘.',
+    })
+    assert.notEqual(partialRedesign.id, first.id)
+    assert.equal(partialRedesign.previous, first.id)
+    assert.ok(partialRedesign.warnings.length)
+    assert.deepEqual(service.file(first.id).spec, before)
     /** 내장 PBR 텍스처의 용도와 변경된 색상 리소스 확인 */
     const glbMaterial = async (id) => {
       const bytes = Buffer.from((await service.read(id)).bytes)
@@ -548,7 +545,7 @@ const run = async () => {
       vision = true
       action = 'create'
 
-      // 여러 지지부와 개구 공간을 가진 물체의 단일 박스 대체 차단
+      // 여러 지지부와 개구 공간이 누락된 경우에도 기술 검증된 GLB와 경고 확인
       observation = {
         subject: '개방형 테이블',
         parts: [
@@ -559,9 +556,10 @@ const run = async () => {
         silhouette: '얇은 상판과 열린 하부',
       }
       payload = spec('단일 박스', [1, 1, 1], [box('body', [1, 1, 1], [0, 0, 0])])
-      await assert.rejects(turn({ image: reference.iso }), causedBy(/단일 박스/))
+      const draftWithoutOpening = await turn({ image: reference.iso })
+      assert.ok(draftWithoutOpening.warnings.some((warning) => /단일 박스/.test(warning)))
 
-      // 상판만 추가하고 관찰된 반복 지지대를 누락한 기본 형상 차단
+      // 반복 부품 누락 경고와 실행 가능한 메시 확인
       payload = spec(
         '지지대 누락',
         [1, 1, 1],
@@ -570,15 +568,17 @@ const run = async () => {
           box('leg', [0.03, 0.03, 0.97], [0.4, 0.4, 0.485]),
         ],
       )
-      await assert.rejects(turn({ image: reference.iso }), causedBy(/반복 부품 4개/))
+      const draftWithMissingSupports = await turn({ image: reference.iso })
+      assert.ok(draftWithMissingSupports.warnings.some((warning) => /반복 부품 4개/.test(warning)))
 
-      // 사진에서 부품을 같은 위치의 동일한 박스로 생성한 설계 차단
+      // 부품 겹침이 발생한 신규 결과에서 경고 유지
       payload = spec(
         '중복 패널',
         [1, 1, 1],
         [box('cover', [1, 1, 1], [0, 0, 0]), box('display', [1, 1, 1], [0, 0, 0])],
       )
-      await assert.rejects(turn({ image: reference.iso }), causedBy(/occupy the same volume/))
+      const draftWithOverlap = await turn({ image: reference.iso })
+      assert.ok(draftWithOverlap.warnings.some((warning) => /occupy the same volume/.test(warning)))
 
       // 관찰 ID와 플랜 ID 오류 복구 및 실제 메시의 곡면 연결 검사
       observation = {
@@ -658,6 +658,38 @@ const run = async () => {
       workbench.objects[1],
     )
     assert.ok(built.parts.find(({ id }) => id === 'top').lower[2] >= 0.8)
+    checkLayout = false
+    payload = spec(
+      '부분 연산 검증',
+      [1, 1, 1],
+      [
+        {
+          ...box('keep', [1, 1, 1], [0, 0, 0.5]),
+          modifiers: [
+            {
+              type: 'edgeBevel',
+              id: 'large_fillet',
+              style: 'fillet',
+              axis: 'X',
+              sides: ['min', 'max'],
+              radius: 0.9,
+              segments: 6,
+            },
+            { type: 'array', count: 0, offset: [1, 0, 0] },
+          ],
+        },
+        { id: 'invalid_part', type: 'box' },
+      ],
+    )
+    const partial = await turn({ prompt: '독립 부품과 모서리 가공이 있는 GLB를 만들어 줘.' })
+    assert.equal(partial.objects, 1)
+    assert.ok(partial.warnings.some((warning) => warning.includes('invalid_part')))
+    assert.ok(partial.warnings.some((warning) => warning.includes('array')))
+    assert.ok(
+      service
+        .file(partial.id)
+        .operations.some(({ operation, failed }) => operation === 'edgeBevel' && failed),
+    )
     console.log(
       '구조화 요청 분기, JSON 재시도, 실행 실패·시간 제한·취소, 부품 단위 자동 수정·변경 보존 통과',
     )

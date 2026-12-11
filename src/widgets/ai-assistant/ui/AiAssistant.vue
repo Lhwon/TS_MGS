@@ -39,6 +39,10 @@ import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
 import GlbResultCard from '@/features/ai-assistant/ui/GlbResultCard.vue'
 import { glbError, requestGlbTurn } from '@/features/ai-assistant/api/glbApi.ts'
 import {
+  isPlainMapGeneration,
+  needsGlbAnalysis,
+} from '@/features/ai-assistant/model/turnRouting.ts'
+import {
   MAX_GLB_REFERENCE_IMAGES,
   type GlbReferenceImage,
   type GlbResult,
@@ -54,7 +58,7 @@ import {
 } from '@/features/ai-assistant/model/questions.ts'
 import { type AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
 import { emptyFacilityDocument } from '@bem/map3d'
-import { prepareDrawing } from '@/features/drawing-import/model/drawing.ts'
+import { prepareDrawing, rankedDrawingColors } from '@/features/drawing-import/model/drawing.ts'
 import {
   patchDrawingObjects,
   drawingFacility,
@@ -221,7 +225,6 @@ const attachFiles = async (files: ReadonlyArray<File>) => {
     }
 
     pendingImages.value = [...pendingImages.value, ...prepared]
-    cadAttachment.value = undefined
   } catch (cause) {
     if (sequence === attachmentSequence)
       error.value = cause instanceof Error ? cause.message : String(cause)
@@ -998,7 +1001,8 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
 
     // 사용자 답변 내용을 새로운 메시지로 추가하고 대기 첨부 연결
     const answerId = addMessage('user', summary)
-    consumeAttachments(answerId)
+    const [photo] = consumeAttachments(answerId)
+    if (photo?.drawing) applyDrawingAttachment(photo.drawing)
 
     // 후속 AI 응답 메시지를 준비한 뒤 원래 질문 Promise를 완료하여 도구 실행 재개
     pending.continued()
@@ -1012,6 +1016,7 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
 /** 기존 도면 분석에 사용할 원본과 해상도에 맞는 타일 수 적용 */
 const applyDrawingAttachment = (drawing: DrawingAttachment) => {
   attachment.value = drawing
+  cadAttachment.value = undefined
   drawingSettings.value.tiles = Math.max(drawing.width, drawing.height) > 8000 ? 32 : 12
 }
 
@@ -1023,7 +1028,6 @@ const consumeAttachments = (messageId: string) => {
   const message = messages.value.find((item) => item.id === messageId)
   if (message) message.images = images.map(({ name, visionImage }) => ({ name, data: visionImage }))
 
-  if (images.length === 1 && images[0]?.drawing) applyDrawingAttachment(images[0].drawing)
   pendingImages.value = []
   return images
 }
@@ -1096,6 +1100,7 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
     .slice(-3500)
   const project = editor.projectToken
   const revision = editor.mapRevision
+  const followsGlb = !!messages.value.at(-1)?.glb
   const userId = addMessage('user', question)
 
   // 재생성 요청은 기존 결과의 사진을 사용하고 작성 중인 첨부는 보존
@@ -1143,7 +1148,17 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
   }
 
   try {
-    if (glbAvailable.value || regenerate) {
+    const drafts = messages.value.flatMap(({ glb }) => (glb ? [glb] : [])).slice(-8)
+    if (
+      regenerate ||
+      (glbAvailable.value &&
+        needsGlbAnalysis(
+          question,
+          sentImages.length,
+          drafts.map(({ name }) => name),
+          followsGlb,
+        ))
+    ) {
       const previous = regenerate ?? latestGlb.value?.id
       const model = await requestGlbTurn(
         {
@@ -1151,6 +1166,7 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
           model: selectedModel.value || undefined,
           context,
           previous,
+          drafts: drafts.map(({ id }) => id),
           images: sentImages.length
             ? sentImages.map(({ name, visionImage }) => ({
                 name: name.slice(0, 255),
@@ -1168,19 +1184,21 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       if (!isCurrentRequest()) return
       if (model) {
         latestGlb.value = model
-        const retained = previous === model.id
-        const resultMessage = retained
-          ? (model.warnings.at(-1) ?? '이전 GLB 모델을 유지했습니다.')
-          : model.description || 'GLB 모델을 생성했습니다.'
-        if (!retained) {
-          reply.glb = model
-          reply.glbProject = project
-          reply.glbRevision = revision
-        }
+        const resultMessage =
+          model.previous && !regenerate
+            ? model.warnings.length
+              ? '수정한 GLB를 별도 버전으로 생성했습니다. 확인이 필요한 항목은 결과 카드에 표시했습니다.'
+              : '수정한 GLB를 별도 버전으로 생성했습니다.'
+            : model.warnings.length
+              ? 'GLB를 생성했습니다. 추가로 확인할 형상은 결과 카드에 표시했습니다.'
+              : 'GLB 모델을 생성했습니다.'
+        reply.glb = model
+        reply.glbProject = project
+        reply.glbRevision = revision
         updateMessage(reply.id, resultMessage)
         const exchange: AssistantHistory[] = [
           { role: 'user', content: question },
-          { role: 'assistant', content: retained ? resultMessage : `GLB 생성 완료: ${model.name}` },
+          { role: 'assistant', content: `GLB 생성 완료: ${model.name}` },
         ]
         history.value = [...history.value, ...exchange].slice(-30)
         return
@@ -1192,11 +1210,35 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
         '여러 사진은 GLB 모델 생성 요청에 사용할 수 있습니다. 맵 도면은 한 장만 첨부하세요.',
       )
     const source = sentImages[0]
-    if (source && !source.drawing) {
-      const drawing = await prepareDrawing(source.file)
+    if (source) {
+      const drawing = source.drawing ?? (await prepareDrawing(source.file))
       if (!isCurrentRequest()) return
       applyDrawingAttachment(drawing)
     }
+
+    // 빈 문서에 첨부된 도면의 뚜렷한 주행 표시는 원본 픽셀에서 직접 복원
+    const drawing = source ? attachment.value : undefined
+    const map = editor.document
+    const [marked, secondary] = drawing ? rankedDrawingColors(drawing) : []
+    const traceMarkedRoute =
+      drawing &&
+      marked &&
+      marked.pixels >= drawing.analysisWidth * drawing.analysisHeight * 0.01 &&
+      marked.pixels >= (secondary?.pixels ?? 0) * 1.5 &&
+      isPlainMapGeneration(question) &&
+      !editor.readOnly &&
+      !map.drawing &&
+      !map.layout &&
+      !map.areas &&
+      !map.nodes.length &&
+      !map.edges.length &&
+      !map.ports.length &&
+      !map.portGroups?.length &&
+      !map.shapes?.length &&
+      !facility.document.instances.length &&
+      !facility.document.assets.length &&
+      !facility.document.floors?.length &&
+      !facility.document.floorMarkings?.length
 
     // 대화 이력과 현재 맵 문맥 및 도구 실행 콜백을 제공하여 에이전트 실행
     const answer = await runAgent({
@@ -1208,6 +1250,13 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       history: history.value,
       // 추론 및 내부 작업에 동일한 중단 신호 전달
       signal: request.signal,
+      ...(traceMarkedRoute && marked
+        ? {
+            initialTool: {
+              function: { name: 'generate_drawing_map', arguments: { drawingColor: marked.color } },
+            },
+          }
+        : {}),
       // 도구 실행 시점의 최신 맵과 첨부 도면 및 CAD 요약 문맥 조회
       context: () => agentContext(attachment.value, cadAttachment.value),
       // 에이전트의 확인 요청을 질문 카드와 비동기 사용자 응답 대기 흐름으로 연결

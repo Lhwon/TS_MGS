@@ -10,6 +10,7 @@ import {
   mgsTheme,
   nodeLabel,
   displayMapPorts,
+  mapDraftSymbolScale,
   type Layers,
 } from '@/entities/map/model/view.ts'
 
@@ -77,6 +78,7 @@ export const createMapLabels = (
   mgs2d = false,
 ) => {
   const labels: MapLabel[] = []
+  const symbolScale = mgs2d ? mapDraftSymbolScale(map) : 1
   if (!layers.labels) return labels
   if (layers.nodes)
     for (const node of map.nodes) {
@@ -92,9 +94,9 @@ export const createMapLabels = (
             ? [`View : ${node.safetyViewDistance.toLocaleString('en-US')}`]
             : []),
         ].join('\n'),
-        x: node.x + (mgs2d ? 250 : 0),
-        y: node.y - (mgs2d ? 100 : 75),
-        size: layers.fontStyle ? theme.nodeFontSize : node.virtual || node.curve ? 70 : 100,
+        x: node.x + (mgs2d ? 250 * symbolScale : 0),
+        y: node.y - (mgs2d ? 100 : 75) * symbolScale,
+        size: (layers.fontStyle ? theme.nodeFontSize : node.virtual || node.curve ? 70 : 100) * symbolScale,
         color:
           node.safetyDistance || node.safetyViewDistance
             ? 0xff0000

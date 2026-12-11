@@ -261,8 +261,11 @@ const partGeometryIssues = (plan, parts = [], operations = []) =>
           )
         const amplitude = Math.max(
           0,
-          ...traces.flatMap(({ relief = [] }) =>
-            relief.map((offset) => (kind === 'ridge' ? offset : -offset)),
+          ...traces.flatMap(({ relief = [], measuredAmount, failed }) =>
+            (failed
+              ? []
+              : [...relief, ...(measuredAmount === undefined ? [] : [measuredAmount])]
+            ).map((offset) => (kind === 'ridge' ? offset : -offset)),
           ),
         )
         const curved = mesh.curvedEdges >= 4 && mesh.curvedArea >= 0.08
@@ -275,7 +278,7 @@ const partGeometryIssues = (plan, parts = [], operations = []) =>
           recess: amplitude > 1e-5 || changed('boolean', 'DIFFERENCE'),
           ridge: amplitude > 1e-5 || changed('boolean', 'UNION'),
           opening: mesh.throughTopology,
-          rounding: changed('bevel') || curved,
+          rounding: changed('edgeBevel') || changed('bevel') || curved,
           thickness: thickness > 1e-5,
         }[kind]
         const tooShallow = unit === 'meter' && value && amplitude > 0 && amplitude < value * 0.8
@@ -313,7 +316,7 @@ const requestedGeometryIssues = (prompt, parts = [], operations = []) => {
       'curvature',
     ],
     [/돌출\s*리브|리브|\braised rib\b/i, 'ridge'],
-    [/패임|오목한\s*홈|\brecess\b|\bgroove\b/i, 'recess'],
+    [/패임|홈(?:을|이|\s)|\brecess\b|\bgroove\b/i, 'recess'],
     [/관통\s*구멍|\bthrough hole\b/i, 'opening'],
   ]
     .filter(([pattern]) => pattern.test(prompt))

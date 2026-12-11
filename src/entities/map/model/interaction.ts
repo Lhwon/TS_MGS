@@ -4,7 +4,7 @@
   ● 작성자: 이희원
   ● 작성일자: 2026-10-20
  */
-import type { MapDocument, MapNode } from '@/entities/map/model/map.ts'
+import type { MapDocument, MapLayout, MapNode } from '@/entities/map/model/map.ts'
 export interface MapPoint {
   x: number
   y: number
@@ -17,6 +17,7 @@ export interface MapPoint {
  * @param point 판정에 사용하는 지도 평면 좌표
  * @param button 선택 거리와 노드 종류 제한을 결정하는 마우스 버튼
  * @param unitsPerPixel 화면 한 픽셀에 해당하는 지도 거리
+ * @param units 현재 문서의 지도 좌표 단위
  * @returns 선택 가능 노드와 실제 지도 거리
  */
 export const pickMgsNode = (
@@ -24,6 +25,7 @@ export const pickMgsNode = (
   point: MapPoint,
   button: 'left' | 'right',
   unitsPerPixel = 0,
+  units: MapDocument['units'] = 'mm',
 ) => {
   let nearest: MapNode | undefined
   let distance = Infinity
@@ -35,7 +37,8 @@ export const pickMgsNode = (
       distance = value
     }
   }
-  const limit = Math.max(button === 'left' ? 700 : 500, unitsPerPixel * 8)
+  const worldLimit = units === 'px' ? 0 : button === 'left' ? 700 : 500
+  const limit = Math.max(worldLimit, unitsPerPixel * 8)
   return { node: distance < limit ? nearest : undefined, distance }
 }
 // 정방향 드래그는 선택 추가이며 역방향 드래그는 선택 해제인 원본 규칙
@@ -96,9 +99,10 @@ export const mgsFit = (
   offsetY = 0,
 ) => {
   // 원본 포트 외곽 계산과 동일한 범위를 반영하는 지도 맞춤
+  const layout = mapDrawingBackdrop(map)
   const points = [
     ...map.nodes,
-    ...(map.layout?.visible ? layoutCorners(map.layout) : []),
+    ...(layout?.visible ? layoutCorners(layout) : []),
     ...(map.portGroups ?? []).flatMap((group) => [
       { x: group.x - group.width / 2, y: group.y - group.height / 2 },
       { x: group.x + group.width / 2, y: group.y + group.height / 2 },
@@ -121,9 +125,37 @@ export const mgsFit = (
     maxY = Math.max(...ys)
   const scale = Math.max(
     0.01,
-    Math.min(5, ((width - margin) * 10) / (maxX - minX), ((height - margin) * 10) / (maxY - minY)),
+    Math.min(map.units === 'px' ? 40 : 5, ((width - margin) * 10) / (maxX - minX), ((height - margin) * 10) / (maxY - minY)),
   )
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 - offsetY * 10, scale }
+}
+
+/**
+ * 독립 배경이 없을 때 추출한 주행선과 같은 좌표로 원본 도면 표시
+ * @param map 표시할 지도 문서
+ * @returns 저장 문서를 수정하지 않고 사용하는 화면 배경
+ */
+export const mapDrawingBackdrop = (map?: MapDocument): MapLayout | undefined => {
+  if (map?.layout) return map.layout
+  const drawing = map?.drawing
+  if (!drawing) return undefined
+  const factor = drawing.scaleMmPerPixel ?? drawing.workingScale ?? 1
+  return {
+    id: drawing.id,
+    name: drawing.name,
+    image: drawing.image,
+    sourceWidth: drawing.width,
+    sourceHeight: drawing.height,
+    crop: { x: 0, y: 0, width: drawing.width, height: drawing.height },
+    width: drawing.width * factor,
+    height: drawing.height * factor,
+    x: drawing.frame?.x ?? 0,
+    y: drawing.frame?.y ?? 0,
+    rotation: drawing.frame?.rotation ?? 0,
+    opacity: 0.45,
+    visible: true,
+    calibrated: drawing.scaleMmPerPixel !== null,
+  }
 }
 
 /** 회전한 배경 도면의 네 모서리를 지도 좌표로 계산하는 표시 범위 */

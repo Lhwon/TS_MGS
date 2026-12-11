@@ -48,7 +48,8 @@ def create_material(item, directory, normals):
 
 def add_edge_detail(obj, item, boolean_targets):
     """외곽 치수를 보존할 수 있는 직육면체에 미세 모서리 가공 적용."""
-    if (item["type"] != "box" or item.get("helper") or item.get("modifiers")
+    if (item["type"] != "box" or item.get("helper")
+            or any(modifier["type"] != "edgeBevel" for modifier in item.get("modifiers", []))
             or item.get("parentId") or any(item.get("rotation", ()))
             or item["id"] in boolean_targets):
         return

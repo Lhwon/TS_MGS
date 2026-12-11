@@ -49,14 +49,17 @@ def sample(path):
     return mask, w/h, edges
 
 
-def compare(reference, render):
+def compare(reference, render, view=None, source=None):
     """전경의 교집합과 비율, 내부 경계 분포의 실제 차이 산출."""
     mask, ratio, edges = reference
     other, other_ratio, other_edges = render
     overlap = np.count_nonzero(mask & other) / np.count_nonzero(mask | other)
     ratio_error = 1 - min(ratio, other_ratio) / max(ratio, other_ratio)
-    edge_error = np.mean(np.abs(edges.reshape(8, 20, 8, 20).mean(axis=(1, 3)) -
-                                other_edges.reshape(8, 20, 8, 20).mean(axis=(1, 3))))
+    def cells(values):
+        return values.reshape(8, 20, 8, 20).mean(axis=(1, 3))
+
+    local_edges = np.abs(cells(edges) - cells(other_edges))
+    edge_error = np.mean(local_edges)
     def boundary(values):
         return values & ~(np.roll(values, 1, 0) & np.roll(values, -1, 0) &
                           np.roll(values, 1, 1) & np.roll(values, -1, 1))
@@ -67,9 +70,35 @@ def compare(reference, render):
 
     a, b = boundary(mask), boundary(other)
     boundary_match = (np.mean(nearby(b)[a]) + np.mean(nearby(a)[b])) / 2
+    missing = cells(mask & ~other)
+    excess = cells(other & ~mask)
+    attention = missing + excess + local_edges
+    regions = []
+    for index in np.argsort(-attention, axis=None, kind="stable")[:8]:
+        y, x = divmod(int(index), 8)
+        if attention[y, x] < .04:
+            break
+        regions.append({"region": [x / 8, y / 8, (x + 1) / 8, (y + 1) / 8],
+                        "missingSilhouette": round(float(missing[y, x]), 4),
+                        "excessSilhouette": round(float(excess[y, x]), 4),
+                        "localEdgeMismatch": round(float(local_edges[y, x]), 4),
+                        "candidate": "missingBulge" if missing[y, x] > excess[y, x] + .10
+                        else "missingConcavity" if excess[y, x] > missing[y, x] + .10 else "boundary"})
+    symmetry = None
+    if view in {"front", "rear"}:
+        def asymmetry(values):
+            mirrored = values[:, ::-1]
+            return np.count_nonzero(values ^ mirrored) / np.count_nonzero(values | mirrored)
+
+        symmetry = round(float(asymmetry(other) - asymmetry(mask)), 4)
     return {"iou": round(float(overlap), 4), "ratioError": round(ratio_error, 4),
             "edgeError": round(float(edge_error), 4),
             "boundaryMatch": round(float(boundary_match), 4),
+            "widthHeightDelta": round(other_ratio / ratio - 1, 4),
+            "symmetryDelta": symmetry,
+            "alignmentConfidence": "moderate" if source == "filename" and overlap >= .60
+            and ratio_error <= .25 else "low",
+            "regions": regions,
             "shapeScore": round(float(0.45*overlap + 0.20*(1-ratio_error)
                                       + 0.20*boundary_match + 0.15*(1-min(1, edge_error*4))), 4)}
 
@@ -82,5 +111,5 @@ if __name__ == "__main__":
         reference = sample(directory.parent / f"mask-{pair['index']}.png")
         render = sample(directory / f"{pair['view']}.png")
         if reference and render:
-            results.append({**pair, **compare(reference, render)})
+            results.append({**pair, **compare(reference, render, pair.get("view"), pair.get("viewSource"))})
     (directory / "comparison.json").write_text(json.dumps(results), encoding="utf-8")

@@ -8,7 +8,7 @@ import * as THREE from 'three'
 import { createMapShapes } from '@/entities/map/lib/createMapShapes.ts'
 import { portNameAnchor } from '@/entities/map/lib/createMapLabels.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
-import { legacyColor, mgsTheme, displayMapPorts } from '@/entities/map/model/view.ts'
+import { legacyColor, mgsTheme, displayMapPorts, mapDraftSymbolScale } from '@/entities/map/model/view.ts'
 // TS_UI의 원본 좌표 반경과 동일한 노드 치수
 export const MAP_NODE_RADIUS_MM = 25
 // 원형 실제 노드와 곡선 보간점을 구분하는 표시 반경
@@ -71,8 +71,10 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   const matrix = new THREE.Matrix4()
   let nodeMesh: THREE.InstancedMesh
   let portMesh: THREE.Mesh
-  const baseRadius = mgs2d ? MGS_NODE_RADIUS_MM : MAP_NODE_RADIUS_MM
-  const strokeWidth = mgs2d ? 10 * MGS_NODE_DISPLAY_SCALE : 5
+  const symbolScale = mgs2d ? mapDraftSymbolScale(map) : 1
+  const baseRadius = (mgs2d ? MGS_NODE_RADIUS_MM : MAP_NODE_RADIUS_MM) * symbolScale
+  const strokeWidth = (mgs2d ? 10 * MGS_NODE_DISPLAY_SCALE : 5) * symbolScale
+  const pathWidth = theme.pathWidth * symbolScale
   const borders = new THREE.InstancedMesh(
     new THREE.CircleGeometry(baseRadius, 32),
     new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
@@ -98,8 +100,8 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   const addSegment = (x1: number, y1: number, x2: number, y2: number, color: THREE.Color) => {
     const length = Math.hypot(x2 - x1, y2 - y1)
     if (!length) return
-    const dx = ((-(y2 - y1) / length) * theme.pathWidth) / 2
-    const dy = (((x2 - x1) / length) * theme.pathWidth) / 2
+    const dx = ((-(y2 - y1) / length) * pathWidth) / 2
+    const dy = (((x2 - x1) / length) * pathWidth) / 2
     positions.push(
       x1 + dx,
       y1 + dy,
@@ -188,7 +190,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     const angle = Math.atan2(dy, dx)
     /** 기존 MGS와 동일하게 연결 노드 반대쪽을 향하는 노드 중심 표식을 두 화면에 적용 */
     if (theme.arrowSize > 0 && !a.curve) {
-      const side = theme.arrowSize
+      const side = (mgs2d && map.units === 'px' ? Math.min(theme.arrowSize, 30) : theme.arrowSize) * symbolScale
       const fill = new THREE.Color(
         mgsNodeFill({ ...a, direction: edge.direction ?? a.direction }, theme),
       )
@@ -287,7 +289,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
       : node.curve
         ? MAP_CURVE_NODE_RADIUS_MM
         : MAP_NODE_RADIUS_MM
-    const borderScale = radius / baseRadius
+    const borderScale = radius * symbolScale / baseRadius
     matrix.makeScale(borderScale, borderScale, 1).setPosition(node.x, node.y, 4)
     borders.setMatrixAt(index, matrix)
     const color =
@@ -303,7 +305,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     borders.setColorAt(index, new THREE.Color(mgs2d ? (virtual ? theme.virtual : 0xc0c0c0) : color))
 
     // 일반 노드는 중앙을 밝게 유지하고 가상 노드는 속을 비워 경로 위에서 구분하는 표현
-    const fillScale = (radius - strokeWidth) / (baseRadius - strokeWidth)
+    const fillScale = (radius * symbolScale - strokeWidth) / (baseRadius - strokeWidth)
     matrix.makeScale(fillScale, fillScale, 1).setPosition(node.x, node.y, 5)
     nodeMesh.setMatrixAt(index, matrix)
     nodeMesh.setColorAt(

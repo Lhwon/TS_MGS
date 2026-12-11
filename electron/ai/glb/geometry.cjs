@@ -127,7 +127,9 @@ const previewGeometry = async ({
   if (comparable.length) {
     await fs.writeFile(
       path.join(directory, 'comparisons.json'),
-      JSON.stringify(comparable.map(({ index, view }) => ({ index, view }))),
+      JSON.stringify(
+        comparable.map(({ index, view, viewSource }) => ({ index, view, viewSource })),
+      ),
     )
     await runBlender(executable, [...prefix, script('compare_views.py'), '--', directory], {
       cwd: directory,
@@ -167,16 +169,20 @@ const previewGeometry = async ({
 
 /** 신뢰 가능한 파일명 힌트를 우선하고 Vision 분류를 보조 사용 */
 const referenceViews = (references, observed) =>
-  references.map(({ name }, index) => ({
-    index,
-    id: 'photo_' + (index + 1),
-    name,
-    used: true,
-    view:
-      namedViews.find(([pattern]) => pattern.test(name))?.[1] ??
-      observed?.views?.find((photo) => photo.index === index && photoViews.includes(photo.view))
-        ?.view,
-  }))
+  references.map(({ name }, index) => {
+    const named = namedViews.find(([pattern]) => pattern.test(name))?.[1]
+    const inferred = observed?.views?.find(
+      (photo) => photo.index === index && photoViews.includes(photo.view),
+    )?.view
+    return {
+      index,
+      id: 'photo_' + (index + 1),
+      name,
+      used: true,
+      view: named ?? inferred,
+      viewSource: named ? 'filename' : inferred ? 'vision' : undefined,
+    }
+  })
 
 /** 관련 부품을 잘 보여주는 원본 사진을 우선하고 중복 시점을 줄여 요청 크기 제한 */
 const selectPhotoEvidence = (photos, imageData, parts, limit) => {

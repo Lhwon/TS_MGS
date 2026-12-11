@@ -51,11 +51,101 @@ const sectionShape = object(
   },
   ['kind'],
 )
-const surfaceFeature = object({
-  line: array(uv(0, 1), 12, 2),
-  width: number(0.008, 0.35),
-  amount: length(-1, 1),
-})
+const boundary = choice('sharp', 'smooth')
+const region = array(number(0, 1), 4, 4)
+const direction = choice('longitudinal', 'transverse', 'compound')
+// 곡면에 붙는 경로의 UV 제어점 및 물리 가공 치수
+const reliefPath = array(uv(0, 1), 12, 2)
+const reliefFields = {
+  line: reliefPath,
+  pathShape: choice('sCurve'),
+  pathAxis: choice('U', 'V'),
+  interpolation: choice('polyline', 'bezier'),
+  widthMeters: length(0.0001, 2),
+  profile: choice('round', 'flat', 'v'),
+  displacement: choice(
+    'normal',
+    'positiveX',
+    'negativeX',
+    'positiveY',
+    'negativeY',
+    'positiveZ',
+    'negativeZ',
+  ),
+  boundary,
+}
+const surfaceFeature = object(
+  {
+    ...reliefFields,
+    width: number(0.008, 0.35),
+    amount: length(-1, 1),
+    id: identifier,
+  },
+  ['line', 'amount'],
+)
+
+// 기존 객체의 로컬 좌표에서 면과 모서리를 지정하는 가공 연산
+const edgeBevel = object(
+  {
+    type: choice('edgeBevel'),
+    id: identifier,
+    style: choice('bevel', 'fillet', 'chamfer'),
+    axis: choice('X', 'Y', 'Z', 'any'),
+    sides: array(choice('min', 'max', 'any'), 2, 2),
+    bounds: array(number(0, 1), 6, 6),
+    radius: length(0.00001, 2),
+    segments: integer(1, 12),
+  },
+  ['type', 'id', 'style', 'axis', 'radius', 'segments'],
+)
+const surfaceForm = object(
+  {
+    ...reliefFields,
+    type: choice('surfaceForm'),
+    id: identifier,
+    kind: choice('ridge', 'groove', 'recess', 'emboss', 'crease', 'bulge', 'indentation'),
+    face: choice('positiveX', 'negativeX', 'positiveY', 'negativeY', 'positiveZ', 'negativeZ'),
+    amount: length(0.0001, 1),
+    region,
+  },
+  ['type', 'id', 'kind', 'face', 'widthMeters', 'amount'],
+)
+const meshEdit = { anyOf: [edgeBevel, surfaceForm] }
+
+/** 사용자가 지정한 S자 경로를 면 좌표의 베지어 제어점으로 전개 */
+const prepareReliefPath = (feature, prompt) => {
+  const { pathShape, pathAxis, ...rest } = feature
+  const specified = /(?:[sSＳ]\s*자|\bS[- ](?:shaped|curve)\b)/i.test(prompt)
+  if (pathShape !== 'sCurve' && !specified) return rest
+  const line = rest.line
+  if (
+    line?.length === 4 &&
+    line.every(
+      (point) => Array.isArray(point) && point.length === 2 && point.every((n) => n >= 0 && n <= 1),
+    )
+  ) {
+    const [start, ...points] = line
+    const end = points.pop()
+    const cross = ([u, v]) =>
+      (end[0] - start[0]) * (v - start[1]) - (end[1] - start[1]) * (u - start[0])
+    if (cross(points[0]) * cross(points[1]) < -1e-4) return { ...rest, interpolation: 'bezier' }
+  }
+  const [u0, v0, u1, v1] = rest.region ?? [0, 0, 1, 1]
+  return {
+    ...rest,
+    interpolation: 'bezier',
+    line: [
+      [0.18, 0.28],
+      [0.37, 0.82],
+      [0.63, 0.18],
+      [0.82, 0.72],
+    ].map(([u, v]) =>
+      pathAxis === 'V'
+        ? [u0 + v * (u1 - u0), v0 + u * (v1 - v0)]
+        : [u0 + u * (u1 - u0), v0 + v * (v1 - v0)],
+    ),
+  }
+}
 
 const material = object(
   {
@@ -78,6 +168,8 @@ const material = object(
 )
 const modifier = {
   anyOf: [
+    edgeBevel,
+    surfaceForm,
     object({ type: choice('bevel'), width: length(0.00001, 2), segments: integer(1, 4) }),
     object({ type: choice('array'), count: integer(2, 64), offset: vec(-30, 30, length) }),
     object({ type: choice('mirror'), axis: choice('X', 'Y', 'Z') }),
@@ -172,7 +264,7 @@ const shapeFields = {
   sweep: ['path', 'crossSection', 'endScale'],
   curve: ['radius', 'path', 'points'],
   revolve: ['profile', 'angle'],
-  surface: ['grid', 'features'],
+  surface: ['grid', 'features', 'interpolation'],
   skin: ['points', 'edges', 'radii'],
   group: [],
 }
@@ -256,6 +348,13 @@ const prepareSpecification = (value) => {
       const used = new Set(shapeFields[item.type])
       const fields = {
         ...item,
+        ...(Array.isArray(item.features)
+          ? {
+              features: item.features.map((feature) =>
+                feature?.pathShape ? prepareReliefPath(feature) : feature,
+              ),
+            }
+          : {}),
         ...(Object.hasOwn(item, 'parentId')
           ? { parentId: resolveReference(item.parentId, ids) }
           : {}),
@@ -265,9 +364,11 @@ const prepareSpecification = (value) => {
         ...(Array.isArray(item.modifiers)
           ? {
               modifiers: item.modifiers.map((mod) =>
-                mod && Object.hasOwn(mod, 'target')
-                  ? { ...mod, target: resolveReference(mod.target, ids) }
-                  : mod,
+                mod?.type === 'surfaceForm' && mod.pathShape
+                  ? prepareReliefPath(mod)
+                  : mod && Object.hasOwn(mod, 'target')
+                    ? { ...mod, target: resolveReference(mod.target, ids) }
+                    : mod,
               ),
             }
           : {}),
@@ -330,6 +431,101 @@ const specificationSchema = object(
   { ...specificationFields, alignments: array(alignment, 24) },
   Object.keys(specificationFields),
 )
+// 일반 정형물 요청에서 필요하지 않은 고급 가공 항목을 추론 입력에서 제외
+const rectilinearSpecificationSchema = {
+  ...specificationSchema,
+  properties: {
+    ...specificationSchema.properties,
+    objects: {
+      ...specificationSchema.properties.objects,
+      items: {
+        anyOf: shape.anyOf.map((variant) =>
+          variant.properties.modifiers
+            ? {
+                ...variant,
+                properties: {
+                  ...variant.properties,
+                  modifiers: array(
+                    { anyOf: modifier.anyOf.filter((entry) => !meshEdit.anyOf.includes(entry)) },
+                    6,
+                  ),
+                },
+              }
+            : variant,
+        ),
+      },
+    },
+  },
+}
+// 표면 조형의 입력은 Blender에 전달하기 전에 실행 명세로 변환
+const formedRelief = object(
+  {
+    ...reliefFields,
+    id: identifier,
+    kind: choice('recess', 'ridge'),
+    region,
+    direction: choice('longitudinal', 'transverse'),
+    depth: length(0.0001, 0.5),
+    height: length(0.0001, 0.5),
+    boundary,
+    count: integer(1, 4),
+  },
+  ['id', 'kind'],
+)
+const draftPose = Object.fromEntries(
+  ['id', 'planId', 'materialId', 'parentId', 'position', 'rotation'].map((key) => [
+    key,
+    shapeProperties[key],
+  ]),
+)
+const formedPanel = object(
+  {
+    ...draftPose,
+    type: choice('formedPanel'),
+    size: uv(0.02, 10, length),
+    rise: uv(-2, 2, length),
+    thickness: length(0.0001, 0.5),
+    orientation: choice('horizontal', 'upright'),
+    profileType: choice('arc', 'fold'),
+    relief: array(formedRelief, 6),
+  },
+  ['id', 'type', 'size', 'rise', 'thickness', 'orientation'],
+)
+const photoLoft = object(
+  {
+    ...draftPose,
+    type: choice('photoLoft'),
+    photoIndex: integer(0, 7),
+    dimensions: vec(0.02, 10, length),
+    sectionScales: array(uv(0.2, 1.5), 5, 2),
+  },
+  ['id', 'type', 'photoIndex', 'dimensions', 'sectionScales'],
+)
+// 단일 외피의 치수·형상만 추론하고 객체 계층과 위치는 엔진에서 지정
+const panelParameters = object(
+  {
+    size: formedPanel.properties.size,
+    rise: formedPanel.properties.rise,
+    thickness: formedPanel.properties.thickness,
+    orientation: formedPanel.properties.orientation,
+    profileType: formedPanel.properties.profileType,
+    relief: formedPanel.properties.relief,
+    material,
+  },
+  ['size', 'rise', 'thickness', 'orientation', 'relief'],
+)
+const curvedVariants = [
+  formedPanel,
+  photoLoft,
+  ...shape.anyOf.filter(({ properties }) => properties.type.enum[0] !== 'mesh'),
+]
+const curvedSpecificationSchema = {
+  ...specificationSchema,
+  properties: {
+    ...specificationSchema.properties,
+    objects: array({ anyOf: curvedVariants }, 96, 1),
+  },
+}
 const revisionSchema = object(
   {
     ...Object.fromEntries(
@@ -346,7 +542,7 @@ const revisionSchema = object(
 )
 
 /** 분할 설계에서 계획한 공법과 결합·절삭용 기본 형상만 구조화 응답에 제공 */
-const batchSpecificationSchema = (parts, continuation) => {
+const batchSpecificationSchema = (parts, continuation, curved = false) => {
   const schema = continuation ? revisionSchema : specificationSchema
   const allowed = new Set([
     'group',
@@ -357,7 +553,9 @@ const batchSpecificationSchema = (parts, continuation) => {
     ...parts.map(({ construction }) => construction),
   ])
   const planIds = parts.flatMap(({ id, alias }) => [id, alias])
-  const variants = shape.anyOf
+  if (curved && allowed.has('surface')) allowed.add('formedPanel')
+  if (curved && allowed.has('loft')) allowed.add('photoLoft')
+  const variants = (curved ? curvedVariants : shape.anyOf)
     .filter(({ properties }) => allowed.has(properties.type.enum[0]))
     .map((variant) =>
       variant.properties.planId
@@ -378,15 +576,21 @@ const routeSchema = object(
     request: { type: 'string', maxLength: 4000 },
     name: string(80),
     complexity: choice('regular', 'complex'),
+    form: choice(
+      'planarAssembly',
+      'formedSurface',
+      'changingProfile',
+      'bentProfile',
+      'surfaceRelief',
+      'roundedEnvelope',
+    ),
     edit: choice('appearance', 'geometry', 'redesign'),
+    draftId: string(36),
   },
   ['action', 'request'],
 )
 // 원본 사진에서 관찰한 부품 및 형상 단서의 정규화 좌표
-const photoEvidence = array(
-  object({ index: integer(0, 7), region: array(number(0, 1), 4, 4) }, ['index']),
-  3,
-)
+const photoEvidence = array(object({ index: integer(0, 7), region }, ['index']), 3)
 const featureKinds = ['curvature', 'bend', 'recess', 'ridge', 'opening', 'rounding', 'thickness']
 const features = array(
   object(
@@ -394,7 +598,18 @@ const features = array(
       id: identifier,
       kind: choice(...featureKinds),
       source: choice('observed', 'estimated'),
-      direction: choice('longitudinal', 'transverse', 'compound'),
+      direction,
+      region,
+      profileType: choice('line', 'arc', 'ellipse', 'polygon', 'sampled'),
+      curvature: number(-10000, 10000),
+      depth: length(0.0001, 10),
+      height: length(0.0001, 10),
+      thickness: length(0.0001, 10),
+      continuity: choice('position', 'tangent'),
+      boundary,
+      symmetry: choice('symmetric', 'asymmetric', 'unknown'),
+      count: integer(1, 64),
+      evidence: photoEvidence,
       line: array(uv(0, 1), 12, 2),
       value: number(0.0001, 180),
       unit: choice('meter', 'degree'),
@@ -525,6 +740,21 @@ const verify = (schema, value, field = '명세') => {
     value > schema.maximum
   )
     fail()
+}
+
+/** 국소 표면 가공의 제어점, 폭 및 영향 영역 검증 */
+const validateRelief = (feature) => {
+  if (
+    (!feature.widthMeters && !feature.width) ||
+    Math.abs(feature.amount) < 0.0001 ||
+    !feature.line?.length ||
+    feature.line.every(([u, v]) => u === feature.line[0][0] && v === feature.line[0][1]) ||
+    (feature.interpolation === 'bezier' &&
+      (feature.line.length < 4 || (feature.line.length - 1) % 3 !== 0)) ||
+    (feature.region &&
+      (feature.region[0] >= feature.region[2] || feature.region[1] >= feature.region[3]))
+  )
+    throw Error('표면 가공의 경로, 폭, 변위 또는 범위를 확인하세요: ' + (feature.id ?? ''))
 }
 
 /** 같은 ID의 서로 다른 필드나 같은 값만 합치고 상충하는 값 차단 */
@@ -724,7 +954,7 @@ const dependencyOrder = (objects) => {
 }
 
 /** 명세 형식과 선행 참조 및 수정자 실행 예산 검증 */
-const validateSpecification = (value) => {
+const validateSpecification = (value, { requireVisible = true } = {}) => {
   value = prepareSpecification(value)
   verify(specificationSchema, value)
   value = {
@@ -831,6 +1061,7 @@ const validateSpecification = (value) => {
     )
       throw Error('곡면 제어점 행의 개수를 맞추세요: ' + item.id)
     if (item.type === 'skin') validateSkin(item)
+    item.features?.forEach(validateRelief)
     if (
       item.cornerRadius !== undefined &&
       (item.type !== 'box' || item.cornerRadius >= Math.min(...item.dimensions.slice(0, 2)) / 2)
@@ -856,7 +1087,23 @@ const validateSpecification = (value) => {
       else if (mod.type === 'radialArray') vertices *= mod.count
       else if (mod.type === 'mirror' && mod.axis) vertices *= 2
       else if (mod.type === 'bevel' && mod.width && mod.segments) vertices *= mod.segments * 4
-      else if (mod.type === 'solidify') vertices *= 3
+      else if (mod.type === 'edgeBevel') {
+        if (
+          (!mod.sides && !mod.bounds) ||
+          (mod.axis === 'any' && !mod.bounds) ||
+          (mod.bounds && mod.bounds.slice(0, 3).some((n, axis) => n > mod.bounds[axis + 3]))
+        )
+          throw Error('모서리 가공의 로컬 경계 또는 위치 범위를 확인하세요: ' + item.id)
+        if (
+          (mod.style === 'chamfer' && mod.segments !== 1) ||
+          (mod.style === 'fillet' && mod.segments < 2)
+        )
+          throw Error('모따기는 세그먼트 한 개, 필렛은 두 개 이상이어야 합니다: ' + item.id)
+        vertices = Math.max(vertices, mod.segments * 64)
+      } else if (mod.type === 'surfaceForm') {
+        validateRelief(mod)
+        vertices = Math.max(vertices * 2, 5200)
+      } else if (mod.type === 'solidify') vertices *= 3
       else if (mod.type === 'subdivision') vertices *= 4 ** mod.levels
       else if (
         mod.type === 'lattice' &&
@@ -896,7 +1143,10 @@ const validateSpecification = (value) => {
     estimated += vertices
     preceding.set(item.id, { type: item.type, vertices, helper: item.helper })
   }
-  if (!value.objects.some((item) => item.type !== 'group' && !item.helper) || estimated > 240000)
+  if (
+    (requireVisible && !value.objects.some((item) => item.type !== 'group' && !item.helper)) ||
+    estimated > 240000
+  )
     throw new Error('표시 가능한 모델과 정점 예산을 확인하세요.')
   return value
 }
@@ -951,10 +1201,105 @@ const revise = (base, patch) => {
   return validateSpecification(merged)
 }
 
+/**
+ * 부품 단위로 재검증하여 의존성이 충족된 실행 가능한 명세 복구
+ * @param value 정상화 또는 용도별 변환을 거친 생성 명세
+ * @param warnings 누락된 부품과 연산을 기록할 배열
+ * @returns 엄격한 실행 검증을 통과한 부분 명세
+ */
+const recoverSpecification = (value, warnings) => {
+  if (!Array.isArray(value?.objects) || !Array.isArray(value?.materials))
+    return validateSpecification(value)
+  const clean = { ...value, objects: [], materials: [] }
+  delete clean.alignments
+  const invalid = (label, error) => warnings.push(label + ' · ' + error.message)
+  for (const item of value.materials.slice(0, 32)) {
+    try {
+      verify(material, item, '재질')
+      if (clean.materials.some(({ id }) => id === item.id)) throw Error('중복 재질 ID')
+      clean.materials.push(item)
+    } catch (error) {
+      invalid(item?.id ?? '재질', error)
+    }
+  }
+  const available = new Map()
+  // 중간 명세의 그룹·보조 메시를 실체가 있는 최종 명세와 별도로 검증
+  const check = (objects) => validateSpecification({ ...clean, objects }, { requireVisible: false })
+  let pending = value.objects.slice(0, 96)
+  while (pending.length) {
+    const remain = []
+    for (const raw of pending) {
+      if (raw?.parentId && !available.has(raw.parentId)) {
+        remain.push(raw)
+        continue
+      }
+      const label = raw?.id ?? '부품'
+      try {
+        if (available.has(label)) throw Error('중복 부품 ID')
+        const { modifiers, ...item } = raw
+        if (item.materialId && !clean.materials.some(({ id }) => id === item.materialId)) {
+          delete item.materialId
+          warnings.push(label + ' · 지정 재질 누락으로 기본 재질 적용')
+        }
+        check([...available.values(), item])
+        available.set(item.id, item)
+      } catch (error) {
+        invalid(label, error)
+      }
+    }
+    if (remain.length === pending.length) {
+      for (const item of remain) warnings.push(item.id + ' · 상위 그룹 참조를 복구하지 못해 제외')
+      break
+    }
+    pending = remain
+  }
+  // 부품을 모두 등록한 뒤 선행 참조가 확보된 연산만 순서대로 복구
+  for (const raw of value.objects.slice(0, 96)) {
+    const item = available.get(raw?.id)
+    if (!item || !Array.isArray(raw.modifiers) || item.modifiers) continue
+    const operations = []
+    item.modifiers = operations
+    for (const operation of raw.modifiers.slice(0, 6)) {
+      operations.push(operation)
+      try {
+        check([...available.values()])
+      } catch (error) {
+        operations.pop()
+        invalid(item.id + '/' + (operation?.type ?? '연산'), error)
+      }
+    }
+    if (!operations.length) delete item.modifiers
+  }
+  const alignments = []
+  for (const alignment of Array.isArray(value.alignments) ? value.alignments.slice(0, 24) : []) {
+    try {
+      validateSpecification({
+        ...clean,
+        objects: [...available.values()],
+        alignments: [...alignments, alignment],
+      })
+      alignments.push(alignment)
+    } catch (error) {
+      invalid(alignment?.object ?? '객체 정렬', error)
+    }
+  }
+  if (alignments.length) clean.alignments = alignments
+  return validateSpecification({ ...clean, objects: [...available.values()] })
+}
+
 module.exports = {
+  meshEdit,
+  prepareReliefPath,
+  recoverSpecification,
   specificationSchema,
+  rectilinearSpecificationSchema,
   planSchema,
   revisionSchema,
+  curvedSpecificationSchema,
+  formedPanel,
+  panelParameters,
+  photoLoft,
+  normalizeValues,
   batchSpecificationSchema,
   routeSchema,
   photoReferenceSchema,

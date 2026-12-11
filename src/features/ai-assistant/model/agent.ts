@@ -87,6 +87,7 @@ export const runAgent = async (options: {
   model?: string
   history: AssistantHistory[]
   signal: AbortSignal
+  initialTool?: AssistantToolCall
   context: () => unknown
   execute: (call: AssistantToolCall) => Promise<unknown>
   ask: (question: AgentQuestion, signal: AbortSignal) => Promise<AgentAnswer>
@@ -111,13 +112,16 @@ export const runAgent = async (options: {
   try {
     for (let round = 0; round < 24; round++) {
       options.signal.throwIfAborted()
-      const response = (await requestProposal(
-        options.question,
-        JSON.stringify(options.context()),
-        compactAgentHistory(messages),
-        options.signal,
-        options.model,
-      )) as AssistantTurn
+      const initialTool = round === 0 ? options.initialTool : undefined
+      const response: AssistantTurn = initialTool
+        ? { role: 'assistant', content: '', tool_calls: [initialTool] }
+        : ((await requestProposal(
+            options.question,
+            JSON.stringify(options.context()),
+            compactAgentHistory(messages),
+            options.signal,
+            options.model,
+          )) as AssistantTurn)
       options.signal.throwIfAborted()
       if (
         !response ||
@@ -235,6 +239,13 @@ export const runAgent = async (options: {
         })
         calls++
         pending.shift()
+        if (initialTool && observation.ok) {
+          const result = observation.result as { message?: string } | undefined
+          if (result?.message) {
+            messages.push({ role: 'assistant', content: result.message })
+            return result.message
+          }
+        }
         if (
           name === 'execute_app_command' &&
           observation.ok &&

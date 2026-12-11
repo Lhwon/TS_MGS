@@ -1,5 +1,6 @@
 """제어점 경로, 단면과 그리드를 실제 정점과 면으로 변환."""
 from functools import lru_cache
+from bisect import bisect_right
 from heapq import heappop, heappush
 from math import atan2, ceil, cos, pi, sin, tau
 
@@ -189,16 +190,120 @@ def adaptive_parameters(controls, sample, tolerance, limit):
     return sorted(parameters)
 
 
-def surfaced(grid, features, relief=None):
+class Relief:
+    """정규화 경로를 길이 좌표에서 평가하는 국소 표면 변위."""
+
+    def __init__(self, feature, spans):
+        self.feature = feature
+        if feature.get("interpolation") == "bezier":
+            self.line = [point.to_2d() for point in path_points({
+                "kind": "bezier", "points": [(*point, 0) for point in feature["line"]],
+            })]
+        else:
+            self.line = [Vector(point) for point in feature["line"]]
+        self.metric = Vector(spans if "widthMeters" in feature else (1, 1))
+        self.half_width = feature["widthMeters"] / 2 if "widthMeters" in feature else feature["width"]
+        points = [self.metric_point(point) for point in self.line]
+        self.bounds = [(min(p[i] for p in points)-self.half_width,
+                        max(p[i] for p in points)+self.half_width) for i in range(2)]
+        self.segments = [(a, b-a, (b-a).length_squared)
+                         for a, b in zip(points, points[1:]) if (b-a).length_squared > 1e-14]
+        if not self.segments:
+            raise ValueError("Surface feature has an empty path.")
+
+    def metric_point(self, uv):
+        """경로점의 길이 좌표 반환."""
+        return Vector((uv[0] * self.metric.x, uv[1] * self.metric.y))
+
+    def direction(self, normal):
+        """표면 노멀 또는 명시한 객체 로컬 축으로 변위 방향 설정."""
+        direction = self.feature.get("displacement", "normal")
+        if direction == "normal":
+            return normal
+        axis = "XYZ".index(direction[-1])
+        return Vector(tuple((1 if direction.startswith("positive") else -1) if k == axis else 0
+                            for k in range(3)))
+
+    def shift(self, uv):
+        """경로에 수직인 단면과 영향 범위에 따른 물리 변위 계산."""
+        point = self.metric_point(uv)
+        if any(value < lower or value > upper for value, (lower, upper) in zip(point, self.bounds)):
+            return 0
+        distance = min((point - start - delta * max(0, min(1, (point-start).dot(delta)/square))).length
+                       for start, delta, square in self.segments)
+        t = max(0, 1 - distance / self.half_width)
+        if self.feature.get("profile") == "flat":
+            t = min(1, t*2)
+        if self.feature.get("profile") != "v" and self.feature.get("boundary") != "sharp":
+            t = t*t*(3-2*t)
+        if "region" in self.feature:
+            lo_u, lo_v, hi_u, hi_v = self.feature["region"]
+            boundary = min((uv[0]-lo_u)*self.metric.x, (hi_u-uv[0])*self.metric.x,
+                           (uv[1]-lo_v)*self.metric.y, (hi_v-uv[1])*self.metric.y)
+            fade = max(0, min(1, boundary / self.half_width))
+            t *= fade*fade*(3-2*fade)
+        return self.feature["amount"] * t
+
+
+def measured_width(feature, u_values, v_values, values):
+    """실제 표본 변위의 반높이 교차점을 통해 투영 가공 폭 측정."""
+    if "widthMeters" not in feature.feature:
+        return None
+    rows = len(u_values)
+
+    def height(point):
+        u, v = point.x / feature.metric.x, point.y / feature.metric.y
+        if not (0 <= u <= 1 and 0 <= v <= 1):
+            return 0
+        i = min(rows-2, bisect_right(u_values, u)-1)
+        j = min(len(v_values)-2, bisect_right(v_values, v)-1)
+        x = (u-u_values[i])/(u_values[i+1]-u_values[i])
+        y = (v-v_values[j])/(v_values[j+1]-v_values[j])
+        a = values[j*rows+i]*(1-x) + values[j*rows+i+1]*x
+        b = values[(j+1)*rows+i]*(1-x) + values[(j+1)*rows+i+1]*x
+        return abs(a*(1-y) + b*y)
+
+    peak = abs(feature.feature["amount"])
+    widths = []
+    last = len(feature.segments)-1
+    for index in sorted({last//4, last//2, last*3//4}):
+        start, direction, _ = feature.segments[index]
+        center = start + .5*direction
+        perpendicular = Vector((-direction.y, direction.x)).normalized()
+        if height(center) < peak*.65:
+            continue
+        extents = []
+        for sign in (-1, 1):
+            low, high = 0, feature.half_width*1.5
+            for _ in range(15):
+                mid = (high+low)/2
+                if height(center + sign*mid*perpendicular) >= peak*.5:
+                    low = mid
+                else:
+                    high = mid
+            extents.append((low+high)/2)
+        widths.append(sum(extents) / (.75 if feature.feature.get("profile") == "flat" else .5))
+    return sorted(widths)[len(widths)//2] if widths else None
+
+
+def surfaced(grid, features, relief=None, linear=False, measurements=None):
     """곡률이 큰 구간과 홈 또는 리브의 주변만 세밀하게 표본화한 곡면 생성."""
     controls = [[Vector(point) for point in row] for row in grid]
     width = len(controls[0]) - 1
     height = len(controls) - 1
-    prepared = [(item, [Vector(point) for point in item["line"]]) for item in features]
+    spans = (max((row[-1]-row[0]).length for row in controls),
+             max((b-a).length for a, b in zip(controls[0], controls[-1])))
+    prepared = [Relief(item, spans) for item in features]
+
+    def blend(values, time):
+        if not linear:
+            return interpolate(values, time)
+        segment = min(int(time), len(values) - 2)
+        return values[segment].lerp(values[segment + 1], time - segment)
 
     @lru_cache(maxsize=8192)
     def position(u, v):
-        return interpolate([interpolate(row, u * width) for row in controls], v * height)
+        return blend([blend(row, u * width) for row in controls], v * height)
 
     @lru_cache(maxsize=8192)
     def sample(u, v):
@@ -208,21 +313,23 @@ def surfaced(grid, features, relief=None):
         tx = position(min(1, u + .001), v) - position(max(0, u - .001), v)
         ty = position(u, min(1, v + .001)) - position(u, max(0, v - .001))
         normal = tx.cross(ty).normalized()
-        uv = Vector((u, v))
         shifts = []
-        for feature, line in prepared:
-            distance = min(line_distance(uv, a, b) for a, b in zip(line, line[1:]))
-            falloff = max(0, 1 - distance / feature["width"])
-            shifts.append(feature["amount"] * falloff ** 2 * (3 - 2 * falloff) if normal.length else 0)
-        return point + normal * sum(shifts), shifts
+        for feature in prepared:
+            amount = feature.shift((u, v)) if normal.length else 0
+            point = point + feature.direction(normal) * amount
+            shifts.append(amount)
+        return point, shifts
 
     def seeds(axis, count):
         values = {index / count for index in range(count + 1)}
         # 특징선의 중심과 양쪽 경계를 보존하고 표본 예산 내에서 구간 분산
-        for feature, line in prepared:
-            coordinates = [point[axis] for point in line]
+        for feature in prepared:
+            coordinates = [point[axis] for point in feature.line]
+            half = feature.half_width / feature.metric[axis]
+            if "widthMeters" in feature.feature:
+                step = max(1, len(coordinates)//6)
+                values.update(value + offset for value in coordinates[::step] for offset in (-half, 0, half))
             middle = (min(coordinates) + max(coordinates)) / 2
-            half = feature["width"] / 2
             values.update((middle - half, middle, middle + half))
             values.update((coordinates[0], coordinates[-1]))
         return values
@@ -231,11 +338,20 @@ def surfaced(grid, features, relief=None):
     tolerance = max(1e-5, scale * 0.001)
     vertical = seeds(1, height)
     horizontal = seeds(0, width)
-    u_values = adaptive_parameters(horizontal, lambda u: [sample(u, v)[0] for v in sorted(vertical)], tolerance, 64)
-    v_values = adaptive_parameters(vertical, lambda v: [sample(u, v)[0] for u in u_values], tolerance, 64)
+    u_values = adaptive_parameters(horizontal, lambda u: [sample(u, v)[0] for v in sorted(vertical)], tolerance, 96)
+    v_values = adaptive_parameters(vertical, lambda v: [sample(u, v)[0] for u in u_values], tolerance, 96)
     samples = [sample(u, v) for v in v_values for u in u_values]
     if relief is not None and features:
         relief.extend(max(column, key=abs) for column in zip(*(shifts for _, shifts in samples)))
+    if measurements is not None:
+        for item_index in range(len(features)):
+            amounts = [shifts[item_index] for _, shifts in samples]
+            measurements.append({"affectedVertices": sum(abs(a) > 1e-8 for a in amounts),
+                                 "measuredProjectedWidth": measured_width(prepared[item_index], u_values, v_values, amounts),
+                                 "boundaryDisplacement": max(
+                                     abs(amounts[j * len(u_values) + i])
+                                     for j in range(len(v_values)) for i in range(len(u_values))
+                                     if i in (0, len(u_values)-1) or j in (0, len(v_values)-1))})
     row = len(u_values)
     faces = [(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i)
              for j in range(len(v_values) - 1) for i in range(row - 1)]

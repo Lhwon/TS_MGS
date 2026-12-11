@@ -5,6 +5,8 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+from surface_edit import bevel_edges, form_grid_surface, form_surface
+
 
 def signature(obj):
     """면적과 체적 등 메시 연산의 전후 수치 계산."""
@@ -281,11 +283,19 @@ def align_objects(alignments, objects):
     return trace
 
 
-def apply(obj, item, objects):
+def apply(obj, item, objects, surface=None):
     """표면 수정자 또는 결정적 기하 연산을 실행하고 변화 측정."""
     kind = item["type"]
     before = signature(obj)
-    if kind == "deform":
+    evidence = {}
+    if kind == "edgeBevel":
+        evidence = bevel_edges(obj, item)
+    elif kind == "surfaceForm" and surface is not None:
+        features = surface["features"]
+        surface["features"], evidence = form_grid_surface(obj, item, surface["grid"], features, surface["linear"])
+    elif kind == "surfaceForm":
+        evidence = form_surface(obj, item)
+    elif kind == "deform":
         deform(obj,item)
     elif kind == "radialArray":
         radial_array(obj,item)
@@ -336,6 +346,6 @@ def apply(obj, item, objects):
         if kind == "bevel":
             return {"object": obj.name, "operation": kind, "ineffective": True, "before": before, "after": after}
         raise ValueError(f"{obj.name}: {kind} did not change the mesh")
-    return {"object":obj.name, "operation":item.get("method",kind), "before":before,"after":after,
+    return {"object":obj.name, "operation":item.get("method",kind), "before":before,"after":after, **evidence,
             **({"booleanMode": item["operation"]} if kind == "boolean" else {}),
             **({"thickness": after["volume"] / before["area"]} if kind == "solidify" and before["area"] else {})}

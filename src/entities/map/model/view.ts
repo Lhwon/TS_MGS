@@ -69,6 +69,15 @@ export interface Layers {
   virtualLabels: boolean
   rulers: boolean
 }
+/** 이미지 좌표 초안의 지도 폭에 맞춘 편집 기호 표시 배율 */
+export const mapDraftSymbolScale = (map?: MapDocument): number => {
+  if (map?.units !== 'px') return 1
+  const drawing = map.drawing
+  const width = drawing?.width ?? 1500
+  const height = drawing?.height ?? 1500
+  return Math.max(0.005, Math.max(width, height) * (drawing?.workingScale ?? 1) / 15000)
+}
+
 export const DEFAULT_LAYERS: Layers = {
   pathDistances: false,
   pathRadii: false,

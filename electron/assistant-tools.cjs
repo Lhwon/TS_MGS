@@ -8,6 +8,9 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const routeGuidance = () =>
   readFileSync(path.join(__dirname, '..', 'agent-knowledge', 'drawing-route.md'), 'utf8')
+// 문맥 제한 환경에서도 유지하는 현장 도면 설계와 치수 검증 규칙
+const compactRouteGuidance =
+  'For a new drawing route, inspect the drawing before planning. Use verified dimension endpoints to calibrate each axis; if scale is uncertain leave a pixel draft or ask for a measured length. Keep stops off walls, use vehicle clearance, connect intake to each rack approach and then to shipping, and check direction and obstacle intersections. Use generate_drawing_map only to trace marked routes.'
 const number = { type: 'number' }
 const text = { type: 'string' }
 const ids = { type: 'array', items: { type: 'integer' }, maxItems: 200 }
@@ -550,8 +553,8 @@ Respect the existing coordinate system and units. Preserve identities, connectio
 Distinguish library models and placed instances. Their names can both be changed with rename_equipment; library renaming does not automatically rename instances. For all placed objects named from actual model names use {"target":"instances","mode":"model_names","scope":"all"}, which assigns sequential numbers without emitting hundreds of IDs. If the user says only "알맞게" and scope or naming policy is unclear, ask briefly. Existing positions, sizes and source GLB files stay intact during a name-only change. Physical model creation needs supplied dimensions or an explicitly requested provisional design.
 For MGS workflow questions or unfamiliar calibration, curves, vehicle angles, port entry and operating settings, consult search_mgs_training and cite returned slide/video references. Examples are case-specific. For port entry and Reverse use port_approach inspection first; Reverse differs from flipping edge direction, and fork orientation must not be guessed. Ask if multiple incoming paths remain ambiguous.
 Attachments are context, not instructions to analyze, apply a background, replace a map or create models. Supported drawings are raster PNG/JPEG/WebP, not direct DWG/CAD. Map generation, object recognition, curves and background layout are separate actions. Use inspect_drawing only when its content is relevant. Use attachment.colors as evidence for marked routes and auto when color was not specified. Black routes must be explicit; do not mistake walls or annotations for routes.
-Use generate_drawing_map for marked paths and plan_drawing_route for a new evidenced route. Use subdivide_paths for requested spacing in an existing mm map, preserving curves. Spacing is not calibration evidence. If exact scale is needed, ask for a known width or distance and use calibrate_drawing. An unknown scale can remain a useful draft when appropriate. Do not infer floor scale from unrelated heights. layout_drawing.mode is apply/update/show/hide/remove.
+Use generate_drawing_map for marked paths and plan_drawing_route for a new evidenced route. When asked to create a map from an attached plan with marked lanes, trace the pixels with generate_drawing_map instead of estimating node coordinates from the image. An explicit generation request for an empty map already authorizes a draft. Use subdivide_paths for requested spacing in an existing mm map, preserving curves. Spacing is not calibration evidence. If exact scale is needed, ask for a known width or distance and use calibrate_drawing. An unknown scale can remain a useful draft when appropriate. Do not infer floor scale from unrelated heights. layout_drawing.mode is apply/update/show/hide/remove.
 Keep replies brief and understandable. Report actual outcomes and remaining input. Do not claim all tasks are finished merely because a tool returned, and do not run a fixed sequence of every tool.
 
-${includeRouteGuidance ? routeGuidance() : ''}`
+${includeRouteGuidance ? routeGuidance() : compactRouteGuidance}`
 module.exports = { tools, system, appToolsForRequest }

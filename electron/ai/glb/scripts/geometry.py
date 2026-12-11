@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector
 from curves import adaptive_parameters, interpolate, profile_points, revolved, ring_faces, surfaced, swept
 
 
-def mesh_object(name, points, faces, weld=False, smooth=False):
+def mesh_object(name, points, faces, weld=False, smooth=False, recalc=True):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points, [], faces)
     mesh.update()
@@ -19,7 +19,8 @@ def mesh_object(name, points, faces, weld=False, smooth=False):
     if smooth:
         for face in editable.faces:
             face.smooth = len(face.verts) == 4
-    bmesh.ops.recalc_face_normals(editable, faces=list(editable.faces))
+    if recalc:
+        bmesh.ops.recalc_face_normals(editable, faces=list(editable.faces))
     editable.to_mesh(mesh)
     editable.free()
     obj = bpy.data.objects.new(name, mesh)
@@ -179,7 +180,7 @@ def skinned(item):
     return obj
 
 
-def create_object(item):
+def create_object(item, measurements=None):
     kind = item["type"]
     if kind == "group":
         obj = bpy.data.objects.new(item["id"], None)
@@ -200,7 +201,9 @@ def create_object(item):
         return mesh_object(item["id"], *revolved(item["profile"],item.get("angle",360)), weld=True, smooth=True)
     if kind == "surface":
         relief = []
-        obj = mesh_object(item["id"], *surfaced(item["grid"], item.get("features", []), relief), smooth=True)
+        linear = item.get("interpolation") == "linear"
+        obj = mesh_object(item["id"], *surfaced(item["grid"], item.get("features", []), relief, linear, measurements),
+                          smooth=not linear, recalc=False)
         if relief:
             obj["surface_relief"] = relief
         return obj

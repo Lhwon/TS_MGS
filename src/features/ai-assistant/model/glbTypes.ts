@@ -32,6 +32,16 @@ export type GlbVisual = {
     shapeScore?: number
     edgeError?: number
     boundaryMatch?: number
+    widthHeightDelta?: number
+    symmetryDelta?: number | null
+    alignmentConfidence?: 'low' | 'moderate'
+    regions?: {
+      region: [number, number, number, number]
+      missingSilhouette: number
+      excessSilhouette: number
+      localEdgeMismatch: number
+      candidate: 'missingBulge' | 'missingConcavity' | 'boundary'
+    }[]
   }[]
 }
 export const MAX_GLB_REFERENCE_IMAGES = 8
@@ -48,6 +58,7 @@ export interface GlbTurn {
   image?: string
   images?: readonly GlbReferenceImage[]
   previous?: string
+  drafts?: readonly string[]
   context?: string
   regenerate?: boolean
 }
@@ -55,6 +66,7 @@ export interface GlbTurn {
 export interface GlbResult {
   id: string
   previous?: string
+  specificationId?: string
   name: string
   fileName: string
   description: string

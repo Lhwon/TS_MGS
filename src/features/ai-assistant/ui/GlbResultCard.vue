@@ -5,7 +5,6 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
 import {
   mdiImageMultipleOutline,
   mdiCubeScan,
@@ -17,7 +16,7 @@ import {
 
 import type { GlbResult } from '@/features/ai-assistant/model/glbTypes.ts'
 
-const props = defineProps<{ result: GlbResult; busy: boolean; canApply: boolean }>()
+defineProps<{ result: GlbResult; busy: boolean; canApply: boolean }>()
 const emit = defineEmits<{
   preview: []
   compare: []
@@ -25,7 +24,6 @@ const emit = defineEmits<{
   regenerate: []
   apply: [place: boolean]
 }>()
-const approval = ref(false)
 const visualLabels = {
   passed: '외형 유사성 양호',
   fair: '외형 유사성 보통',
@@ -33,13 +31,6 @@ const visualLabels = {
   failed: '외형 유사성 낮음',
   unavailable: '시각 검증 미수행',
 }
-const confirmation = computed(() => props.result.visual && props.result.visual.status !== 'passed')
-watch(
-  () => props.result.id,
-  () => {
-    approval.value = false
-  },
-)
 
 const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
 </script>
@@ -52,7 +43,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
     <div class="d-flex align-center justify-space-between ga-2">
       <strong
         class="text-body-2 text-truncate"
-        :title="result.name"
+        :title="`${result.name} · ${result.id}`"
       >
         {{ result.name }}
       </strong>
@@ -83,7 +74,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
       v-if="result.visual"
       variant="tonal"
       density="compact"
-      :type="confirmation ? 'warning' : 'info'"
+      :type="result.visual.status === 'passed' ? 'info' : 'warning'"
     >
       {{ visualLabels[result.visual.status] }}
       <span v-if="result.visual.shapeScore !== undefined">
@@ -100,13 +91,6 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
       </span>
       <div class="text-caption">{{ result.visual.detail }}</div>
     </v-alert>
-    <v-checkbox
-      v-if="confirmation"
-      v-model="approval"
-      label="시각 품질 경고를 확인하고 사용"
-      density="compact"
-      hide-details
-    />
     <div
       v-if="result.warnings.length"
       class="text-warning text-caption"
@@ -178,7 +162,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
         aria-label="에셋 등록"
         size="small"
         variant="text"
-        :disabled="busy || !canApply || (confirmation && !approval)"
+        :disabled="busy || !canApply"
         @click="emit('apply', false)"
       />
       <v-btn
@@ -187,7 +171,7 @@ const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
         aria-label="등록 후 맵 중앙에 배치"
         size="small"
         variant="text"
-        :disabled="busy || !canApply || (confirmation && !approval)"
+        :disabled="busy || !canApply"
         @click="emit('apply', true)"
       />
     </div>

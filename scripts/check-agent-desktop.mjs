@@ -31,8 +31,25 @@ try {
   await writeFile(
     main,
     `const {app,BrowserWindow,ipcMain}=require('electron');
-let count=0;global.payloads=[];ipcMain.handle('ai:status',()=>({ready:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
-ipcMain.handle('ai:propose',(_event,payload)=>{global.payloads.push(payload);count++;return {role:'assistant',content:payload.prompt.startsWith('layout turn ')?${JSON.stringify(longReply)}:'desktop reply '+count}});
+let count=0;global.payloads=[];global.glbPayloads=[];ipcMain.handle('ai:status',()=>({ready:true,glbAvailable:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
+ipcMain.handle('ai:glb-turn',(_event,payload)=>{
+  global.glbPayloads.push(payload);
+  if(!payload.prompt.includes('GLB로 만들어')) throw Error('테스트에서 맵 요청이 GLB 분기로 전달됨');
+  return {id:payload.id,name:'산업용 작업대',fileName:'test.glb',description:'테스트',assumptions:[],warnings:[],dimensions:{width:1,depth:1,height:1},bytes:100,objects:1,polygons:12};
+});
+ipcMain.handle('ai:propose',(_event,payload)=>{
+  global.payloads.push(payload);
+  count++;
+  if(payload.prompt.includes('노드 두 개와 경로를 만들어')) {
+    if(payload.history.at(-1).role==='tool') return {role:'assistant',content:'테스트 맵 생성 완료'};
+    return {role:'assistant',content:'',tool_calls:[{function:{name:'edit_map',arguments:{operations:[
+      {entity:'node',operation:'create',id:'91001',value:{x:100,y:100}},
+      {entity:'node',operation:'create',id:'91002',value:{x:1100,y:100}},
+      {entity:'edge',operation:'create',value:{from:91001,to:91002}},
+    ]}}}]};
+  }
+  return {role:'assistant',content:payload.prompt.startsWith('layout turn ')?${JSON.stringify(longReply)}:'desktop reply '+count};
+});
 ipcMain.handle('ai:ollama-settings',()=>({address:'http://127.0.0.1:11434',defaultAddress:'http://127.0.0.1:11434'}));
 app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
   )
@@ -154,6 +171,96 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     )
   }
   console.log('Desktop IPC: chat history, nested tool data and long conversation layout OK')
+
+  // GLB 참조 사진은 맵 첨부로 연결되지 않으며 이후 맵 생성은 GLB 분기를 생략
+  await page.locator('input[type=file][multiple]').setInputFiles({
+    name: 'asset-photo.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  })
+  await page.getByTestId('drawing-attachment').waitFor()
+  await page.getByTestId('ai-prompt').fill('맵에 사용할 산업용 작업대를 GLB로 만들어 줘.')
+  await page.getByTestId('ai-send').click()
+  await page.getByText('GLB 모델을 생성했습니다.', { exact: true }).waitFor()
+  await page.getByTestId('ai-prompt').fill('현재 맵에 노드 두 개와 경로를 만들어 줘.')
+  await page.getByTestId('ai-send').click()
+  await page.getByText('테스트 맵 생성 완료', { exact: true }).waitFor()
+  const routing = await app.evaluate(() => ({
+    glb: global.glbPayloads,
+    map: global.payloads.filter(({ prompt }) => prompt.includes('노드 두 개와 경로를 만들어')),
+  }))
+  assert.equal(routing.glb.length, 1)
+  assert.equal(routing.glb[0].images[0].name, 'asset-photo.png')
+  assert.equal(routing.map.length, 2)
+  const beforeMap = JSON.parse(routing.map[0].context)
+  const afterMap = JSON.parse(routing.map[1].context)
+  assert.equal(beforeMap.attachment, null)
+  assert.equal(afterMap.map.nodes, beforeMap.map.nodes + 2)
+  assert.equal(afterMap.map.edges, beforeMap.map.edges + 1)
+  assert.equal(await page.getByTestId('ai-error').count(), 0)
+  console.log('Desktop IPC: map generation without GLB routing and isolated GLB photos OK')
+
+  // 원본 픽셀로 표시된 교차로를 추출하고 추론 서버 호출 없이 편집 맵으로 반영
+  const markedImage = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    const { emptyDocument } = await import('/src/entities/map/model/map.ts')
+    const editor = useEditor()
+    editor.load(JSON.stringify(emptyDocument()), 'blank.json')
+    const canvas = document.createElement('canvas')
+    canvas.width = 320
+    canvas.height = 200
+    const context = canvas.getContext('2d')
+    context.fillStyle = 'white'
+    context.fillRect(0, 0, 320, 200)
+    context.fillStyle = '#00e800'
+    context.fillRect(20, 93, 280, 14)
+    context.fillRect(153, 20, 14, 160)
+    return canvas.toDataURL().split(',')[1]
+  })
+  await page.getByTestId('drawing-file').setInputFiles({
+    name: 'marked-map.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(markedImage, 'base64'),
+  })
+  await page.getByTestId('drawing-attachment').waitFor()
+  await page.getByTestId('ai-prompt').fill('맵 생성해줘')
+  await page.getByTestId('ai-send').click()
+  await page
+    .getByTestId('ai-answer')
+    .last()
+    .getByText(/도면 경로 생성 완료/)
+    .waitFor()
+  const draft = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    const { mapDrawingBackdrop, pickMgsNode } =
+      await import('/src/entities/map/model/interaction.ts')
+    const { mapDraftSymbolScale } = await import('/src/entities/map/model/view.ts')
+    const map = useEditor().document
+    const { width, height } = mapDrawingBackdrop(map)
+    return {
+      color: map.drawing.routeColor,
+      units: map.units,
+      edges: map.edges.length,
+      background: [width, height],
+      symbolScale: mapDraftSymbolScale(map),
+      backgroundPick: pickMgsNode(map.nodes, { x: 0, y: 0 }, 'left', 1, map.units).node,
+    }
+  })
+  assert.equal(draft.color, 'green')
+  assert.equal(draft.units, 'px')
+  assert.ok(draft.edges >= 4)
+  assert.deepEqual(draft.background, [320, 200])
+  assert.ok(draft.symbolScale < 1)
+  assert.equal(draft.backgroundPick, undefined)
+  assert.equal(
+    await app.evaluate(() => global.payloads.some(({ prompt }) => prompt === '맵 생성해줘')),
+    false,
+  )
+  assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
+  console.log('Desktop IPC: marked map traced in image coordinates without LLM calls')
 } finally {
   if (app) await app.close()
   await server.close()

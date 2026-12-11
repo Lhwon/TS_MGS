@@ -4,8 +4,9 @@
   ● 작성자: 이희원
   ● 작성일자: 2026-11-16
  */
-import { emptyDocument, parseDocument } from '@/entities/map/model/map.ts'
-import type { MapDocument } from '@/entities/map/model/map.ts'
+import { emptyDocument, parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
+import { createMapPort } from '@/entities/map/model/editing.ts'
+import { mapDraftSymbolScale } from '@/entities/map/model/view.ts'
 import type {
   DrawingAttachment,
   DrawingGraph,
@@ -208,6 +209,29 @@ export const buildDrawingMap = (
   return parseDocument(JSON.stringify(map))
 }
 /**
+ * 포트 좌표가 지정되지 않은 새 도면 초안의 주행선 끝점에만 임시 포트 연결
+ * @param map 편집기에 반영하기 전의 도면 초안
+ */
+export const addTerminalPorts = (map: MapDocument) => {
+  if (!map.drawing || map.ports.length) return
+
+  // 주행 방향과 무관하게 하나의 경로만 연결된 끝점 판정
+  const degree = new Map<number, number>()
+  for (const { from, to } of map.edges) {
+    degree.set(from, (degree.get(from) ?? 0) + 1)
+    degree.set(to, (degree.get(to) ?? 0) + 1)
+  }
+
+  // 축척 미확정 도면은 이미지 크기에 맞춰 기호 크기 결정
+  const size = Math.round(1000 * mapDraftSymbolScale(map))
+  for (const { id, x, y } of map.nodes) {
+    if (degree.get(id) !== 1) continue
+    const portId = `P${map.ports.length + 1}`
+    map.ports.push(createMapPort(portId, { nodeId: id, x, y, width: size, height: size, floor: 1 }))
+  }
+}
+
+/**
  * 선택한 두 기준 노드의 실제 거리로 수동 편집을 포함한 전체 도면 맵의 축척 적용
  * @param input 원본 도면 맵
  * @param ids 기준 노드 두 개
@@ -231,7 +255,20 @@ export const calibrateDrawingMap = (
   if (!a || !b) throw new Error('기준 노드를 찾지 못했습니다.')
   const distance = Math.hypot(a.x - b.x, a.y - b.y)
   if (distance <= 0) throw new Error('기준 노드의 좌표가 같습니다.')
-  const factor = distanceMm / distance
+  return scaleDrawingMap(input, (input.drawing.scaleMmPerPixel ?? input.drawing.workingScale ?? 1) * distanceMm / distance)
+}
+
+/**
+ * 원본 이미지 전체 기준의 축척을 기존 도면 좌표와 참조에 적용
+ * @param input 현재 도면 맵
+ * @param scale 원본 픽셀당 밀리미터
+ * @returns 기존 객체 식별자를 보존한 밀리미터 좌표 맵
+ * @throws 도면이 없거나 축척이 허용 범위를 벗어난 경우
+ */
+export const scaleDrawingMap = (input: MapDocument, scale: number): MapDocument => {
+  if (!input.drawing || !Number.isFinite(scale) || scale <= 0 || scale > 100000)
+    throw new Error('도면 축척을 확인하세요.')
+  const factor = scale / (input.drawing.scaleMmPerPixel ?? input.drawing.workingScale ?? 1)
   const map = structuredClone(input)
   for (const node of map.nodes) {
     node.x = Math.round(node.x * factor)
@@ -282,8 +319,7 @@ export const calibrateDrawingMap = (
     map.drawing.frame.y *= factor
   }
   map.units = 'mm'
-  map.drawing!.scaleMmPerPixel =
-    (input.drawing.scaleMmPerPixel ?? input.drawing.workingScale ?? 1) * factor
+  map.drawing!.scaleMmPerPixel = scale
   return parseDocument(JSON.stringify(map))
 }
 

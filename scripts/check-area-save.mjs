@@ -14,8 +14,8 @@ const require = createRequire(import.meta.url),
   {
     chromium,
   } = require('./playwright.cjs')
-const { saveMapVersion } = require('../electron/save-map.cjs'),
-  { readMapFile } = require('../electron/map-files.cjs')
+const { saveMapVersion } = require('../dist-electron/save-map.cjs'),
+  { readMapFile } = require('../dist-electron/map-files.cjs')
 const root = path.resolve(import.meta.dirname, '..'),
   temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-area-')),
   directory = path.join(temporary, 'MAP')

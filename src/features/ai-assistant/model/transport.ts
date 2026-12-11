@@ -4,22 +4,11 @@
   ● 작성자: 이희원
   ● 작성일자: 2026-11-17
  */
+import type { AssistantStatus } from '@/shared/desktop/assistant.d.ts'
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
 import type { DrawingVision } from '@/entities/map/model/map.ts'
 
-export interface AssistantModel {
-  name: string
-  size: number
-  parameterSize: string
-  quantization: string
-}
-export interface AssistantStatus {
-  glbAvailable?: boolean
-  ready: boolean
-  defaultModel: string
-  models: AssistantModel[]
-}
-
+export type { AssistantModel, AssistantStatus } from '@/shared/desktop/assistant.d.ts'
 /**
  * 개발 서버의 동일 출처 AI 경로를 호출하는 JSON 요청
  * @param path 상태 또는 작업 제안 경로

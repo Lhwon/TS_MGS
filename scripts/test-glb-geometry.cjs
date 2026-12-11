@@ -3,20 +3,20 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { discover, runBlender } = require('../electron/ai/glb/blender.cjs')
-const { validateSpecification } = require('../electron/ai/glb/specification.cjs')
+const { discover, runBlender } = require('../dist-electron/ai/glb/blender.cjs')
+const { validateSpecification } = require('../dist-electron/ai/glb/specification.cjs')
 const {
   assertFormedGeometry,
   compileSinglePanel,
   modelingEngine,
   selectModelingFamily,
-} = require('../electron/ai/glb/modeling.cjs')
+} = require('../dist-electron/ai/glb/modeling.cjs')
 const {
   detachedParts,
   partGeometryIssues,
   requestedGeometryIssues,
   verifyGlb,
-} = require('../electron/ai/glb/validation.cjs')
+} = require('../dist-electron/ai/glb/validation.cjs')
 
 const bend = (amount, range) => ({
   type: 'deform',

@@ -9,7 +9,8 @@ import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { assistantContext, validateProposal, inspectMap } from '@/features/ai-assistant/model/proposal.ts'
 import { analyzeDrawing } from '@/features/ai-assistant/model/transport.ts'
-import { extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion, rankedDrawingColors } from '@/features/drawing-import/model/drawing.ts'
+import type { DrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
+import { addTerminalPorts, scaleDrawingMap, extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion, rankedDrawingColors } from '@/features/drawing-import/model/drawing.ts'
 import { alignDrawingToLayout } from '@/features/drawing-import/model/layout.ts'
 import { recognizeDrawing, visionDrawingGraph } from '@/features/drawing-import/model/recognition.ts'
 import { applyDrawingObjects, drawingObjectBounds, drawingObjectPixelBox, patchDrawingObjects, roundDrawingPaths, validateDrawingMap, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
@@ -23,6 +24,7 @@ export const executeDrawingTool = async (
   request: AbortController,
   drawing: DrawingAttachment | undefined,
   options: {
+    trace?: DrawingRequest
     internal: (value: boolean) => void
     generated: () => void
     progress: (message: string) => void
@@ -94,6 +96,65 @@ export const executeDrawingTool = async (
   }
   if (plan.action === 'generate_drawing_map') {
     if (!drawing) throw new Error('맵을 생성할 도면 이미지를 첨부하세요.')
+    // 단일 축척으로 두 치수를 동시에 만족하는지 편집 전에 검증
+    const trace = options.trace
+    const sameDrawing = map.drawing?.id === drawing.id
+    let scale = sameDrawing ? (map.drawing?.scaleMmPerPixel ?? null) : null
+    if (trace?.widthMm !== undefined && trace.heightMm !== undefined) {
+      scale = trace.widthMm / drawing.width
+      if (!Number.isFinite(scale) || scale <= 0 || scale > 100000 || trace.heightMm <= 0)
+        throw new Error('도면 가로와 세로 치수를 확인해 주세요.')
+      if (Math.abs(drawing.height * scale - trace.heightMm) > 0.5)
+        throw new Error(
+          `원본 도면(${drawing.width} × ${drawing.height} px)과 입력 치수의 비율이 다릅니다. 가로 기준 세로는 ${Math.round(drawing.height * scale).toLocaleString('ko-KR')} mm입니다. 도면 전체 치수를 확인해 주세요.`,
+        )
+    }
+
+    /** 편집기에 실제 반영한 도면의 검증 결과와 객체 수 반환 */
+    const finish = (details = '') => {
+      options.generated()
+      const current = editor.document
+      options.findings.value = validateDrawingMap(
+        current,
+        drawing,
+        drawingSettings.value.vehicleWidth,
+        drawingSettings.value.clearance,
+      )
+
+      const factor = current.drawing?.scaleMmPerPixel
+      const size = factor
+        ? `도면 전체 ${Math.round(drawing.width * factor).toLocaleString('ko-KR')} × ${Math.round(drawing.height * factor).toLocaleString('ko-KR')} mm`
+        : '실제 비율 미확정 초안'
+      const ports = !trace?.ports
+        ? ''
+        : current.ports.length
+          ? '\n경로 끝점에 임시 포트를 연결했습니다. 실제 입출고 위치를 확인해 주세요.'
+          : '\n연결 경로가 하나인 끝점이 없어 포트를 만들지 못했습니다. 연결할 노드를 지정해 주세요.'
+      const result = `도면 경로 생성 완료 · 노드 ${current.nodes.length}개 · 경로 ${current.edges.length}개 · 포트 ${current.ports.length}개 · ${size}${details}${ports}`
+      updateMessage(replyId, result, 'applied')
+      editor.message = `도면 맵 생성 완료 · 노드 ${current.nodes.length}개 · ${current.units} 좌표`
+      return { message: lastMessage, saved: false }
+    }
+
+    // 같은 대화에서 방금 만든 초안은 중심선을 다시 추출하지 않고 변경분만 단일 이력으로 반영
+    if (trace && sameDrawing) {
+      const newScale = scale !== map.drawing?.scaleMmPerPixel ? scale : null
+      const addPorts = trace.ports && !map.ports.length
+      if (newScale === null && !addPorts) return finish()
+      const updated = newScale === null ? structuredClone(map) : scaleDrawingMap(map, newScale)
+      if (addPorts) addTerminalPorts(updated)
+      request.signal.throwIfAborted()
+      if (newScale !== null || updated.ports.length !== map.ports.length) {
+        options.internal(true)
+        try {
+          editor.applyComputedMap(updated)
+        } finally {
+          options.internal(false)
+        }
+      }
+      return finish()
+    }
+
     const requestedColor =
       plan.drawingColor && plan.drawingColor !== 'auto' ? plan.drawingColor : 'auto'
 
@@ -147,11 +208,10 @@ export const executeDrawingTool = async (
     if (!graph.edges.length)
       throw new Error('도면에서 연결된 주행선을 찾지 못했습니다.')
 
-    const scale = map.drawing?.id === drawing.id ? map.drawing.scaleMmPerPixel : null
-
     let generated = buildDrawingMap(drawing, graph, scale)
     if (map.layout?.id === drawing.id) generated = alignDrawingToLayout(generated, map.layout)
     generated.drawing!.routeColor = color
+    if (trace?.ports) addTerminalPorts(generated)
 
     if (args.includeObjects === true && detected.length && (!plan.region || plan.region === 'all'))
       generated = applyDrawingObjects(generated, detected)
@@ -212,20 +272,9 @@ export const executeDrawingTool = async (
       options.internal(false)
     }
 
-    options.generated()
-
-    options.findings.value = validateDrawingMap(
-      editor.document,
-      drawing,
-      drawingSettings.value.vehicleWidth,
-      drawingSettings.value.clearance,
+    return finish(
+      ` · 인식 ${detected.length}개 · 곡선 ${rounded}곳${warnings.length ? '\n' + warnings.join('\n') : ''}`,
     )
-
-    const result = `도면 경로 생성 완료 · 노드 ${editor.document.nodes.length}개 · 경로 ${editor.document.edges.length}개 · 포트 ${editor.document.ports.length}개 · 인식 ${detected.length}개 · 곡선 ${rounded}곳 · 실제 비율 ${editor.document.units === 'mm' ? '적용' : '미확정 초안'}${warnings.length ? '\n' + warnings.join('\n') : ''}`
-    updateMessage(replyId, result, 'applied')
-
-    editor.message = `도면 맵 생성 완료 · 노드 ${editor.document.nodes.length}개 · ${editor.document.units} 좌표`
-    return { message: lastMessage, saved: false }
   }
 
   if (

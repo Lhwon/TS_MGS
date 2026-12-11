@@ -45,9 +45,9 @@ const commands = [
   },
   {
     id: 'open-folder',
-    label: '프로젝트 폴더',
+    label: '프로젝트 선택',
     icon: 'layers',
-    title: 'RCS 또는 MAP 폴더의 최신 지도를 엽니다 (데스크톱 전용)',
+    title: '프로젝트와 RCS를 선택하거나 새로 만듭니다 (데스크톱 전용)',
     action: () => emit('folder'),
   },
 ] as const

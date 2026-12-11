@@ -1,7 +1,7 @@
 /** CAD 레코드 경계와 큰 프록시 데이터 처리의 회귀 검증 */
 const assert = require('node:assert/strict')
 const { Readable } = require('node:stream')
-const { summarizeCad } = require('../electron/cad-drawing.cjs')
+const { summarizeCad } = require('../dist-electron/cad-drawing.cjs')
 
 const drawing =
   '{"HEADER":{"INSUNITS":4,"EXTMIN":[0,0,0],"EXTMAX":[12,34,0]},"OBJECTS":[' +

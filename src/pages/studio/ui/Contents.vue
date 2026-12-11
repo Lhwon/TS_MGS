@@ -26,6 +26,7 @@ import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { useEditor, type Tool } from '@/features/map-editor/model/editor.ts'
 import { toggleCurveOption, togglePortMode } from '@/features/map-editor/model/editorTools.ts'
 import { useMapFiles, type NativeSaveOptions } from '@/features/map-editor/model/useMapFiles.ts'
+import MapProjectDialog from '@/features/map-editor/ui/MapProjectDialog.vue'
 import MapSaveDialog from '@/features/map-editor/ui/MapSaveDialog.vue'
 import { defineAppCommand, registerAppCommands, type AppCommand } from '@/shared/lib/input/commands.ts'
 import AiAssistant from '@/widgets/ai-assistant/ui/AiAssistant.vue'
@@ -784,6 +785,14 @@ onBeforeUnmount(() => {
     v-model="objectOpen"
     :initial-category="editor.objectEditor ?? 'ports'"
     :target="editor.objectEditorTarget"
+  />
+
+  <!-- 앱 시작과 프로젝트 전환에 공통으로 사용하는 현장 선택 창 -->
+  <MapProjectDialog
+    v-if="files.projectOpen.value"
+    v-model="files.projectOpen.value"
+    :busy="files.busy.value"
+    :choose="files.chooseProject"
   />
 
   <!-- 지도 파일 저장 옵션 창 -->

@@ -51,6 +51,8 @@ try {
   }, output)
   const page = await app.firstWindow({ timeout: 25000 })
   page.setDefaultTimeout(25000)
+  await page.getByTestId('map-project-recent').click()
+  await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
   await page.getByTestId('open-ai').click()
   const model = process.env.TS_MGS_TEST_LLM
   if (model) {

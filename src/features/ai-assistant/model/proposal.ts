@@ -7,23 +7,11 @@
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import type { FacilityDocument } from '@bem/map3d'
 
-export interface AssistantHistory {
-  role: 'user' | 'assistant' | 'tool'
-  tool_name?: string
-  tool_calls?: AssistantToolCall[]
-  content: string
-}
-
-export interface AssistantToolCall {
-  type?: string
-  function: { name: string; arguments: Record<string, unknown> }
-}
-export interface AssistantTurn {
-  role: 'assistant'
-  content: string
-  tool_calls?: AssistantToolCall[]
-}
-
+export type {
+  AssistantHistory,
+  AssistantToolCall,
+  AssistantTurn,
+} from '@/shared/desktop/assistant.d.ts'
 export interface AssistantProposal {
   action:
     | 'message'

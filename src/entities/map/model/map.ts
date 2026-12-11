@@ -5,26 +5,14 @@
   ● 작성일자: 2026-11-18
  */
 import { validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
-import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
+import {
+  PORT_SETTINGS,
+  PORT_RESERVATIONS,
+  PORT_TAIL_FLAGS,
+} from '@/entities/map/model/portSettings.ts'
 import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'
-export interface DrawingVision {
-  routeColor: string
-  summary: string
-  uncertainty: string
-  references?: { axis: 'x' | 'y'; start: number; end: number; cross: number; mm: number }[]
-  doors?: { label: string; x: number; y: number }[]
-  objects?: {
-    kind: 'rack' | 'shelf' | 'conveyor' | 'equipment' | 'port' | 'obstacle' | 'text'
-    label: string
-    x: number
-    y: number
-    width: number
-    height: number
-    rotation: number
-    confidence: number
-  }[]
-  routes?: { points: { x: number; y: number }[]; confidence: number }[]
-}
+
+export type { DrawingVision } from '@/shared/desktop/assistant.d.ts'
 export interface DrawingObject {
   id: string
   kind: 'rack' | 'shelf' | 'conveyor' | 'equipment' | 'port' | 'obstacle' | 'text'
@@ -40,6 +28,7 @@ export interface DrawingObject {
   portId?: string
   locked?: boolean
 }
+
 export interface MapNode {
   id: number
   x: number
@@ -64,6 +53,7 @@ export interface MapNode {
   safetyDistance?: number
   safetyViewDistance?: number
 }
+
 export interface MapEdge {
   bays?: number[]
   id: string
@@ -79,6 +69,7 @@ export interface MapEdge {
   controls?: { forward?: Record<string, number>; backward?: Record<string, number> }
   realConnection?: number
 }
+
 export interface MapPort {
   uid?: number
   reservations?: Partial<Record<(typeof PORT_RESERVATIONS)[number]['key'], number[]>>
@@ -100,6 +91,7 @@ export interface MapPort {
   namePosition?: number
   nameDirection?: number
 }
+
 export interface MapPortGroup {
   nodeId?: number
   nodeX?: number
@@ -121,6 +113,7 @@ export interface MapPortGroup {
   nameAlign?: number
   portIds: string[]
 }
+
 export interface MapShape {
   id: number
   description: string

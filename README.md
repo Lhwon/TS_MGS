@@ -203,7 +203,9 @@ TS_MGS/
 │   ├── features/     # 사용자 기능 및 편집 워크플로
 │   ├── entities/     # 지도·도메인 모델 및 관련 로직
 │   └── shared/       # 공통 UI, 유틸리티, 인프라
-├── electron/         # Electron 메인·preload·파일 입출력
+├── electron/         # Electron 메인·preload 및 파일 입출력
+│   ├── ipc/          # 창과 프레임 검증 및 기능별 요청 등록
+│   └── ai/           # Ollama 통신, 대화, 도면, GLB 처리
 ├── packages/
 │   └── map3d/        # 공유 3D 데이터 계약·검증·설비 생성
 └── scripts/          # 개발 실행·검증·이관 테스트
@@ -222,6 +224,12 @@ TS_MGS/
 
 ## 🧪 검증 및 품질 관리
 
+### Electron 개발
+
+Electron 소스는 `.cts`로 작성합니다. `tsconfig.electron.json`은 소스를 검사해 `dist-electron/`에 CommonJS 실행 파일(`.cjs`)을 생성합니다. `npm run dev`, `npm run dev:web`, `npm start`, `npm run build`는 시작 전에 컴파일합니다. Electron 코드를 수정한 뒤에는 개발 서버를 다시 시작합니다. 개별 검증 스크립트를 직접 실행할 때는 먼저 `npm run build:electron`을 실행합니다.
+
+화면과 Preload, 메인 프로세스가 공유하는 타입은 `src/shared/desktop/`에 있습니다. 채널을 추가할 때 `bridge.d.ts`의 요청 또는 알림 계약과 `electron/preload.cts`의 공개 메서드, `electron/ipc/`의 담당 핸들러를 함께 갱신합니다.
+
 ### 개발 명령어
 
 | 명령어 | 설명 |
@@ -230,13 +238,15 @@ TS_MGS/
 | `npm run dev:web` | 브라우저 개발 실행 |
 | `npm run format` | 코드 서식 정리 |
 | `npm run format:check` | 코드 서식 검증 |
-| `npm run typecheck` | TypeScript 및 FSD 경계 검사 |
+| `npm run build:electron` | Electron TypeScript 검사 및 컴파일 |
+| `npm run typecheck` | Electron 및 Vue 타입 검사와 FSD 경계 검사 |
 | `npm run build` | 타입 검사 후 화면 빌드 |
 | `npm start` | 빌드 결과를 Electron으로 실행 |
 
 ### 회귀·이관 검사
 
 ```powershell
+npm run build:electron
 node scripts/test-map-rendering.mjs
 node scripts/check-mgs-migration.mjs
 node scripts/check-teaching.mjs

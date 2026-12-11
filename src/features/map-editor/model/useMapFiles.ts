@@ -4,6 +4,7 @@
   ● 작성자: 이희원
   ● 작성일자: 2026-11-18
  */
+import type { MapProjectSelection } from '@/shared/desktop/bridge.d.ts'
 import { serializeAreas } from '@/entities/map/model/areas.ts'
 import { serializeLegacy } from '@/entities/map/model/legacyWriter.ts'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -31,6 +32,8 @@ export const useMapFiles = (
 ) => {
   const editor = useEditor()
   const busy = ref(false)
+  // 시작 시점과 리본 명령이 공유하는 프로젝트 선택 창
+  const projectOpen = ref(false)
 
   /**
    * 저장하지 않은 변경의 폐기 여부를 사용자에게 확인하는 문서 교체 사전 확인
@@ -216,33 +219,50 @@ export const useMapFiles = (
     }
     setOpenedProject(previousToken, project.token)
   }
-  /** 프로젝트를 선택하고 최신 지도를 읽거나 빈 편집 화면을 여는 파일 작업 */
-  const openFolder = async () => {
-    if (busy.value || !window.desktop || !discardAllowed(true)) return
+  /**
+   * 적용 시점에만 편집 폐기를 확인한 뒤 최신 지도 또는 빈 지도 반영
+   * @param selection 선택한 이름, 이전 외부 경로 또는 직접 폴더 탐색
+   * @returns 선택한 프로젝트 반영 여부
+   */
+  const chooseProject = async (selection?: MapProjectSelection | 'recent') => {
+    if (busy.value || !window.desktop || !discardAllowed(true)) return false
     busy.value = true
     try {
-      const file = await window.desktop.openMapFolder()
-      if (file) applyProject(file)
-    } catch (error) {
-      report(error)
+      const project = selection === 'recent'
+        ? await window.desktop.restoreMapProject?.()
+        : await window.desktop.openMapFolder(selection)
+      if (!project) return false
+      applyProject(project)
+      if (selection && selection !== 'recent')
+        editor.projectSelection = { ...selection, token: project.token }
+      return true
     } finally {
       busy.value = false
     }
   }
-  /** 앱 시작 시 마지막 프로젝트를 복원하고 설정이 없으면 프로젝트 선택을 표시 */
-  const restoreProject = async () => {
-    if (!window.desktop?.restoreMapProject || busy.value) return
-    busy.value = true
+
+  /** 리본에서 프로젝트 선택 창을 열고 구버전 브리지에서는 직접 폴더 선택 */
+  const openFolder = async () => {
+    if (busy.value || !window.desktop) return
+    if (window.desktop.listMapProjects) {
+      projectOpen.value = true
+      return
+    }
     try {
-      const project = await window.desktop.restoreMapProject()
-      if (project) {
-        applyProject(project)
-        return
-      }
+      await chooseProject()
     } catch (error) {
       report(error)
-    } finally {
-      busy.value = false
+    }
+  }
+
+  /** 이전 프로젝트는 선택 초기값으로만 사용하고 구버전의 복원 계약 유지 */
+  const restoreProject = async () => {
+    if (window.desktop?.listMapProjects) return openFolder()
+    if (!window.desktop?.restoreMapProject || busy.value) return
+    try {
+      if (await chooseProject('recent')) return
+    } catch (error) {
+      report(error)
     }
     await openFolder()
   }
@@ -260,5 +280,5 @@ export const useMapFiles = (
       report(error)
     }
   }
-  return { busy, create, open, openFolder, restoreProject, showFolder, save }
+  return { busy, create, open, openFolder, restoreProject, showFolder, save, projectOpen, chooseProject }
 }

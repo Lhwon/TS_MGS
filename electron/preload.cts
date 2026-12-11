@@ -1,0 +1,69 @@
+/**
+  ● 파일명: preload.cts
+  ● 설명: 허용한 파일 명령만 렌더러에 전달하는 격리된 데스크톱 브리지
+  ● 작성자: 이희원
+  ● 작성일자: 2026-11-16
+ */
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+
+import type {
+  DesktopApi,
+  IpcRequests,
+  IpcEvents,
+  GlbProgress,
+} from '../src/shared/desktop/bridge.d.ts' with { 'resolution-mode': 'import' }
+
+/** 공개된 요청 채널의 매개변수와 응답 형식 연결 */
+const invoke = <K extends keyof IpcRequests>(
+  channel: K,
+  ...args: Parameters<IpcRequests[K]>
+): Promise<Awaited<ReturnType<IpcRequests[K]>>> => ipcRenderer.invoke(channel, ...args)
+/** 지도 변경 상태와 작업 취소 알림 전달 */
+const send = <K extends keyof IpcEvents>(channel: K, ...args: Parameters<IpcEvents[K]>) =>
+  ipcRenderer.send(channel, ...args)
+
+// 격리된 화면에 승인된 기능만 공개
+const desktop: DesktopApi = {
+  apiVersion: 2,
+  aiStatus: () => invoke('ai:status'),
+  ollamaSettings: () => invoke('ai:ollama-settings'),
+  ollamaTest: (address) => invoke('ai:ollama-test', address),
+  ollamaApply: (address) => invoke('ai:ollama-apply', address),
+  aiPropose: (payload) => invoke('ai:propose', payload),
+  aiAnalyzeDrawing: (payload) => invoke('ai:drawing', payload),
+  aiReadCad: (file) => invoke('ai:cad-drawing', webUtils.getPathForFile(file)),
+  cancelAi: (id) => send('ai:cancel', id),
+  glbTurn: (payload) => invoke('ai:glb-turn', payload),
+  glbRead: (id) => invoke('ai:glb-read', id),
+  glbSave: (id) => invoke('ai:glb-save', id),
+  blenderStatus: () => invoke('ai:blender-status'),
+  blenderSelect: () => invoke('ai:blender-select'),
+  blenderTest: () => invoke('ai:blender-test'),
+  onGlbProgress: (callback) => {
+    const listener = (_event: IpcRendererEvent, value: GlbProgress) => callback(value)
+    ipcRenderer.on('ai:glb-progress', listener)
+    return () => ipcRenderer.removeListener('ai:glb-progress', listener)
+  },
+  openMap: () => invoke('map:open'),
+  restoreMapProject: () => invoke('map:restore-project'),
+  selectSaveProject: () => invoke('map:select-save-project'),
+  createMapFolder: (request) => invoke('map:create-folder', request),
+  listMapProjects: () => invoke('map:list-projects'),
+  openMapFolder: (selection) => invoke('map:open-folder', selection),
+  showProjectFolder: (token) => invoke('map:show-folder', token),
+  readProjectBayFilter: (token) => invoke('map:read-bay-filter', token),
+  saveProjectBayFilter: (token, list) => invoke('map:save-bay-filter', token, list),
+  readProjectBlockData: (token, name, type) => invoke('map:read-block-data', token, name, type),
+  saveMap: (content, name, options) => invoke('map:save', content, name, options),
+  openScene: () => invoke('scene:open'),
+  readProjectScene: (token) => invoke('scene:read-project', token),
+  saveScene: (content, name, token) => invoke('scene:save', content, name, token),
+  exportScene: (content, token) => invoke('scene:export', content, token),
+  /** 설계에서 확인한 리소스 읽기와 신규 모델 등록 연결 */
+  readSceneResource: (reference) => invoke('scene:read-resource', reference),
+  stageSceneModel: (bytes) => invoke('scene:stage-model', bytes),
+  /** 바닥 이미지의 외부 리소스 등록 연결 */
+  stageSceneTexture: (bytes) => invoke('scene:stage-texture', bytes),
+  setDirty: (dirty) => send('map:dirty', dirty),
+}
+contextBridge.exposeInMainWorld('desktop', desktop)

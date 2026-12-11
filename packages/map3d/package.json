@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
+    "./scene-types": { "types": "./sceneTypes.d.ts" },
     "./glb": "./glb.ts",
     "./floor-surfaces": "./floorSurfaces.ts",
     "./project-files": "./projectFiles.mjs",

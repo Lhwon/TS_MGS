@@ -51,7 +51,7 @@ ipcMain.handle('ai:propose',(_event,payload)=>{
   return {role:'assistant',content:payload.prompt.startsWith('layout turn ')?${JSON.stringify(longReply)}:'desktop reply '+count};
 });
 ipcMain.handle('ai:ollama-settings',()=>({address:'http://127.0.0.1:11434',defaultAddress:'http://127.0.0.1:11434'}));
-app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
+app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'dist-electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
   )
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -62,6 +62,7 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  assert.equal(await page.evaluate(() => window.desktop?.apiVersion), 2)
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
   await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
@@ -261,6 +262,75 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   )
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
   console.log('Desktop IPC: marked map traced in image coordinates without LLM calls')
+
+  // 첨부 파일 재전송 없이 전체 도면 치수와 임시 포트를 순차 반영하고 중복 호출 검사
+  const proposalCount = await app.evaluate(() => global.payloads.length)
+  /** 후속 요청의 최종 응답 대기 */
+  const sendDrawingRequest = async (question, expected) => {
+    const replies = page.getByTestId('ai-answer').or(page.getByTestId('ai-error'))
+    const next = await replies.count()
+    await page.getByTestId('ai-prompt').fill(question)
+    await page.getByTestId('ai-send').click()
+    await replies.nth(next).getByText(expected).waitFor()
+  }
+  await sendDrawingRequest(
+    '가로 160,000mm, 세로 100,000mm 사이즈의 맵 생성해줘',
+    /160,000 × 100,000 mm/,
+  )
+  await sendDrawingRequest('맵 그려달라고 노드와 포트, 경로 만들어주면된다.', /임시 포트/)
+  await sendDrawingRequest('노드, 경로, 포트 만들어줘', /포트 4개/)
+  await sendDrawingRequest('가로 160m 세로 90m 맵 생성해줘', /비율이 다릅니다/)
+
+  const updated = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    const { mapDrawingBackdrop } = await import('/src/entities/map/model/interaction.ts')
+    const editor = useEditor()
+    const map = editor.document
+    const { width, height } = mapDrawingBackdrop(map)
+    const terminals = map.nodes.filter(
+      ({ id }) => map.edges.filter(({ from, to }) => from === id || to === id).length === 1,
+    )
+    const connected = terminals.every(({ id, x, y }) =>
+      map.ports.some((port) => port.nodeId === id && port.x === x && port.y === y),
+    )
+    editor.undo()
+    const portsAfterUndo = editor.document.ports.length
+    editor.undo()
+    return {
+      width,
+      height,
+      connected,
+      edges: map.edges.length,
+      ports: map.ports.length,
+      portsAfterUndo,
+      unitsAfterUndo: editor.document.units,
+    }
+  })
+  assert.deepEqual(updated, {
+    width: 160000,
+    height: 100000,
+    connected: true,
+    edges: draft.edges,
+    ports: 4,
+    portsAfterUndo: 0,
+    unitsAfterUndo: 'px',
+  })
+
+  // 새 문서에서 분석과 생성을 같이 요청해도 질문만 반환하지 않고 경로 생성
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    useEditor().newMap()
+  })
+  await page.getByTestId('drawing-file').setInputFiles({
+    name: 'marked-map.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(markedImage, 'base64'),
+  })
+  await page.getByTestId('drawing-attachment').waitFor()
+  await sendDrawingRequest('도면 이미지 분석해서 맵 생성해줘.', /도면 경로 생성 완료/)
+  assert.equal(await app.evaluate(() => global.payloads.length), proposalCount)
+  assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
+  console.log('Desktop IPC: drawing dimensions, terminal ports, duplicate requests and undo OK')
 } finally {
   if (app) await app.close()
   await server.close()

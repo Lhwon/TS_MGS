@@ -43,9 +43,9 @@ const formDefaults = {
 
 // 현재 프로젝트의 주요 정보와 검색 선택 항목
 const projectInformation = computed(() => [
-  { label: 'Project Name', value: editor.document.name },
-  { label: 'AGV Type', value: '—' },
-  { label: 'ACS Name', value: '—' },
+  { label: 'Project Name', value: editor.activeProject?.project ?? editor.document.name },
+  { label: 'AGV Type', value: editor.activeProject?.agv ?? '—' },
+  { label: 'ACS Name', value: editor.activeProject?.rcs ?? '—' },
   { label: 'Map Name', value: editor.sourceName },
   { label: 'Map Version', value: editor.document.legacy?.version ?? 25 },
 ])

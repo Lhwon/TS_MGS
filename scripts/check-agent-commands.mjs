@@ -9,7 +9,7 @@ import path from 'node:path'
 import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
-const { aiPropose, cancelAi } = require('../electron/ai-service.cjs')
+const { aiPropose, cancelAi } = require('../dist-electron/ai-service.cjs')
 const live = process.argv.includes('--live')
 const model = process.argv.find((arg) => arg.startsWith('--model='))?.slice(8) ?? 'gpt-oss:20b'
 const cacheDir = await mkdtemp(path.join(tmpdir(), 'mgs-agent-commands-'))

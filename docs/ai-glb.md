@@ -10,16 +10,19 @@
 
 ## 실행 흐름과 코드 위치
 
-| 경로                                                                                                                         | 책임                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `electron/ai/glb/service.cjs`                                                                                                | 의도 판별, 사진 또는 텍스트 분석, 복합 요청의 부품 계획, 명세 생성과 ID별 수정, 실행 대기열 및 결과 관리 |
-| `electron/ai/glb/specification.cjs`                                                                                          | 연산별 입력 스키마, 단면과 참조 검증, 실행 한도, 변경 명세 병합                                          |
-| `electron/ai/glb/geometry.cjs`, `scripts/analyze_geometry.py`, `scripts/compare_views.py`                                    | 사진 방향 분류 연동, 전경·투영 단서 추출, 동일 방향의 이미지 지표 계산                                   |
-| `electron/ai/glb/scripts/curves.py`, `geometry.py`, `operations.py`                                                          | 단면과 곡선 보간, 메시 구성, 변형·절단·결합·모서리·메시 연산                                             |
-| `electron/ai/glb/scripts/generate_glb.py`, `preview.py`, `appearance.py`                                                     | 재질, 위치, 좌표축, GLB 내보내기와 다각도 렌더링                                                         |
-| `electron/ai/glb/blender.cjs`, `validation.cjs`                                                                              | 로컬 실행과 취소, 메시·원점·치수·텍스처 및 내장 GLB 검사                                                 |
-| `electron/main.cjs`, `electron/preload.cjs`, `src/env.d.ts`                                                                  | Electron 창 검증, 제한된 GLB 브리지, 저장과 진행 상태                                                    |
-| `src/features/ai-assistant/ui/AssistantSettings.vue`, `GlbResultCard.vue`, `GlbComparisonDialog.vue`, `GlbPreviewDialog.vue` | 연결 설정, 결과, 같은 방향 사진 비교, 요청 시 3D 렌더러 실행                                             |
+| 경로                                                                                                                         | 책임                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `electron/ai/glb/service.cts`                                                                                                | 대기열, 취소, 결과 보관 및 정리                                        |
+| `electron/ai/glb/intent.cts`, `inference.cts`                                                                                | 요청 분류, 수정 대상 식별과 Ollama 구조화 응답 처리                    |
+| `electron/ai/glb/planning.cts`, `design-rules.cts`, `modeling.cts`                                                           | 사진과 텍스트 분석, 부품 계획, 형상 변환 및 수정 범위 검사             |
+| `electron/ai/glb/schema.cts`, `specification.cts`                                                                            | 연산별 입력 형식과 단위, 단면과 참조 검증, 실행 한도 및 부분 수정 병합 |
+| `electron/ai/glb/execution.cts`, `review.cts`                                                                                | Blender 실행, 후보 결과 비교 및 수정                                   |
+| `electron/ai/glb/geometry.cts`, `scripts/analyze_geometry.py`, `scripts/compare_views.py`                                    | 사진 방향 분류 연동, 전경·투영 단서 추출, 동일 방향의 이미지 지표 계산 |
+| `electron/ai/glb/scripts/curves.py`, `geometry.py`, `operations.py`                                                          | 단면과 곡선 보간, 메시 구성, 변형·절단·결합·모서리·메시 연산           |
+| `electron/ai/glb/scripts/generate_glb.py`, `preview.py`, `appearance.py`                                                     | 재질, 위치, 좌표축, GLB 내보내기와 다각도 렌더링                       |
+| `electron/ai/glb/blender.cts`, `validation.cts`                                                                              | 로컬 실행과 취소, 메시·원점·치수·텍스처 및 내장 GLB 검사               |
+| `electron/ipc/bridge.cts`, `electron/ipc/glb.cts`, `electron/preload.cts`, `src/shared/desktop/bridge.d.ts`                  | Electron 창 검증, 제한된 GLB 브리지, 저장과 진행 상태                  |
+| `src/features/ai-assistant/ui/AssistantSettings.vue`, `GlbResultCard.vue`, `GlbComparisonDialog.vue`, `GlbPreviewDialog.vue` | 연결 설정, 결과, 같은 방향 사진 비교, 요청 시 3D 렌더러 실행           |
 
 채팅과 맵 편집은 기존 흐름을 사용합니다. GLB 생성은 텍스트와 사진을 동일한 명세와 Blender로 처리합니다. 사진은 단색 배경 또는 투명 영역에서 계산한 외곽과 내부 경계, Vision이 분류한 부품·방향을 함께 사용합니다. 자동 수정은 메시 오류 또는 사진 비교로 확인한 부분을 대상으로 합니다. 이전 결과가 더 높은 외형 점수를 받은 경우 해당 결과가 보존됩니다.
 
@@ -41,6 +44,7 @@
 ```powershell
 npm run build
 npm run test:ai-glb
+npm run build:electron
 node scripts/test-glb-geometry.cjs
 npm run test:map3d
 npm run electron:dist

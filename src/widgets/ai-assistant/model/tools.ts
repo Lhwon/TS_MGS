@@ -18,7 +18,8 @@ import { type AssistantToolCall } from '@/features/ai-assistant/model/proposal.t
 import { mapGeometryKey, designRack, type FacilityAsset, resolveFacilityInstance } from '@bem/map3d'
 import { createLayout, type LayoutOptions } from '@/features/drawing-import/model/layout.ts'
 import { recognizeDrawing } from '@/features/drawing-import/model/recognition.ts'
-import { calibrateDrawingMap } from '@/features/drawing-import/model/drawing.ts'
+import type { DrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
+import { scaleDrawingMap } from '@/features/drawing-import/model/drawing.ts'
 import { supportedDimensionLine } from '@/features/drawing-import/model/routePlan.ts'
 import { type DrawingAttachment, type CadDrawingSummary } from '@/features/drawing-import/model/types.ts'
 import { type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
@@ -30,6 +31,7 @@ const inspectedApproaches = new WeakMap<
   { map: MapDocument; portIds: Set<string> }
 >()
 interface Options {
+  trace?: DrawingRequest
   context: () => ReturnType<typeof agentContext>
   drawing: () => Promise<DrawingAttachment>
   internal: (value: boolean) => void
@@ -506,16 +508,7 @@ export const executeAgentTool = async (
     const width = Number(args.realWidthMm)
 
     if (map.drawing) {
-      const a = map.nodes[0], b = map.nodes.find((node) => a && Math.hypot(node.x - a.x, node.y - a.y) > 0)
-
-      if (!a || !b) throw new Error('서로 다른 두 기준 지점이 필요합니다.')
-
-      const distance =
-        (Math.hypot(a.x - b.x, a.y - b.y) * width) /
-        (map.drawing.width * (map.drawing.scaleMmPerPixel ?? map.drawing.workingScale ?? 1))
-
-      const calibrated = calibrateDrawingMap(map, [a.id, b.id], distance)
-
+      const calibrated = scaleDrawingMap(map, width / map.drawing.width)
       mutate(() => editor.applyComputedMap(calibrated))
     } else if (map.layout) {
       const drawing = await options.drawing(), layout = createLayout(map, drawing, { widthMm: width })

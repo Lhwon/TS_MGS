@@ -9,7 +9,7 @@ import path from 'node:path'
 import { createServer } from 'vite'
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
-const { aiPropose, cancelAi } = require('../electron/ai-service.cjs')
+const { aiPropose, cancelAi } = require('../dist-electron/ai-service.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const cacheDir = await mkdtemp(path.join(tmpdir(), 'mgs-agent-naming-'))
 const server = await createServer({

@@ -4,6 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
-/artifacts/*
-!/artifacts/ai-agent/
+/artifacts/
 electron/ai/glb/scripts/__pycache__/
+
+dist-electron/

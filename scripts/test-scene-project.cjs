@@ -14,7 +14,8 @@ const { parseFacilityDocument, parseFacilitySceneFile } = loadSource('packages/m
 const main = async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-scene-'))
   const handlers = new Map()
-  const mainFile = path.resolve(__dirname, '../electron/main.cjs')
+  const events = new Map()
+  const mainFile = path.resolve(__dirname, '../dist-electron/main.cjs')
   const localRequire = createRequire(mainFile)
   const dialogs = []
   const frame = { url: pathToFileURL(path.resolve(__dirname, '../dist/index.html')).href }
@@ -37,11 +38,12 @@ const main = async () => {
       on: () => {},
     },
     BrowserWindow: class {
+      isDestroyed = () => false
       webContents = webContents
       loadURL = async () => {}
       on = () => {}
     },
-    ipcMain: { handle: (name, callback) => handlers.set(name, callback), on: () => {} },
+    ipcMain: { handle: (name, callback) => handlers.set(name, callback), on: (name, callback) => events.set(name, callback) },
     Menu: { setApplicationMenu: () => {} },
     shell: {},
     dialog: {
@@ -50,6 +52,7 @@ const main = async () => {
     },
   }
   const context = {
+    exports: {},
     require: (name) => (name === 'electron' ? electron : localRequire(name)),
     __dirname: path.dirname(mainFile),
     process,
@@ -60,6 +63,15 @@ const main = async () => {
   vm.runInNewContext(await fs.readFile(mainFile, 'utf8'), context, { filename: mainFile })
   await ready()
   const event = { sender: webContents, senderFrame: frame }
+  // 다른 창, 하위 프레임 및 허용되지 않은 주소의 통신 차단 검증
+  for (const handler of [...handlers.values(), ...events.values()]) {
+    assert.throws(() => handler({ ...event, sender: {} }), /허용되지 않은 요청/)
+    assert.throws(() => handler({ ...event, senderFrame: { ...frame } }), /허용되지 않은 요청/)
+    const trustedUrl = frame.url
+    frame.url = 'about:blank'
+    assert.throws(() => handler(event), /허용되지 않은 요청/)
+    frame.url = trustedUrl
+  }
   const geometry = Buffer.from(JSON.stringify({ asset: { version: '2.0' } }).padEnd(28, ' '))
   const model = Buffer.alloc(20 + geometry.length)
   model.writeUInt32LE(0x46546c67, 0)

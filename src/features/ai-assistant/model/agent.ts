@@ -239,6 +239,8 @@ export const runAgent = async (options: {
         })
         calls++
         pending.shift()
+        // 명시적 도면 실행 실패 시 치수 오류 등을 그대로 전달하여 다른 도구의 재실행 방지
+        if (initialTool && !observation.ok) throw new Error(String(observation.error))
         if (initialTool && observation.ok) {
           const result = observation.result as { message?: string } | undefined
           if (result?.message) {

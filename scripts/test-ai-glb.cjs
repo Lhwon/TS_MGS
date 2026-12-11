@@ -9,10 +9,10 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { tmpdir } = require('node:os')
 const { randomUUID } = require('node:crypto')
-const { runBlender } = require('../electron/ai/glb/blender.cjs')
-const { createGlbService } = require('../electron/ai/glb/service.cjs')
-const { revise, validateSpecification } = require('../electron/ai/glb/specification.cjs')
-const { partGeometryIssues, planPartId, verifyGlb } = require('../electron/ai/glb/validation.cjs')
+const { runBlender } = require('../dist-electron/ai/glb/blender.cjs')
+const { createGlbService } = require('../dist-electron/ai/glb/service.cjs')
+const { revise, validateSpecification } = require('../dist-electron/ai/glb/specification.cjs')
+const { partGeometryIssues, planPartId, verifyGlb } = require('../dist-electron/ai/glb/validation.cjs')
 
 const wood = {
   id: 'wood',

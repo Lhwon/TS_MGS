@@ -16,8 +16,8 @@ const require = createRequire(import.meta.url)
 const {
   chromium,
 } = require('./playwright.cjs')
-const { openMapFolder } = require('../electron/map-files.cjs')
-const { saveMapVersion, backupMapVersion } = require('../electron/save-map.cjs')
+const { openMapFolder } = require('../dist-electron/map-files.cjs')
+const { saveMapVersion, backupMapVersion } = require('../dist-electron/save-map.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-project-'))
 const server = await createServer({

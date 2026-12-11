@@ -8,24 +8,31 @@ const { createRequire } = require('node:module')
 const { execFileSync } = require('node:child_process')
 const args = process.argv.slice(2)
 const baseline = args.includes('--baseline')
-const serviceFile = path.resolve(__dirname, '../electron/ai-service.cjs')
+const serviceFile = path.resolve(__dirname, '../dist-electron/ai-service.cjs')
 const baselineModule = { exports: {} }
-if (baseline)
+if (baseline) {
+  // TypeScript 전환 전 마지막 CommonJS 소스와 비교
+  const revision = execFileSync(
+    'git',
+    ['log', '-1', '--diff-filter=AM', '--format=%H', '--', 'electron/ai-service.cjs'],
+    { encoding: 'utf8', cwd: path.resolve(__dirname, '..') },
+  ).trim()
   new Function(
     'require',
     'module',
     '__dirname',
     'fetch',
-    execFileSync('git', ['show', 'HEAD:electron/ai-service.cjs'], {
+    execFileSync('git', ['show', revision + ':electron/ai-service.cjs'], {
       cwd: path.dirname(serviceFile),
       encoding: 'utf8',
     }),
   )(createRequire(serviceFile), baselineModule, path.dirname(serviceFile), (...input) =>
     global.fetch(...input),
   )
+}
 const service = baseline ? baselineModule.exports : require(serviceFile)
-const { createGlbService } = require('../electron/ai/glb/service.cjs')
-const { tools } = require('../electron/assistant-tools.cjs')
+const { createGlbService } = require('../dist-electron/ai/glb/service.cjs')
+const { tools } = require('../dist-electron/assistant-tools.cjs')
 const rows = []
 const model = args.find((value) => value.startsWith('--model='))?.slice(8) ?? 'gpt-oss:20b'
 const prompt = '현재 맵을 검사하고 결과를 요약해줘.'

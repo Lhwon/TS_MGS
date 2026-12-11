@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url)
 const {
   chromium,
 } = require('./playwright.cjs')
-const { openMapFolder } = require('../electron/map-files.cjs')
+const { openMapFolder } = require('../dist-electron/map-files.cjs')
 const source = await openMapFolder(path.resolve(process.argv[2]))
 const content = await fs.readFile(path.join(source.directory, '3D', 'project.map3d.json'), 'utf8')
 const doc = JSON.parse(content)

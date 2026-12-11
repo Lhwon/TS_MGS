@@ -708,7 +708,7 @@ try {
   }
   let sourceMap
   if (process.argv[2]) {
-    const { readMapFile } = require('../electron/map-files.cjs')
+    const { readMapFile } = require('../dist-electron/map-files.cjs')
     const file = await readMapFile(path.resolve(process.argv[2]))
     await page.evaluate(async (file) => {
       const { useEditor } = await import('/src/features/map-editor/model/editor.ts')

@@ -5,8 +5,8 @@
   ● 작성일자: 2026-11-18
  */
 const assert = require('node:assert/strict')
-const { aiPropose, aiStatus } = require('../electron/ai-service.cjs')
-const { tools } = require('../electron/assistant-tools.cjs')
+const { aiPropose, aiStatus } = require('../dist-electron/ai-service.cjs')
+const { tools } = require('../dist-electron/assistant-tools.cjs')
 /** 모의 응답으로 원래 도구 호출과 사용자 대화의 분리를 확인하는 계약 점검 */
 const check = async () => {
   const original = global.fetch

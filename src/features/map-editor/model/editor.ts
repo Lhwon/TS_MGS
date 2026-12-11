@@ -6,6 +6,7 @@
  */
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
+import type { MapProjectSelection } from '@/shared/desktop/bridge.d.ts'
 import { demoDocument, emptyDocument, MAX_NODES, parseDocument } from '@/entities/map/model/map.ts'
 import { calculateCurve, appendCurve } from '@/entities/map/model/curve.ts'
 import { mgsAreaSelection } from '@/entities/map/model/interaction.ts'
@@ -142,6 +143,11 @@ export const useEditor = defineStore('editor', () => {
 
   const sourceName = ref('Untitled.jmapx')
   const projectToken = ref<string | undefined>()
+  // 다른 폴더를 열거나 저장한 경우 이전 프로젝트의 요약 정보 표시 방지
+  const projectSelection = shallowRef<MapProjectSelection & { token: string }>()
+  const activeProject = computed(() =>
+    projectSelection.value?.token === projectToken.value ? projectSelection.value : undefined,
+  )
   const generatedDraft = ref(false)
   const message = ref(
     'Map Open 또는 Project Select로 지도를 여세요. 새 노드는 지도 우클릭 Add로 추가합니다.',
@@ -1121,6 +1127,8 @@ export const useEditor = defineStore('editor', () => {
     tool,
     sourceName,
     projectToken,
+    projectSelection,
+    activeProject,
     readOnly,
     legacySource,
     updatePort,

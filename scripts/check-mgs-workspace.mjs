@@ -13,7 +13,7 @@ import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
-const { readProjectBayFilter, saveProjectBayFilter } = require('../electron/map-files.cjs')
+const { readProjectBayFilter, saveProjectBayFilter } = require('../dist-electron/map-files.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'mgs-workspace-'))
 const server = await createServer({

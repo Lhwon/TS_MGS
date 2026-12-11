@@ -36,15 +36,4 @@ export interface DrawingAttachment {
 }
 
 /** CAD 도면의 단위 및 도형과 치수 및 주석 요약 정의 */
-export interface CadDrawingSummary {
-  name: string
-  units: 'mm' | 'm' | 'unspecified'
-  bounds: { min: number[] | null; max: number[] | null }
-  entityCount: number
-  skippedRecords: number
-  entities: [string, number][]
-  layouts: string[]
-  layers: string[]
-  dimensions: [number, number][]
-  notes: string[]
-}
+export type { CadDrawingSummary } from '@/shared/desktop/assistant.d.ts'

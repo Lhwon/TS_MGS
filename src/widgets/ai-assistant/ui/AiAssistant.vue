@@ -39,7 +39,7 @@ import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
 import GlbResultCard from '@/features/ai-assistant/ui/GlbResultCard.vue'
 import { glbError, requestGlbTurn } from '@/features/ai-assistant/api/glbApi.ts'
 import {
-  isPlainMapGeneration,
+  parseDrawingRequest,
   needsGlbAnalysis,
 } from '@/features/ai-assistant/model/turnRouting.ts'
 import {
@@ -175,6 +175,9 @@ let conversationSequence = 0
 
 // 에이전트 및 도면 동기화에서 발생한 내부 편집을 사용자 직접 편집과 구분하는 플래그
 let internalDrawingChange = false
+
+// 도면 첨부 또는 자동 생성 직후의 문서에 한정한 후속 요청 연결
+let traceDocument: MapDocument | undefined
 
 // 맵 문서 객체별 삼차원 편집 세션을 보관하여 동일 문서 복귀 시 설비 편집 상태를 복원하는 약한 참조 맵
 const sceneSessions = new WeakMap<MapDocument, ReturnType<typeof facility.captureSession>>()
@@ -1016,6 +1019,7 @@ const answerQuestion = (id: string, answer: AgentAnswer) => {
 /** 기존 도면 분석에 사용할 원본과 해상도에 맞는 타일 수 적용 */
 const applyDrawingAttachment = (drawing: DrawingAttachment) => {
   attachment.value = drawing
+  traceDocument = editor.document.drawing ? undefined : editor.document
   cadAttachment.value = undefined
   drawingSettings.value.tiles = Math.max(drawing.width, drawing.height) > 8000 ? 32 : 12
 }
@@ -1216,17 +1220,12 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       applyDrawingAttachment(drawing)
     }
 
-    // 빈 문서에 첨부된 도면의 뚜렷한 주행 표시는 원본 픽셀에서 직접 복원
-    const drawing = source ? attachment.value : undefined
+    // 자동 실행 범위를 이번 대화의 빈 문서와 직접 생성한 미편집 초안으로 제한
     const map = editor.document
-    const [marked, secondary] = drawing ? rankedDrawingColors(drawing) : []
-    const traceMarkedRoute =
-      drawing &&
-      marked &&
-      marked.pixels >= drawing.analysisWidth * drawing.analysisHeight * 0.01 &&
-      marked.pixels >= (secondary?.pixels ?? 0) * 1.5 &&
-      isPlainMapGeneration(question) &&
-      !editor.readOnly &&
+    const drawing = traceDocument === map ? attachment.value : undefined
+    const trace = drawing ? parseDrawingRequest(question) : undefined
+    const [marked, secondary] = drawing && trace ? rankedDrawingColors(drawing) : []
+    const blank =
       !map.drawing &&
       !map.layout &&
       !map.areas &&
@@ -1234,11 +1233,23 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       !map.edges.length &&
       !map.ports.length &&
       !map.portGroups?.length &&
-      !map.shapes?.length &&
+      !map.shapes?.length
+    const traceMarkedRoute =
+      drawing &&
+      marked &&
+      marked.pixels >= drawing.analysisWidth * drawing.analysisHeight * 0.01 &&
+      marked.pixels >= (secondary?.pixels ?? 0) * 1.5 &&
+      !editor.readOnly &&
+      (blank || map.drawing?.id === drawing.id) &&
       !facility.document.instances.length &&
       !facility.document.assets.length &&
       !facility.document.floors?.length &&
       !facility.document.floorMarkings?.length
+
+    // 대화의 치수와 포트 요청은 직접 선택한 도구에만 연결
+    const initialTool = traceMarkedRoute && marked
+      ? { function: { name: 'generate_drawing_map', arguments: { drawingColor: marked.color } } }
+      : undefined
 
     // 대화 이력과 현재 맵 문맥 및 도구 실행 콜백을 제공하여 에이전트 실행
     const answer = await runAgent({
@@ -1250,13 +1261,7 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
       history: history.value,
       // 추론 및 내부 작업에 동일한 중단 신호 전달
       signal: request.signal,
-      ...(traceMarkedRoute && marked
-        ? {
-            initialTool: {
-              function: { name: 'generate_drawing_map', arguments: { drawingColor: marked.color } },
-            },
-          }
-        : {}),
+      initialTool,
       // 도구 실행 시점의 최신 맵과 첨부 도면 및 CAD 요약 문맥 조회
       context: () => agentContext(attachment.value, cadAttachment.value),
       // 에이전트의 확인 요청을 질문 카드와 비동기 사용자 응답 대기 흐름으로 연결
@@ -1277,6 +1282,7 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
         request.signal.throwIfAborted()
         // 공통 도구 실행 모듈에 현재 요청과 편집 기능 연결 정보 전달
         const result = await executeAgentTool(call, request, {
+          trace: call === initialTool ? trace : undefined,
           // 도구 실행 중 최신 맵과 이미지 및 CAD 첨부 문맥 조회
           context: () => agentContext(attachment.value, cadAttachment.value),
           // 원본 도면이 필요한 도구에서만 현재 도면 첨부를 조회하거나 복원
@@ -1293,6 +1299,7 @@ const runConversationTurn = async (question: string, regenerate?: string) => {
           findings,
           settings: drawingSettings.value,
         })
+        if (call === initialTool) traceDocument = editor.document
         // 도구 실행 결과에 따른 화면 갱신을 기다린 이후 에이전트에 결과 전달
         await nextTick()
         return result
@@ -1406,6 +1413,7 @@ const openGlbComparison = (result: GlbResult) => {
  * 에이전트 및 도면 동기화에서 발생한 내부 변경은 취소 대상으로 처리하지 않도록 구분
  */
 const invalidate = () => {
+  if (traceDocument !== editor.document) traceDocument = undefined
   if (controller && controller === modelingController) return
   // 내부 편집 표시가 없는 문서 변경은 기존 관찰 문맥이 오래된 것으로 판단하여 실행 취소
   if (!internalDrawingChange)
@@ -1433,6 +1441,7 @@ const newConversation = () => {
   error.value = ''
   // 진행 중이던 이전 첨부 결과를 무효화하고 이미지 및 CAD 첨부 상태 초기화
   attachmentSequence++
+  traceDocument = undefined
   attachment.value = undefined
   pendingImages.value = []
   cadAttachment.value = undefined

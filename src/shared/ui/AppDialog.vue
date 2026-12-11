@@ -19,6 +19,7 @@ interface AppDialogProps {
   applyDisabled?: boolean
   applyLoading?: boolean
   showApply?: boolean
+  showFooter?: boolean
 
   // 적용 버튼과 연결할 외부 폼 식별자
   applyForm?: string
@@ -46,6 +47,7 @@ const props = withDefaults(defineProps<AppDialogProps>(), {
   cancelLabel: '취소',
   applyLabel: '적용',
   showApply: true,
+  showFooter: true,
 })
 
 const emit = defineEmits<{
@@ -102,6 +104,7 @@ const apply = () => {
         </v-card-title>
 
         <template #append>
+          <slot name="title-actions" />
           <v-btn
             type="button"
             icon="mgs:close"
@@ -130,10 +133,10 @@ const apply = () => {
         <slot v-else />
       </v-card-text>
 
-      <v-divider class="mt-2"/>
+      <v-divider v-if="showFooter" class="mt-2" />
 
       <!-- 공통 하단 버튼 및 추가 사용자 정의 액션 -->
-      <v-card-actions class="flex-shrink-0 flex-wrap justify-end ga-2 pa-2">
+      <v-card-actions v-if="showFooter" class="flex-shrink-0 flex-wrap justify-end ga-2 pa-2">
         <v-spacer />
 
         <slot name="actions" />

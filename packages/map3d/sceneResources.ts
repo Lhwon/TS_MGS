@@ -1,15 +1,8 @@
 /**
  * 삼차원 설계의 외부 바이너리 참조와 파일 데이터 검증 정의
  */
-export type SceneResource = { uri: string; hash: string }
-export type SceneResourceReader = (reference: SceneResource) => Promise<ArrayBuffer>
-export type SceneFile = {
-  name: string
-  content: string
-  library?: string | null
-  catalog?: string
-  grant?: string
-}
+import type { SceneResource, SceneResourceReader } from './sceneTypes.d.ts'
+export type { SceneResource, SceneResourceReader, SceneFile } from './sceneTypes.d.ts'
 
 /** 파일과 해시가 포함된 안전한 프로젝트 상대경로 검증 */
 export const parseSceneResource = (

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import VueDevTools from 'vite-plugin-vue-devtools'
 const { aiStatus, aiPropose, aiAnalyzeDrawing } = createRequire(import.meta.url)(
-  './electron/ai-service.cjs',
+  './dist-electron/ai-service.cjs',
 )
 /** 개발 화면에서 같은 출처로 AI 상태와 작업 제안을 요청하는 통신 어댑터 구성 */
 const aiDevelopmentApi = (): Plugin => ({

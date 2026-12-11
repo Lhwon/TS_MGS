@@ -1,0 +1,67 @@
+/**
+ * 파일명: assistant.d.ts
+ * 설명: 지도 에이전트와 도면 분석 요청 및 응답의 공통 데이터 계약
+ * 작성자: 이희원
+ * 작성일자: 2026-12-11
+ */
+export interface AssistantModel {
+  name: string
+  size: number
+  parameterSize: string
+  quantization: string
+}
+export interface AssistantStatus {
+  glbAvailable?: boolean
+  ready: boolean
+  defaultModel: string
+  models: AssistantModel[]
+}
+
+export interface AssistantHistory {
+  role: 'user' | 'assistant' | 'tool'
+  tool_name?: string
+  tool_calls?: AssistantToolCall[]
+  content: string
+}
+
+export interface AssistantToolCall {
+  type?: string
+  function: { name: string; arguments: Record<string, unknown> }
+}
+export interface AssistantTurn {
+  role: 'assistant'
+  content: string
+  tool_calls?: AssistantToolCall[]
+}
+
+export interface CadDrawingSummary {
+  name: string
+  units: 'mm' | 'm' | 'unspecified'
+  bounds: { min: number[] | null; max: number[] | null }
+  entityCount: number
+  skippedRecords: number
+  entities: [string, number][]
+  layouts: string[]
+  layers: string[]
+  dimensions: [number, number][]
+  notes: string[]
+}
+
+export interface DrawingVision {
+  routeColor: string
+  summary: string
+  uncertainty: string
+  references?: { axis: 'x' | 'y'; start: number; end: number; cross: number; mm: number }[]
+  doors?: { label: string; x: number; y: number }[]
+  objects?: {
+    kind: 'rack' | 'shelf' | 'conveyor' | 'equipment' | 'port' | 'obstacle' | 'text'
+    label: string
+    x: number
+    y: number
+    width: number
+    height: number
+    rotation: number
+    confidence: number
+  }[]
+  routes?: { points: { x: number; y: number }[]; confidence: number }[]
+}

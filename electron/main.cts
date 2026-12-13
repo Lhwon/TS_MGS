@@ -1,11 +1,12 @@
 /**
-  ● 파일명: main.cts
-  ● 설명: 데스크톱 창 초기화와 기능 등록 및 종료 처리
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: main.cts
+ * 설명: 데스크톱 창 초기화와 기능 등록 및 종료 처리
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { requestJson, defaultModel, aiAddress } from './ai/ollama.cjs'
@@ -32,6 +33,7 @@ app.whenReady().then(async () => {
     getOllamaAddress: () => aiAddress().address,
   })
   let dirty = false
+  let ready = false
   Menu.setApplicationMenu(null)
   const window = new BrowserWindow({
     title: 'TS_MGS · Map Studio',
@@ -54,7 +56,9 @@ app.whenReady().then(async () => {
   const disposeScene = registerScene(bridge, window, dialog, lookup)
   registerGlb(bridge, window, dialog, glb)
   bridge.on('map:dirty', (value) => {
-    dirty = value === true
+    if (typeof value !== 'boolean') return
+    ready = true
+    dirty = value
   })
   bridge.on('ai:cancel', (id) => {
     if (typeof id !== 'string') return
@@ -79,18 +83,75 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
   )
-  window.on('close', (event) => {
-    if (dirty) {
-      const result = dialog.showMessageBoxSync(window, {
+  // 창별 종료 요청을 한 번만 허용하고 페이지 교체 시 이전 응답 무효화
+  let pending: string | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let approved = false
+  let warningOpen = false
+
+  /** 응답 대기 해제 및 이전 요청 폐기 */
+  const resetClose = () => {
+    clearTimeout(timer)
+    pending = undefined
+  }
+
+  /** 편집 화면에서 응답을 받을 수 없는 경우에만 시스템 안내 사용 */
+  const unavailable = () => {
+    if (window.isDestroyed() || warningOpen || !pending) return
+    resetClose()
+    warningOpen = true
+    void dialog
+      .showMessageBox(window, {
         type: 'warning',
-        title: '저장하지 않은 변경',
-        message: '저장하지 않은 변경을 버리고 종료하시겠습니까?',
-        buttons: ['계속 편집', '버리고 종료'],
-        defaultId: 0,
-        cancelId: 0,
+        title: '종료 보류',
+        message: '편집 화면의 저장 상태를 확인할 수 없어 종료하지 않았습니다.',
+        detail: '화면이 응답하면 다시 종료해 주세요.',
+        buttons: ['확인'],
       })
-      if (result !== 1) event.preventDefault()
+      .finally(() => {
+        warningOpen = false
+      })
+  }
+
+  bridge.on('app:close-result', (id, result) => {
+    if (!pending || pending !== id) return
+    if (result === 'pending') {
+      clearTimeout(timer)
+      return
     }
+    resetClose()
+    if (result !== 'approve') return
+    approved = true
+    window.close()
+  })
+  window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) {
+      ready = false
+      approved = false
+      resetClose()
+    }
+  })
+  window.webContents.on('render-process-gone', () => {
+    ready = false
+    resetClose()
+  })
+  window.on('unresponsive', unavailable)
+  window.on('closed', resetClose)
+  window.on('close', (event) => {
+    if (approved) {
+      approved = false
+      return
+    }
+    if (!ready && !dirty && window.webContents.isCrashed()) return
+    event.preventDefault()
+    if (pending || warningOpen) return
+    pending = randomUUID()
+    if (!ready || window.webContents.isCrashed()) {
+      unavailable()
+      return
+    }
+    timer = setTimeout(unavailable, 8000)
+    window.webContents.send('app:close-request', pending)
   })
   await registerAssistant(bridge, userData)
   await window.loadURL(entryURL)

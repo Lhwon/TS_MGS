@@ -1,8 +1,8 @@
 /**
-  ● 파일명: map-files.cts
-  ● 설명: 지도 확장자와 파일 크기 및 날짜 기반 최신 파일 선택 처리
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: map-files.cts
+ * 설명: 지도 확장자와 파일 크기 및 날짜 기반 최신 파일 선택 처리
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { hasCode } from './file-error.cjs'
 import fs from 'node:fs/promises'
@@ -126,17 +126,17 @@ const openMapFolder = async (folder: string, allowEmpty = false) => {
     throw new Error('MAP 폴더 또는 RCS 폴더를 선택하세요. YYYYMMDD_HHmmss.jmapx 파일이 필요합니다.')
   return { ...(await readMapFile(path.join(directory, maps[0].name))), directory }
 }
-/** 연결 MAP 폴더에 대응하는 SYSTEM.INI의 기존 문자 인코딩과 본문 읽기 */
-const readBaySettings = async (
+/** 연결 MAP 폴더에 대응하는 INI의 기존 문자 인코딩과 본문 읽기 */
+export const readMapSettings = async (
   directory: string,
+  file: 'SYSTEM.INI' | 'TEMP.INI' | 'AGV_TYPE.INI' = 'SYSTEM.INI',
 ): Promise<{ target: string; encoding: BufferEncoding; bom: Buffer; content: string }> => {
   if (path.basename(directory).toLowerCase() !== 'map')
     throw new Error('먼저 RCS 프로젝트 또는 MAP 폴더를 선택하세요.')
-  const target = path.join(directory, '..', 'SETTING', 'SYSTEM.INI')
+  const target = path.join(directory, '..', 'SETTING', file)
   let raw
   try {
-    if ((await fs.stat(target)).size > 1024 * 1024)
-      throw new Error('SYSTEM.INI 파일이 너무 큽니다.')
+    if ((await fs.stat(target)).size > 1024 * 1024) throw new Error(file + ' 파일이 너무 큽니다.')
     raw = await fs.readFile(target)
   } catch (error) {
     if (!hasCode(error, 'ENOENT')) throw error
@@ -171,7 +171,7 @@ const locateBaySection = (content: string) => {
  */
 const readProjectBayFilter = async (directory: string) => {
   if (path.basename(directory).toLowerCase() !== 'map') return []
-  const { content } = await readBaySettings(directory)
+  const { content } = await readMapSettings(directory)
   const section = locateBaySection(content)
   const value = section ? (content.slice(section.start, section.end).match(bayLine)?.[1] ?? '') : ''
   return [
@@ -198,7 +198,7 @@ const saveProjectBayFilter = async (directory: string, bayIds: number[]) => {
     bayIds.some((id) => !Number.isSafeInteger(id) || id < 1 || id > 1000000)
   )
     throw new Error('저장할 Bay 번호 목록을 확인하세요.')
-  const { target, encoding, bom, content } = await readBaySettings(directory)
+  const { target, encoding, bom, content } = await readMapSettings(directory)
   const newline = content.includes('\n') && !content.includes('\r\n') ? '\n' : '\r\n'
   const unique = [...new Set(bayIds)].sort((a, b) => a - b)
   const assignment = 'bay_to_use=' + (unique.length ? unique.join(';') + ';' : '')

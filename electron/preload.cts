@@ -1,8 +1,8 @@
 /**
-  ● 파일명: preload.cts
-  ● 설명: 허용한 파일 명령만 렌더러에 전달하는 격리된 데스크톱 브리지
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: preload.cts
+ * 설명: 허용한 파일 명령만 렌더러에 전달하는 격리된 데스크톱 브리지
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 
@@ -39,14 +39,24 @@ const desktop: DesktopApi = {
   blenderStatus: () => invoke('ai:blender-status'),
   blenderSelect: () => invoke('ai:blender-select'),
   blenderTest: () => invoke('ai:blender-test'),
+  onAiText: (callback) => {
+    /** 구독자에게 브리지 이벤트 전달 */
+    const listener = (_event: IpcRendererEvent, value: { id: string; text: string }) => {
+      if (typeof value?.id === 'string' && typeof value.text === 'string') callback(value)
+    }
+    ipcRenderer.on('ai:text', listener)
+    return () => ipcRenderer.removeListener('ai:text', listener)
+  },
   onGlbProgress: (callback) => {
+    /** 구독자에게 브리지 이벤트 전달 */
     const listener = (_event: IpcRendererEvent, value: GlbProgress) => callback(value)
     ipcRenderer.on('ai:glb-progress', listener)
     return () => ipcRenderer.removeListener('ai:glb-progress', listener)
   },
   openMap: () => invoke('map:open'),
   restoreMapProject: () => invoke('map:restore-project'),
-  selectSaveProject: () => invoke('map:select-save-project'),
+  readMapOperation: (token) => invoke('map:operation', token),
+  selectSaveProject: (selection) => invoke('map:select-save-project', selection),
   createMapFolder: (request) => invoke('map:create-folder', request),
   listMapProjects: () => invoke('map:list-projects'),
   openMapFolder: (selection) => invoke('map:open-folder', selection),
@@ -57,13 +67,23 @@ const desktop: DesktopApi = {
   saveMap: (content, name, options) => invoke('map:save', content, name, options),
   openScene: () => invoke('scene:open'),
   readProjectScene: (token) => invoke('scene:read-project', token),
-  saveScene: (content, name, token) => invoke('scene:save', content, name, token),
-  exportScene: (content, token) => invoke('scene:export', content, token),
+  prepareSceneWrite: (token, deployment) => invoke('scene:prepare-write', token, deployment),
+  saveScene: (content, name, token, approval) =>
+    invoke('scene:save', content, name, token, approval),
+  exportScene: (content, token, approval) => invoke('scene:export', content, token, approval),
   /** 설계에서 확인한 리소스 읽기와 신규 모델 등록 연결 */
   readSceneResource: (reference) => invoke('scene:read-resource', reference),
   stageSceneModel: (bytes) => invoke('scene:stage-model', bytes),
   /** 바닥 이미지의 외부 리소스 등록 연결 */
   stageSceneTexture: (bytes) => invoke('scene:stage-texture', bytes),
+  onCloseRequest: (listener) => {
+    const onRequest = (_event: Electron.IpcRendererEvent, id: unknown) => {
+      if (typeof id === 'string') listener(id)
+    }
+    ipcRenderer.on('app:close-request', onRequest)
+    return () => ipcRenderer.removeListener('app:close-request', onRequest)
+  },
+  replyClose: (id, result) => send('app:close-result', id, result),
   setDirty: (dirty) => send('map:dirty', dirty),
 }
 contextBridge.exposeInMainWorld('desktop', desktop)

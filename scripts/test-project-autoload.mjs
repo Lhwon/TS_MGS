@@ -1,11 +1,15 @@
+/**
+ * 파일명: test-project-autoload.mjs
+ * 설명: 프로젝트 자동 열기 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const { openMapFolder } = require('../dist-electron/map-files.cjs')
 const source = await openMapFolder(path.resolve(process.argv[2]))
 const content = await fs.readFile(path.join(source.directory, '3D', 'project.map3d.json'), 'utf8')
@@ -15,7 +19,6 @@ try {
   const page = await browser.newPage({ viewport: { width: 1536, height: 960 } })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  page.on('dialog', (dialog) => void dialog.accept())
   await page.addInitScript(
     ({ source, content }) => {
       window.__sceneReads = []
@@ -35,11 +38,18 @@ try {
     },
     { source, content },
   )
-  await page.goto(process.env.TS_MGS_TEST_URL ?? 'http://127.0.0.1:5180/', { waitUntil: 'domcontentloaded' })
+  await page.goto(process.env.TS_MGS_TEST_URL ?? 'http://127.0.0.1:5180/', {
+    waitUntil: 'domcontentloaded',
+  })
+  await page.getByTestId('app-menu').click()
   await page.locator('[data-command="BT_open_file"]').click()
+  await page.getByTestId('feedback-apply').click()
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), [])
   await page.getByTestId('mode-facility').click()
-  await page.getByTestId('instance-count').filter({ hasText: String(doc.instances.length) }).waitFor()
+  await page
+    .getByTestId('instance-count')
+    .filter({ hasText: String(doc.instances.length) })
+    .waitFor()
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), ['project-a'])
   await page.evaluate(async () => {
     const store = (
@@ -68,7 +78,9 @@ try {
       },
       { token, scene },
     )
+    await page.getByTestId('app-menu').click()
     await page.locator('[data-command="BT_open_file"]').click()
+    await page.getByTestId('feedback-apply').click()
     await page.getByTestId('mode-facility').click()
   }
   await openProject('project-b', JSON.stringify({ ...doc, instances: doc.instances.slice(0, 1) }))

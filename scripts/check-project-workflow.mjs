@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-project-workflow.mjs
-  ● 설명: 프로젝트 시작과 명시적 저장 및 쇼룸 설계 알고리즘 회귀 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: check-project-workflow.mjs
+ * 설명: 프로젝트 시작과 명시적 저장 및 쇼룸 설계 알고리즘 회귀 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -13,9 +13,7 @@ import { execFileSync } from 'node:child_process'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const { openMapFolder } = require('../dist-electron/map-files.cjs')
 const { saveMapVersion, backupMapVersion } = require('../dist-electron/save-map.cjs')
 const root = path.resolve(import.meta.dirname, '..')
@@ -74,6 +72,7 @@ try {
       image,
       visionImage: image,
     }
+    /** 도면 크기에 대한 좌표 정규화 */
     const normal = (x, y) => ({ x: (x * 1000) / drawing.width, y: (y * 1000) / drawing.height })
     const request = {
       waypoints: [

@@ -4,7 +4,9 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-11
  */
-import type { MapProjectSelection } from '../../src/shared/desktop/bridge.d.ts' with { 'resolution-mode': 'import' }
+import type { MapProjectSelection } from '../../src/shared/desktop/bridge.d.ts' with {
+  'resolution-mode': 'import',
+}
 import { createMapFolder, listMapProjects, prepareMapProject } from '../map-projects.cjs'
 import { hasCode } from '../file-error.cjs'
 import type { Bridge } from './bridge.cjs'
@@ -22,6 +24,7 @@ import {
   readProjectBlockData,
   MAX_BYTES,
 } from '../map-files.cjs'
+import { readOperation } from '../map-save-settings.cjs'
 import { saveMapVersion, backupMapVersion } from '../save-map.cjs'
 
 /** 창별 지도 세션을 등록하고 장면 저장에 필요한 위치 조회만 제공 */
@@ -33,6 +36,7 @@ export const registerMap = (
   userData: string,
 ) => {
   const mapLocations = new Map<string, string>()
+  let destination: { token: string; selection?: MapProjectSelection } | undefined
   let activeProject: { directory: string; token: string } | undefined
   /** 등록된 프로젝트 위치 반환 */
   const lookup = (token: string) =>
@@ -57,7 +61,11 @@ export const registerMap = (
     )
   }
   /** 선택한 프로젝트의 최신 지도 또는 빈 상태에 접근할 수 있는 편집 세션 발급 */
-  const selectProject = async (folder: string, remember = true, selection?: MapProjectSelection) => {
+  const selectProject = async (
+    folder: string,
+    remember = true,
+    selection?: MapProjectSelection,
+  ) => {
     const { directory, ...data } = await openMapFolder(folder, true)
     if (remember) await rememberProject(folder, selection)
     const token = activateProject(directory)
@@ -97,13 +105,22 @@ export const registerMap = (
     const filePath = result.filePaths[0]
     const file = await readMapFile(filePath)
     const directory = path.dirname(filePath)
+    // 프로젝트 외부의 지도는 저장 시 현장을 다시 선택하도록 위치 연결 해제
+    if (
+      file.name.toLowerCase().endsWith('.jmapx') &&
+      path.basename(directory).toLowerCase() !== 'map'
+    ) {
+      activeProject = undefined
+      return file
+    }
     if (path.basename(directory).toLowerCase() === 'map' && activeProject?.directory !== directory)
       await rememberProject(directory)
     const token = activateProject(directory)
     return { ...file, token }
   })
   handle('map:open-folder', async (_event, selection) => {
-    if (selection !== undefined) return selectProject(await prepareMapProject(selection), true, selection)
+    if (selection !== undefined)
+      return selectProject(await prepareMapProject(selection), true, selection)
     const result = await dialog.showOpenDialog(window, {
       title: '기존 MGS의 RCS 또는 MAP 폴더 선택',
       properties: ['openDirectory'],
@@ -111,17 +128,31 @@ export const registerMap = (
     if (result.canceled) return null
     return selectProject(result.filePaths[0])
   })
-  handle('map:select-save-project', async () => {
-    const result = await dialog.showOpenDialog(window, {
-      title: 'Project Select · RCS 또는 MAP 폴더',
-      defaultPath: activeProject && path.dirname(activeProject.directory),
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    if (result.canceled) return null
-    const folder = result.filePaths[0]
+  handle('map:operation', (_event, token) => {
+    const directory = lookup(token)
+    if (!directory) throw new Error('저장 대상 프로젝트를 다시 선택하세요.')
+    return readOperation(directory)
+  })
+  handle('map:select-save-project', async (_event, selection) => {
+    let folder
+    if (selection === 'recent') {
+      folder = (await recentFolder())?.folder
+      if (!folder) throw new Error('최근 프로젝트를 찾을 수 없습니다.')
+    } else if (selection !== undefined) folder = await prepareMapProject(selection)
+    else {
+      const result = await dialog.showOpenDialog(window, {
+        title: 'Project Select · RCS 또는 MAP 폴더',
+        defaultPath: activeProject && path.dirname(activeProject.directory),
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (result.canceled) return null
+      folder = result.filePaths[0]
+    }
     const directory =
       path.basename(folder).toLowerCase() === 'map' ? folder : path.join(folder, 'MAP')
+    if (destination) mapLocations.delete(destination.token)
     const token = randomUUID()
+    destination = { token, selection: selection === 'recent' ? undefined : selection }
     mapLocations.set(token, directory)
     return token
   })
@@ -150,10 +181,14 @@ export const registerMap = (
     if (typeof content !== 'string' || Buffer.byteLength(content) > MAX_BYTES)
       throw new Error('저장 데이터가 유효하지 않습니다.')
     if (content.replace(/^\uFEFF/, '').startsWith('Ver.')) {
-      let directory =
-        (options.token ? lookup(options.token) : undefined) ?? activeProject?.directory
+      let directory = options.token ? lookup(options.token) : activeProject?.directory
+      if (options.token && !directory) throw new Error('저장 대상 프로젝트를 다시 선택하세요.')
       let selectedFolder
-      if (!directory || options.saveAs === true) {
+      if (
+        !directory ||
+        path.basename(directory).toLowerCase() !== 'map' ||
+        options.saveAs === true
+      ) {
         const result = await dialog.showOpenDialog(window, {
           title: 'MGS 프로젝트 저장 위치 선택 · RCS 또는 MAP 폴더',
           properties: ['openDirectory', 'createDirectory'],
@@ -169,26 +204,40 @@ export const registerMap = (
         content,
         options.groups ?? '',
         options.auxiliary ?? {},
+        {
+          mapOnly: options.mapOnly === true,
+          sourceName: name,
+          sourceDirectory: options.sourceToken ? lookup(options.sourceToken) : undefined,
+          operation: options.operation,
+          parts: options.parts,
+        },
       )
       let warning
-      if (options.backup !== false) {
+      if (options.backup !== false && options.mapOnly !== true) {
         try {
-          await backupMapVersion(directory, savedName)
+          await backupMapVersion(directory, savedName, options.parts)
         } catch {
           warning = '지도 저장 완료 · !COMPRESSED 압축 백업 실패'
         }
       }
-      if (selectedFolder || activeProject?.directory !== directory) {
-        const folder = selectedFolder ?? path.dirname(directory)
+      const target =
+        !selectedFolder && destination && destination.token === options.token
+          ? destination
+          : undefined
+      if (selectedFolder || target || activeProject?.directory !== directory) {
         try {
-          const project = await selectProject(folder)
-          return { name: savedName, token: project.token, warning }
+          await rememberProject(directory, target?.selection)
         } catch {
-          warning = warning ?? '지도 저장 완료 · 최근 프로젝트 기억 실패'
+          warning = [warning, '지도 저장 완료 · 최근 프로젝트 기억 실패']
+            .filter(Boolean)
+            .join(' · ')
         }
       }
-      const token = activeProject?.directory === directory ? activeProject.token : randomUUID()
-      mapLocations.set(token, directory)
+      if (target) {
+        activeProject = { directory, token: target.token }
+        destination = undefined
+      }
+      const token = activateProject(directory)
       return { name: savedName, token, warning }
     }
     const parsed = JSON.parse(content)

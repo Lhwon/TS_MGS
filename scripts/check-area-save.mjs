@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-area-save.mjs
-  ● 설명: 영역 데이터의 원본 형식과 새 지도 버전 묶음 저장 및 실패 복구 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: check-area-save.mjs
+ * 설명: 영역 데이터의 원본 형식과 새 지도 버전 묶음 저장 및 실패 복구 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -10,15 +10,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
-const require = createRequire(import.meta.url),
-  {
-    chromium,
-  } = require('./playwright.cjs')
-const { saveMapVersion } = require('../dist-electron/save-map.cjs'),
-  { readMapFile } = require('../dist-electron/map-files.cjs')
-const root = path.resolve(import.meta.dirname, '..'),
-  temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-area-')),
-  directory = path.join(temporary, 'MAP')
+const require = createRequire(import.meta.url)
+const { chromium } = require('./playwright.cjs')
+const { saveMapVersion } = require('../dist-electron/save-map.cjs')
+const { readMapFile } = require('../dist-electron/map-files.cjs')
+const root = path.resolve(import.meta.dirname, '..')
+const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-area-'))
+const directory = path.join(temporary, 'MAP')
 const server = await createServer({
   root,
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
@@ -38,8 +36,8 @@ try {
       bay_offset: 'OFFSET_1\t1\t100\t1\t1\t\r\n',
       limit_ports: 'LIMIT_1\t1\t1\t\r\n',
     }
-    const area = parseAreaFiles(files),
-      serialized = serializeAreas(area)
+    const area = parseAreaFiles(files)
+    const serialized = serializeAreas(area)
     if (JSON.stringify(files) !== JSON.stringify(serialized)) throw Error('Area roundtrip')
     const map = emptyDocument()
     map.nodes = [{ id: 1, name: 'N1', x: 0, y: 0 }]
@@ -155,6 +153,7 @@ try {
   })
   const areaDialog = page.getByTestId('area-editor')
   await areaDialog.getByRole('button', { name: '삭제', exact: true }).click()
+  await page.getByTestId('feedback-apply').click()
   await areaDialog.getByRole('button', { name: '적용', exact: true }).click()
   const refs = await page.evaluate(async () => {
     const e = (await import('/src/features/map-editor/index.ts')).useEditor()

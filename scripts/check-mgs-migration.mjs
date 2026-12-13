@@ -1,31 +1,29 @@
 /**
-  ● 파일명: check-mgs-migration.mjs
-  ● 설명: 노드 간격과 참조 재정렬 및 원본 제어값의 저장 복원을 검증하는 이관 회귀 점검
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: check-mgs-migration.mjs
+ * 설명: 노드 간격과 참조 재정렬 및 원본 제어값의 저장 복원을 검증하는 이관 회귀 점검
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-const require = createRequire(import.meta.url),
-  {
-    chromium,
-  } = require('./playwright.cjs')
-const root = path.resolve(import.meta.dirname, '..'),
-  server = await createServer({
-    root,
-    server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
-    plugins: [
-      {
-        name: 'map-context-pointer-positions',
-        enforce: 'pre',
-        transform: (code, id) =>
-          id.replaceAll('\\', '/').endsWith('/map-canvas/lib/MapScene.ts')
-            ? code.replace(
-                '  return {\n    capture,',
-                `
+const require = createRequire(import.meta.url)
+const { chromium } = require('./playwright.cjs')
+const root = path.resolve(import.meta.dirname, '..')
+const server = await createServer({
+  root,
+  server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
+  plugins: [
+    {
+      name: 'map-context-pointer-positions',
+      enforce: 'pre',
+      transform: (code, id) =>
+        id.replaceAll('\\', '/').endsWith('/map-canvas/lib/MapScene.ts')
+          ? code.replace(
+              '  return {\n    capture,',
+              `
   ;(window as any).__contextPoint = (x: number, y: number) => {
     const projected = new THREE.Vector3(x, y, 0).project(camera)
     const box = renderer.domElement.getBoundingClientRect()
@@ -33,11 +31,11 @@ const root = path.resolve(import.meta.dirname, '..'),
   }
   return {
     capture,`,
-              )
-            : undefined,
-      },
-    ],
-  })
+            )
+          : undefined,
+    },
+  ],
+})
 await server.listen()
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 try {
@@ -192,8 +190,8 @@ try {
       m.edges[0].controls.forward.reverse = 0
       m.edges[0].controls.forward.vehicleCorrection = 123
     })
-    const control = serializeLegacy(e.document, e.legacySource),
-      read = previewLegacy(control.content, 'test.jmapx', control.groups)
+    const control = serializeLegacy(e.document, e.legacySource)
+    const read = previewLegacy(control.content, 'test.jmapx', control.groups)
     if (
       read.ports[0].settings.lu_shift !== 125 ||
       read.portGroups[0].id !== 'PG1' ||
@@ -246,8 +244,8 @@ try {
         { id: 'special', from: 1, to: 2, drivingType, direction: 1 },
         { id: 'straight', from: 2, to: 3, drivingType: 1, direction: 1 },
       ]
-      const first = serializeLegacy(special),
-        base = previewLegacy(first.content, 'special.jmapx')
+      const first = serializeLegacy(special)
+      const base = previewLegacy(first.content, 'special.jmapx')
       const degree = base.edges.find((edge) => edge.from === 1).controls
       if (degree.forward.vehicleDegree !== 270000 || degree.backward.vehicleDegree !== 270000)
         throw Error('Special driving reference degree')
@@ -299,14 +297,14 @@ try {
     if (findNearbyNodes(close, 0).pairs !== 1) throw Error('Coincident node detection')
     const portMap = structuredClone(map)
     portMap.ports.push({ ...portMap.ports[0], id: 'P2' })
-    const portSource = serializeLegacy(portMap),
-      portBase = previewLegacy(portSource.content, 'ports.jmapx'),
-      edited = structuredClone(portBase)
+    const portSource = serializeLegacy(portMap)
+    const portBase = previewLegacy(portSource.content, 'ports.jmapx')
+    const edited = structuredClone(portBase)
     edited.ports[0].reservations.startBuffer = [edited.ports[1].uid]
     edited.ports[0].reservations.loadedReserved = [edited.ports[0].uid, edited.ports[1].uid]
     edited.ports[0].bays = [2, 4]
-    const reserved = serializeLegacy(edited, { ...portSource, baseline: portBase }),
-      reread = previewLegacy(reserved.content, 'ports.jmapx')
+    const reserved = serializeLegacy(edited, { ...portSource, baseline: portBase })
+    const reread = previewLegacy(reserved.content, 'ports.jmapx')
     if (
       reread.ports[0].reservations.startBuffer[0] !== edited.ports[1].uid ||
       reread.ports[0].bays.join(',') !== '2,4'
@@ -330,8 +328,8 @@ try {
     )
       throw Error('Reservation repair and delete')
     e.load(reserved.content, 'ports.jmapx')
-    const temporaryPort = e.addPort(1, 0, 0),
-      stablePort = e.addPort(1, 0, 500)
+    const temporaryPort = e.addPort(1, 0, 0)
+    const stablePort = e.addPort(1, 0, 500)
     const stableUid = e.document.ports.find((port) => port.id === stablePort).uid
     e.removePort(temporaryPort)
     if (e.document.ports.find((port) => port.id === stablePort).uid !== stableUid)
@@ -432,6 +430,7 @@ try {
     editor.selectedIds = [1, 2]
   })
   const selectedEditor = page.getByTestId('selected-map-editor')
+  await page.getByTestId('tray-Selection').click()
   await page.getByTestId('edit-selected-node').click()
   await selectedEditor.getByText('Selected Node Edit', { exact: true }).waitFor()
   const property = selectedEditor.locator('[data-field="property"]')
@@ -441,7 +440,7 @@ try {
     'none',
   )
   await property.getByRole('button', { name: 'Set' }).click()
-  await selectedEditor.getByRole('button', { name: 'Node Shift' }).click()
+  await selectedEditor.getByRole('tab', { name: 'Node Shift' }).click()
   await selectedEditor.getByLabel('Y Offset mm', { exact: true }).fill('150')
   await selectedEditor.getByRole('button', { name: 'Run' }).click()
   await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
@@ -452,7 +451,7 @@ try {
   await speed.getByRole('button', { name: 'Set' }).click()
   await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
   await page.getByRole('button', { name: 'Selected Port Edit', exact: true }).click()
-  await selectedEditor.getByRole('button', { name: 'Shape', exact: true }).click()
+  await selectedEditor.getByRole('tab', { name: 'Shape', exact: true }).click()
   const offset = selectedEditor.locator('[data-field="offsetY"]')
   await offset.locator('input').fill('500')
   await offset.getByRole('button', { name: 'Set' }).click()
@@ -482,7 +481,7 @@ try {
     [2, 0, 0],
   ])
   assert.deepEqual(data.ports, [650, 650, 100])
-  await selectedEditor.getByRole('button', { name: 'Main', exact: true }).click()
+  await selectedEditor.getByRole('tab', { name: 'Main', exact: true }).click()
   await selectedEditor.getByLabel('Port ID 접두사', { exact: true }).fill('RACK')
   await selectedEditor.getByRole('button', { name: '포트 추가', exact: true }).click()
   const additions = await page.evaluate(async () => {
@@ -524,6 +523,7 @@ try {
   assert.equal(appearance.outline, 'none')
   assert.equal(appearance.color, appearance.accent)
   await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
+  await page.getByTestId('tray-Selection').click()
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const { emptyDocument, serializeLegacy } = await import('/src/entities/map/index.ts')
@@ -563,14 +563,16 @@ try {
     editor.load(serializeLegacy(map).content, 'context.jmapx')
   })
   await page.waitForFunction(() => !!window.__contextPoint)
+  /** 테스트 대상의 좌표 반환 */
   const point = (x, y) => page.evaluate(([x, y]) => window.__contextPoint(x, y), [x, y])
+  /** 상황 메뉴 호출 재현 */
   const rightClick = async (x, y) => {
     const screen = await point(x, y)
     await page.mouse.click(screen.x, screen.y, { button: 'right' })
   }
   await rightClick(1500, 0)
   const context = page.getByRole('menu')
-  await context.getByRole('menuitem', { name: 'Insert (1)' }).click()
+  await context.getByRole('menuitem', { name: '노드 한 개 삽입' }).click()
   assert.equal(
     await page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -582,7 +584,7 @@ try {
     3,
   )
   await rightClick(0, 0)
-  await context.getByRole('menuitem', { name: 'Repeat Insert' }).click()
+  await context.getByRole('menuitem', { name: '반복 삽입' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '삽입', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(
@@ -593,7 +595,7 @@ try {
     4,
   )
   await rightClick(0, 0)
-  await context.getByRole('menuitem', { name: 'Setting (Connected Path)' }).click()
+  await context.getByRole('menuitem', { name: '연결 경로 설정' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '빈 파일로 시작' }).click()
   await page.getByLabel('제한 사이트 코드 목록').fill('7, 8')
   const routeDownload = page.waitForEvent('download')

@@ -1,27 +1,31 @@
 <!--
-  ● 파일명: MapProjectDialog.vue
-  ● 설명: 기존 MGS 프로젝트와 AGV, SITE, ACS 선택 및 폴더 생성과 복사
-  ● 작성자: 이희원
-  ● 작성일자: 2026-12-11
+  파일명: MapProjectDialog.vue
+  설명: 기존 MGS 프로젝트와 AGV, SITE, ACS 선택 및 폴더 생성과 복사
+  작성자: 이희원
+  작성일자: 2026-12-11
 -->
 <script setup lang="ts">
+import { confirmAction, notify, userMessage } from '@/shared/lib/feedback.ts'
+import { mdiContentCopy, mdiPlus } from '@mdi/js'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import type { MapProjectList, MapProjectSelection } from '@/shared/desktop/bridge.d.ts'
 import AppDialog from '@/shared/ui/AppDialog.vue'
+import ToolButton from '@/shared/ui/ToolButton.vue'
 import FormField from '@/shared/ui/FormField.vue'
 
 type FolderKind = keyof MapProjectSelection
 
 const props = defineProps<{
   busy: boolean
+  saving?: boolean
   choose: (selection?: MapProjectSelection | 'recent') => Promise<boolean>
 }>()
 const open = defineModel<boolean>({ required: true })
 
 // 원본 Project Selection의 항목 순서와 생성 창 제목
 const rows = [
-  { key: 'project', label: 'PJT', title: 'Project' },
-  { key: 'agv', label: 'AGV', title: 'AGV Type' },
+  { key: 'project', label: 'PJT', title: '프로젝트' },
+  { key: 'agv', label: 'AGV', title: 'AGV 유형' },
   { key: 'site', label: 'SITE', title: 'SITE' },
   { key: 'rcs', label: 'ACS', title: 'ACS' },
 ] as const
@@ -57,12 +61,12 @@ const enabled = computed(() => ({
 const title = computed(() => {
   const row = rows.find((item) => item.key === kind.value)!
   const label = kind.value === 'project' ? row.title : row.label
-  return source.value ? `■ ${label} Data Copy (${source.value})` : `■ New ${row.title} Name`
+  return source.value ? `${label} 복사 · ${source.value}` : `새 ${row.title} 이름`
 })
 const parent = computed(
   () =>
     ({
-      project: source.value ? '' : '※ Project must be generated',
+      project: source.value ? '' : '새 프로젝트 이름을 입력해 주세요.',
       agv: selection.project + '\\GS\\',
       site: selection.project + '\\GS\\' + selection.agv + '\\SITE\\',
       rcs: selection.project + '\\RCS\\',
@@ -82,8 +86,10 @@ const select = (key: FolderKind, value: string) => {
 
 /** 파일 작업 실패 원인에서 내부 통신 접두어 제거 */
 const report = (cause: unknown) => {
-  const message = cause instanceof Error ? cause.message : String(cause)
-  error.value = message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+  error.value = userMessage(
+    cause,
+    '프로젝트를 처리할 수 없습니다. 선택한 폴더와 접근 권한을 확인해 주세요.',
+  )
 }
 
 /** 항목별 신규 생성 또는 복사 이름 입력 창 초기화 */
@@ -99,7 +105,16 @@ const edit = (key: FolderKind, copy = false) => {
 const create = async () => {
   const desktop = window.desktop
   if (locked.value || !desktop?.createMapFolder || !desktop.listMapProjects) return
-  if (source.value && !window.confirm('Do you want to copy the project?')) return
+  if (
+    source.value &&
+    !(await confirmAction({
+      title: '프로젝트 데이터 복사',
+      message: source.value + '의 데이터를 ' + name.value + '에 복사하시겠습니까?',
+      action: '복사',
+    }))
+  )
+    return
+  if (!editing.value || locked.value) return
   loading.value = true
   error.value = ''
   try {
@@ -113,6 +128,7 @@ const create = async () => {
     catalog.value = await desktop.listMapProjects()
     select(kind.value, created)
     editing.value = false
+    notify(source.value ? '프로젝트 데이터를 복사했습니다.' : '폴더를 만들었습니다.')
   } catch (cause) {
     report(cause)
   } finally {
@@ -126,7 +142,7 @@ const apply = async (target?: MapProjectSelection | 'recent') => {
   if (target && target !== 'recent') {
     const missing = rows.find(({ key }) => !target[key])
     if (missing) {
-      error.value = `Please select ${missing.label}.`
+      error.value = `${missing.label} 항목을 선택해 주세요.`
       return
     }
   }
@@ -158,43 +174,36 @@ onMounted(async () => {
 <template>
   <AppDialog
     v-model="open"
-    title="■ Project Selection"
-    max-width="405"
+    title="프로젝트 선택"
+    max-width="460"
     card-test-id="map-project-dialog"
     :close-disabled="busy || editing"
-    :show-footer="false"
+    :apply-label="saving ? '저장 위치 선택' : '열기'"
+    apply-icon="mgs:folder"
+    apply-test-id="map-project-apply"
+    :apply-disabled="locked"
+    :apply-loading="busy"
+    @apply="apply({ ...selection })"
   >
-    <template #title-actions>
-      <v-btn
-        text="Open"
-        size="small"
-        variant="outlined"
-        prepend-icon="mgs:folder"
-        data-testid="map-project-apply"
-        :disabled="locked"
-        :loading="busy"
-        @click="apply({ ...selection })"
-      />
-    </template>
-
     <v-sheet
       color="transparent"
-      class="d-flex flex-column ga-2 px-1"
+      class="d-flex flex-column ga-2"
     >
       <FormField
         v-for="row in rows"
         :key="row.key"
         v-slot="{ id }"
-        :label="row.label + ' :'"
-        :label-width="45"
+        :label="row.label"
+        :label-width="48"
+        layout="auto"
       >
         <v-sheet
-          class="d-flex align-center ga-2"
+          class="project-choice"
           color="transparent"
         >
           <v-select
             :id="id"
-            class="flex-1-1-0 min-w-0"
+            class="min-w-0"
             :model-value="selection[row.key]"
             :items="['', ...choices[row.key]]"
             :disabled="locked || !enabled[row.key]"
@@ -216,30 +225,20 @@ onMounted(async () => {
               />
             </template>
           </v-select>
-          <v-btn
-            text="New"
-            width="50"
-            min-width="50"
-            size="small"
+          <ToolButton
+            :label="row.label + ' 새로 만들기'"
+            :icon="mdiPlus"
             :data-testid="'new-' + row.key"
             :disabled="locked || !enabled[row.key]"
             @click="edit(row.key)"
           />
-          <v-btn
+          <ToolButton
             v-if="row.key !== 'site'"
-            text="Copy"
-            width="50"
-            min-width="50"
-            size="small"
+            :label="row.label + ' 복사'"
+            :icon="mdiContentCopy"
             :data-testid="'copy-' + row.key"
             :disabled="locked || !selection[row.key]"
             @click="edit(row.key, true)"
-          />
-          <v-sheet
-            v-else
-            width="50"
-            class="flex-shrink-0"
-            color="transparent"
           />
         </v-sheet>
       </FormField>
@@ -267,52 +266,34 @@ onMounted(async () => {
     v-model="editing"
     :title="title"
     max-width="440"
-    :show-footer="false"
     :close-disabled="loading"
     card-test-id="map-folder-dialog"
+    :apply-label="source ? '복사' : '만들기'"
+    apply-test-id="map-folder-create"
+    :apply-loading="loading"
+    :apply-disabled="!name.trim()"
+    @apply="create"
     @update:model-value="error = ''"
   >
-    <v-sheet
-      class="d-flex ga-2 pa-1"
-      color="transparent"
-    >
-      <v-sheet
-        class="flex-grow-1"
-        color="transparent"
-      >
-        <v-sheet
-          class="d-flex align-center mb-2"
-          color="transparent"
-        >
-          <span class="text-error text-body-2 text-break">{{ parent }}</span>
-          <v-spacer />
-          <v-btn
-            text="Clear"
-            size="small"
-            :disabled="loading"
-            @click="name = ''"
-          />
-        </v-sheet>
-        <v-text-field
-          v-model="name"
-          data-testid="map-folder-name"
-          :aria-label="title"
-          :disabled="loading"
-          hide-details
-          autofocus
-          maxlength="255"
-          @keydown.enter.prevent="create"
-        />
-      </v-sheet>
+    <div class="d-flex align-center ga-2 mb-2">
+      <span class="text-medium-emphasis text-body-2 text-break">{{ parent }}</span>
+      <v-spacer />
       <v-btn
-        text="Create"
-        height="auto"
-        :loading="loading"
-        :disabled="!name.trim()"
-        data-testid="map-folder-create"
-        @click="create"
+        text="지우기"
+        :disabled="loading"
+        @click="name = ''"
       />
-    </v-sheet>
+    </div>
+    <v-text-field
+      v-model="name"
+      data-testid="map-folder-name"
+      :aria-label="title"
+      :disabled="loading"
+      hide-details
+      autofocus
+      maxlength="255"
+      @keydown.enter.prevent="create"
+    />
     <v-alert
       v-if="error"
       type="error"
@@ -322,3 +303,13 @@ onMounted(async () => {
     />
   </AppDialog>
 </template>
+
+<style scoped lang="scss">
+// 복사 기능이 없는 행에서도 선택 필드와 추가 버튼의 동일한 열 유지
+.project-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, var(--studio-button));
+  align-items: center;
+  gap: var(--space-2);
+}
+</style>

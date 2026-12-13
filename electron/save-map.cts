@@ -1,8 +1,8 @@
 /**
-  ● 파일명: save-map.cts
-  ● 설명: 원본 시간 기반 파일명과 MAP 및 DATA 폴더를 사용하는 지도 묶음 저장
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: save-map.cts
+ * 설명: 원본 시간 기반 파일명과 MAP 및 DATA 폴더를 사용하는 지도 묶음 저장
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { hasCode } from './file-error.cjs'
 import fs from 'node:fs/promises'
@@ -10,6 +10,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { prepareBundle, type SaveContext } from './map-save-settings.cjs'
 import { MAX_BYTES } from './map-files.cjs'
 
 /**
@@ -60,13 +61,23 @@ const validate = (content: string, groups: string) => {
  * @param groups 포트 그룹 문자열
  * @returns 저장을 완료한 지도 파일명
  */
-const saveMapVersion = async (
+const writeVersion = async (
   directory: string,
   content: string,
   groups = '',
   auxiliary: Record<string, string> = {},
+  context: SaveContext = {},
 ) => {
   validate(content, groups)
+  const { parts } = context
+  if (
+    parts !== undefined &&
+    (!parts ||
+      [parts.fmd, parts.blk, parts.pof, parts.commands, parts.portGroups].some(
+        (flag) => typeof flag !== 'boolean',
+      ))
+  )
+    throw new Error('저장할 자료 선택을 확인하세요.')
   if (!auxiliary || typeof auxiliary !== 'object' || Array.isArray(auxiliary))
     throw new Error('부가 저장 데이터 형식을 확인하세요.')
   for (const [key, value] of Object.entries(auxiliary))
@@ -80,44 +91,72 @@ const saveMapVersion = async (
       throw new Error('허용되지 않은 부가 저장 데이터입니다.')
   await fs.mkdir(directory, { recursive: true })
   const dataDirectory = path.join(directory, '..', 'DATA')
-  const includeGroups = !!groups || content.replace(/^\uFEFF/, '').startsWith('Ver.25')
-  if (includeGroups || Object.keys(auxiliary).length)
-    await fs.mkdir(dataDirectory, { recursive: true })
+  const grid = content.split('\n', 2)[1].split('\t')[5] === '1'
+  const bundle = context.mapOnly
+    ? undefined
+    : await prepareBundle(directory, content, context, grid)
   for (let attempt = 0; attempt < 120; attempt++) {
     const name = mapName(new Date(Date.now() + attempt * 1000))
-    const mapFile = path.join(directory, name)
-    const groupFile = path.join(dataDirectory, `${path.parse(name).name}_port_group.bem`)
-    const staged = []
-    const committed = []
+    const stem = path.parse(name).name
+    const files: { target: string; data: string | Buffer; replace?: boolean }[] = []
+    if (bundle) {
+      for (const file of bundle.settings)
+        files.push({ ...file, replace: file.target.endsWith('.INI') })
+      /** 저장 요청의 파일 내용 구성 */
+      const data = (file: string, value: string) =>
+        files.push({ target: path.join(dataDirectory, file), data: value })
+      if (parts?.portGroups !== false && content.replace(/^\uFEFF/, '').startsWith('Ver.25'))
+        data(stem + '_port_group.bem', groups)
+      for (const [key, value] of Object.entries(auxiliary)) {
+        if (grid && (key === 'aes' || key === 'path_around')) continue
+        data(
+          key === 'aes' ? path.join('TRAFFIC', stem + '.aesx') : stem + '_' + key + '.bem',
+          value,
+        )
+      }
+      if (bundle.traffic) {
+        if (parts?.fmd !== false) data(stem + '.fmd', bundle.traffic.fmd)
+        if (parts?.blk !== false) data(stem + '.blk', bundle.traffic.blk)
+        if (parts?.pof !== false) data(path.join('TRAFFIC', stem + '.pof'), bundle.traffic.pof)
+      }
+    }
+    files.push({ target: path.join(directory, name), data: content })
+    const staged: string[] = []
+    const committed: { target: string; previous?: string }[] = []
     try {
-      const files = includeGroups
-        ? [
-            [groupFile, groups],
-            [mapFile, content],
-          ]
-        : [[mapFile, content]]
-      files.unshift(
-        ...Object.entries(auxiliary).map(([suffix, text]) => [
-          suffix === 'aes'
-            ? path.join(dataDirectory, 'TRAFFIC', `${path.parse(name).name}.aesx`)
-            : path.join(dataDirectory, `${path.parse(name).name}_${suffix}.bem`),
-          text,
-        ]),
-      )
-      for (const [file, text] of files) {
-        await fs.mkdir(path.dirname(file), { recursive: true })
-        const temporary = `${file}.${randomUUID()}.tmp`
+      for (const { target, data } of files) {
+        if (Buffer.byteLength(data) > MAX_BYTES)
+          throw new Error('저장 자료가 32MB를 초과합니다. ' + path.basename(target))
+        await fs.mkdir(path.dirname(target), { recursive: true })
+        const temporary = target + '.' + randomUUID() + '.tmp'
         staged.push(temporary)
-        await fs.writeFile(temporary, text, { encoding: 'utf8', flag: 'wx' })
+        await fs.writeFile(temporary, data, { flag: 'wx' })
       }
-      for (let index = 0; index < files.length; index++) {
-        // 동일 볼륨 하드 링크로 완성한 파일만 공개하며 기존 버전의 덮어쓰기를 차단하는 확정
-        await fs.link(staged[index], files[index][0])
-        committed.push(files[index][0])
+      for (const [index, { target, replace }] of files.entries()) {
+        if (replace) {
+          const previous = staged[index] + '.old'
+          try {
+            await fs.link(target, previous)
+          } catch (error) {
+            if (!hasCode(error, 'ENOENT')) throw error
+            await fs.link(staged[index], target)
+            committed.push({ target })
+            continue
+          }
+          committed.push({ target, previous })
+          await fs.rename(staged[index], target)
+        } else {
+          await fs.link(staged[index], target)
+          committed.push({ target })
+        }
       }
+      for (const { previous } of committed) if (previous) await fs.unlink(previous).catch(() => {})
       return name
     } catch (error) {
-      for (const file of committed) await fs.unlink(file).catch(() => {})
+      for (const { target, previous } of committed.reverse()) {
+        if (previous) await fs.rename(previous, target)
+        else await fs.unlink(target)
+      }
       if (!hasCode(error, 'EEXIST')) throw error
     } finally {
       for (const file of staged) await fs.unlink(file).catch(() => {})
@@ -126,12 +165,29 @@ const saveMapVersion = async (
   throw new Error('동일 시각의 지도 파일이 너무 많습니다. 잠시 후 저장하세요.')
 }
 
+// 공통 설정 및 명령 파일을 동시에 갱신하지 않도록 프로젝트별 저장 순서 유지
+const pending = new Map<string, Promise<string>>()
+/** 같은 프로젝트의 직전 저장이 끝난 뒤 현재 스냅샷 저장 */
+const saveMapVersion = async (...args: Parameters<typeof writeVersion>) => {
+  const key = path.resolve(args[0]).toLowerCase()
+  const task = (pending.get(key) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => writeVersion(...args))
+  pending.set(key, task)
+  try {
+    return await task
+  } finally {
+    if (pending.get(key) === task) pending.delete(key)
+  }
+}
+
 /** 저장한 버전의 지도와 부가 파일을 원본 폴더 구조로 압축 */
-const backupMapVersion = async (directory: string, name: string) => {
+const backupMapVersion = async (directory: string, name: string, parts?: SaveContext['parts']) => {
   if (!/^\d{8}_\d{6}\.jmapx$/.test(name)) throw new Error('백업할 지도 파일명을 확인하세요.')
   const root = path.dirname(directory)
   const data = path.join(root, 'DATA')
   const stem = path.parse(name).name
+  /** 선택한 부속 파일의 저장 항목 구성 */
   const optionalEntries = (folder: string) =>
     fs.readdir(folder, { withFileTypes: true }).catch((error) => {
       if (hasCode(error, 'ENOENT')) return []
@@ -143,11 +199,22 @@ const backupMapVersion = async (directory: string, name: string) => {
   ])
   const files = [
     path.relative(root, path.join(directory, name)),
+    path.join('SETTING', 'TEMP.INI'),
     ...entries
-      .filter((entry) => entry.isFile() && entry.name.startsWith(stem + '_'))
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          (entry.name === stem + '.fmd' ||
+            entry.name === stem + '.blk' ||
+            (parts?.commands !== false && entry.name === 'scmd_group.dat') ||
+            (entry.name.startsWith(stem + '_') && entry.name.endsWith('.bem'))),
+      )
       .map((entry) => path.join('DATA', entry.name)),
     ...traffic
-      .filter((entry) => entry.isFile() && entry.name === stem + '.aesx')
+      .filter(
+        (entry) =>
+          entry.isFile() && (entry.name === stem + '.aesx' || entry.name === stem + '.pof'),
+      )
       .map((entry) => path.join('DATA', 'TRAFFIC', entry.name)),
   ]
   const output = path.join(root, '!COMPRESSED')

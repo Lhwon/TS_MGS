@@ -20,6 +20,20 @@ export interface MapProjectSelection {
   rcs: string
 }
 
+export interface MapSaveParts {
+  fmd: boolean
+  blk: boolean
+  pof: boolean
+  commands: boolean
+  portGroups: boolean
+}
+
+export interface MapOperation {
+  use_order_shift: boolean
+  agv_without_map: boolean
+  use_scmd_group: boolean
+}
+
 export interface MapFolderRequest {
   kind: keyof MapProjectSelection
   project: string
@@ -60,7 +74,9 @@ export interface DesktopBridge {
     context: string
     history: AssistantHistory[]
   }): Promise<AssistantTurn>
+  onAiText?(callback: (event: { id: string; text: string }) => void): () => void
   aiAnalyzeDrawing?(payload: {
+    model?: string
     id: string
     image: string
     task?: 'overview' | 'objects'
@@ -86,7 +102,8 @@ export interface DesktopBridge {
   listMapProjects?(): Promise<MapProjectList>
   openMapFolder(selection?: MapProjectSelection): Promise<DesktopMapProject | null>
   restoreMapProject?(): Promise<DesktopMapProject | null>
-  selectSaveProject?(): Promise<string | null>
+  readMapOperation?(token: string): Promise<MapOperation>
+  selectSaveProject?(selection?: MapProjectSelection | 'recent'): Promise<string | null>
   showProjectFolder(token: string): Promise<void>
   readProjectBayFilter?(token: string): Promise<number[]>
   saveProjectBayFilter?(token: string, list: number[]): Promise<void>
@@ -107,17 +124,32 @@ export interface DesktopBridge {
       auxiliary?: Record<string, string>
       saveAs?: boolean
       backup?: boolean
+      mapOnly?: boolean
+      operation?: MapOperation
+      parts?: MapSaveParts
+      sourceToken?: string
     },
   ): Promise<{ name: string; token?: string; warning?: string } | null>
   openScene(): Promise<SceneFile | null>
   readProjectScene?(token: string): Promise<SceneFile | null>
   /** 외부 바이너리 저장과 설계 파일 읽기 작업의 브리지 정의 */
-  saveScene(content: string, name: string, token?: string): Promise<SceneFile | string | null>
-  exportScene(content: string, token?: string): Promise<string | null>
+  prepareSceneWrite?(
+    token: string | undefined,
+    deployment: boolean,
+  ): Promise<{ id: string; exists: boolean } | null>
+  saveScene(
+    content: string,
+    name: string,
+    token?: string,
+    approval?: string,
+  ): Promise<SceneFile | string | null>
+  exportScene(content: string, token?: string, approval?: string): Promise<string | null>
   readSceneResource?(reference: SceneResource): Promise<ArrayBuffer>
   stageSceneModel?(bytes: ArrayBuffer): Promise<SceneResource>
   stageSceneTexture?(bytes: ArrayBuffer): Promise<SceneResource>
   setDirty(dirty: boolean): void
+  onCloseRequest?(listener: (id: string) => void): () => void
+  replyClose?(id: string, result: 'pending' | 'cancel' | 'approve'): void
 }
 
 // 구버전 브리지의 선택 기능도 현재 배포본에서는 모두 구현
@@ -128,6 +160,7 @@ export type GlbProgress = Parameters<Parameters<DesktopApi['onGlbProgress']>[0]>
 export interface IpcRequests {
   'map:open': DesktopApi['openMap']
   'map:restore-project': DesktopApi['restoreMapProject']
+  'map:operation': DesktopApi['readMapOperation']
   'map:select-save-project': DesktopApi['selectSaveProject']
   'map:create-folder': DesktopApi['createMapFolder']
   'map:list-projects': DesktopApi['listMapProjects']
@@ -136,6 +169,7 @@ export interface IpcRequests {
   'map:save': DesktopApi['saveMap']
   'scene:open': DesktopApi['openScene']
   'scene:read-project': DesktopApi['readProjectScene']
+  'scene:prepare-write': DesktopApi['prepareSceneWrite']
   'scene:save': DesktopApi['saveScene']
   'scene:export': DesktopApi['exportScene']
   'ai:status': DesktopApi['aiStatus']
@@ -160,5 +194,6 @@ export interface IpcRequests {
 }
 export interface IpcEvents {
   'map:dirty': DesktopApi['setDirty']
+  'app:close-result': DesktopApi['replyClose']
   'ai:cancel': DesktopApi['cancelAi']
 }

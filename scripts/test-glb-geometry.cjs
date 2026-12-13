@@ -19,6 +19,8 @@ const {
 } = require('../dist-electron/ai/glb/modeling.cjs')
 const {
   detachedParts,
+  assemblyIssues,
+  fitContact,
   partGeometryIssues,
   requestedGeometryIssues,
   verifyGlb,
@@ -503,6 +505,41 @@ const run = async () => {
     }),
     [],
   )
+  // 단순 외곽 연결 검사로 구별되지 않는 관통과 잘못된 지지 관계 검증
+  const upright = { id: 'upright', lower: [0, 0, 0], upper: [0.1, 0.1, 1] }
+  const contact = {
+    object: 'upper',
+    target: 'upright',
+    axis: 'Z',
+    anchor: 'min',
+    targetAnchor: 'max',
+  }
+  assert.equal(assemblyIssues([upright, upper])[0].kind, 'penetration')
+  const offsetPart = { ...upright, lower: [-0.05, 0.95, 0], upper: [0.05, 1.05, 1] }
+  assert.deepEqual(
+    fitContact(offsetPart, upper, 'Z').map(({ axis, anchor }) => [axis, anchor]),
+    [
+      ['X', 'min'],
+      ['Y', 'max'],
+    ],
+  )
+  assert.deepEqual(fitContact(upright, upper, 'Z'), [])
+  assert.equal(assemblyIssues([{ ...upright, lower: [-0.05, -0.05, 0] }, upper])[0].axis, 'Z')
+  assert.equal(assemblyIssues([upright, upper], [contact])[0].kind, 'contact')
+  const flush = { ...upright, upper: [0.1, 0.1, 0.8] }
+  assert.deepEqual(assemblyIssues([flush, upper], [contact]), [])
+  assert.equal(
+    assemblyIssues([flush, { ...upper, lower: [0.2, 0.2, 0.8] }], [contact])[0].kind,
+    'contact',
+  )
+  assert.deepEqual(
+    assemblyIssues([flush, { ...upper, lower: [0, 0, 0.85] }], [{ ...contact, offset: 0.05 }]),
+    [],
+  )
+  assert.deepEqual(
+    assemblyIssues([upright, { ...upper, lower: [1, 0, 0.8], upper: [2, 1, 0.9] }]),
+    [],
+  )
   const blender = process.env.TS_MGS_TEST_BLENDER ?? (await discover())
   assert.ok(blender, 'Blender 실행 환경 필요')
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-geometry-'))
@@ -592,7 +629,7 @@ const run = async () => {
     assert.ok(parts.find(({ id }) => id === 'ThroughCut').throughTopology)
     assert.deepEqual(
       requestedGeometryIssues(
-        '관통 구멍을 만들어 줘',
+        ['opening'],
         parts.filter(({ id }) => id === 'FoldL'),
         operations,
       ).map(({ kind }) => kind),
@@ -600,7 +637,7 @@ const run = async () => {
     )
     assert.deepEqual(
       requestedGeometryIssues(
-        '돌출 리브',
+        ['ridge'],
         parts.filter(({ id }) => id === 'Narrow'),
         operations,
       ),

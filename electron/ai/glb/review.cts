@@ -32,6 +32,8 @@ import { revisionSchema, revise } from './specification.cjs'
 import {
   planPartId,
   detachedParts,
+  assemblyIssues,
+  fitContact,
   partGeometryIssues,
   requestedGeometryIssues,
 } from './validation.cjs'
@@ -136,7 +138,7 @@ const reviewDesign = async (
   if (
     localFeatures &&
     current &&
-    !localFeatures.some(({ objectId, id }) =>
+    !localFeatures.every(({ objectId, id }) =>
       current?.operations.some(
         ({ object, featureId, failed, ineffective }) =>
           object === objectId && featureId === id && !failed && !ineffective,
@@ -155,13 +157,19 @@ const reviewDesign = async (
     const budget = stageTime(650, 44000, 6000)
     if (!candidate) return { issues: [] }
     const spatialIssues: Issue[] = [
+      ...assemblyIssues(candidate.parts, design.alignments),
       ...detachedParts(candidate),
       ...partGeometryIssues(
         base && !shapeEdit ? undefined : plan,
         candidate.parts,
         candidate.operations,
       ),
-      ...requestedGeometryIssues(prompt, candidate.parts, candidate.operations),
+      ...requestedGeometryIssues(
+        intent.route.requiredFeatures ?? [],
+        candidate.parts,
+        candidate.operations,
+        prompt,
+      ),
     ]
     const spatial = !!candidate.parts?.length
     if (localFeatures) return { issues: spatialIssues, spatial }
@@ -342,55 +350,141 @@ const reviewDesign = async (
       if (repairBudget < 4000) break
       progress('reviewing')
       metrics.repairs++
-      const patch = await structured<Partial<Design> & Revision>(
-        modelRequest,
-        model,
-        rebuild ? engine.schema : revisionSchema,
-        [
-          {
-            role: 'system',
-            content:
-              planner +
-              (rebuild ? designGuide : operationsGuide) +
-              (rebuild
-                ? ' Build a complete alternate assembly to resolve the measured model failure. Recover connected solids and curved shapes. Keep horizontal length along Y and vertical height along Z. Copy evidenced plan IDs. Match the requested physical dimensions before scaling. Source photos are first, previous renders follow.'
-                : ' Repair only failed parts by ID. Source photos appear first, neutral or color renders follow. Preserve other parts and dimensions. Output a minimal patch.'),
-          },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              request: prompt,
-              design: rebuild ? undefined : spec,
-              envelope,
-              expectedDimensions: dimensions,
-              plan: rebuild ? plan : undefined,
-              failure: repairFailure ? diagnostic(repairFailure) : geometryIssue?.slice(0, 500),
-              dimensions: current?.measured.dimensions,
-              warnings: current?.measured.warnings,
-              comparison: current?.visual?.pairs,
-              projections: rebuild ? projections : undefined,
-              issues,
-              parts: focusParts,
-              photoOrder: evidence.selected,
-            }),
-            ...(supportsVision && references.length
-              ? {
-                  images: [...evidence.images, ...renders.map((render) => render.split(',')[1])],
-                }
-              : {}),
-          },
-        ],
-        AbortSignal.any([signal, AbortSignal.timeout(repairBudget)]),
-        rebuild ? 4000 : 2200,
-        contextSize,
+      // 첫 보정에서는 관통한 부품의 관계만 모델이 판단하고 좌표 계산은 Blender에 위임
+      const crossings = issues.filter(
+        (issue) =>
+          issue.kind === 'penetration' &&
+          issue.axis &&
+          issue.related?.length === 2 &&
+          !spec.alignments?.some((entry) => entry.object === issue.id && entry.axis === issue.axis),
       )
-      progress('checking')
-      let revised
-      if (rebuild) revised = validateDesign(engine.compile(patch))
-      else {
-        const scoped = focusRepair(patch, spec, affected)
-        assertRemovalIntent(scoped, spec, '')
-        revised = validateDesign(revise(spec, scoped))
+      const alignOnly = attempt === 0 && !base && !rebuild && crossings.length > 0
+      const repairSignal = AbortSignal.any([signal, AbortSignal.timeout(repairBudget)])
+      let revised: Design
+      if (alignOnly) {
+        const pairs = crossings.map(({ id, axis, related }) => ({
+          moving: id,
+          reference: related?.[1],
+          axis,
+        }))
+        const decisions = await structured<Record<string, unknown>>(
+          modelRequest,
+          model,
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ...Object.fromEntries(
+                pairs.map(({ moving, reference }, i) => [
+                  'upperPart' + i,
+                  { type: 'string', enum: [moving, reference, 'keep'] },
+                ]),
+              ),
+              fullContact: { type: 'boolean' },
+            },
+            required: [...pairs.map((_, i) => 'upperPart' + i), 'fullContact'],
+          },
+          [
+            {
+              role: 'system',
+              content:
+                'Identify the intended upper part of each overlapping pair in the assembled product. For Z, return the exact ID of the part resting ON TOP of the other part, farther from the floor. A support goes UNDER the part it carries. For X or Y choose the part toward the positive axis. Use keep for intentional penetration or uncertainty. Current coordinates are incorrect. Decide from the user request and functional roles. Set fullContact=true when the smaller moving faces must fit entirely inside their mating surfaces for stable support. Set false if any deliberate overhang or offset is required.',
+            },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                request: prompt,
+                pairs: Object.fromEntries(pairs.map((pair, i) => ['pair' + i, pair])),
+              }),
+            },
+          ],
+          repairSignal,
+          256,
+          contextSize,
+        )
+        const alignments = [...(spec.alignments ?? [])]
+        for (const [index, { moving, reference, axis }] of pairs.entries()) {
+          const decision = decisions?.['upperPart' + index]
+          if (!reference || !axis || (decision !== moving && decision !== reference)) continue
+          if (alignments.some((entry) => entry.object === moving && entry.axis === axis)) continue
+          alignments.push({
+            object: moving,
+            target: reference,
+            axis,
+            anchor: decision === reference ? 'max' : 'min',
+            targetAnchor: decision === reference ? 'min' : 'max',
+            offset: 0,
+          })
+          const part = current?.parts.find((item) => item.id === moving)
+          const target = current?.parts.find((item) => item.id === reference)
+          if (decisions.fullContact === true && part && target) {
+            for (const constraint of fitContact(part, target, axis)) {
+              if (
+                !alignments.some(
+                  (entry) => entry.object === moving && entry.axis === constraint.axis,
+                )
+              )
+                alignments.push(constraint)
+            }
+          }
+        }
+        if (alignments.length === (spec.alignments?.length ?? 0)) continue
+        progress('checking')
+        revised = validateDesign({ ...spec, alignments })
+      } else {
+        const patch = await structured<Partial<Design> & Revision>(
+          modelRequest,
+          model,
+          rebuild ? engine.schema : revisionSchema,
+          [
+            {
+              role: 'system',
+              content:
+                planner +
+                (rebuild ? designGuide : operationsGuide) +
+                (rebuild
+                  ? ' Build a complete alternate assembly to resolve the measured model failure. Recover connected solids and curved shapes. Keep horizontal length along Y and vertical height along Z. Copy evidenced plan IDs. Match the requested physical dimensions before scaling. Source photos are first, previous renders follow.'
+                  : ' Repair only failed parts by ID. Source photos appear first, neutral or color renders follow. Preserve other parts and dimensions. Output a minimal patch.'),
+            },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                request: prompt,
+                design: rebuild ? undefined : spec,
+                envelope,
+                expectedDimensions: dimensions,
+                plan: rebuild ? plan : undefined,
+                failure: repairFailure ? diagnostic(repairFailure) : geometryIssue?.slice(0, 500),
+                dimensions: current?.measured.dimensions,
+                warnings: current?.measured.warnings,
+                comparison: current?.visual?.pairs,
+                projections: rebuild ? projections : undefined,
+                issues,
+                measuredParts: current?.parts
+                  .filter((part) => affected.has(part.id))
+                  .slice(0, 12)
+                  .map(({ id, lower, upper }) => ({ id, lower, upper })),
+                parts: focusParts,
+                photoOrder: evidence.selected,
+              }),
+              ...(supportsVision && references.length
+                ? {
+                    images: [...evidence.images, ...renders.map((render) => render.split(',')[1])],
+                  }
+                : {}),
+            },
+          ],
+          repairSignal,
+          rebuild ? 4000 : 2200,
+          contextSize,
+        )
+        progress('checking')
+        if (rebuild) revised = validateDesign(engine.compile(patch))
+        else {
+          const scoped = focusRepair(patch, spec, affected)
+          assertRemovalIntent(scoped, spec, false)
+          revised = validateDesign(revise(spec, scoped))
+        }
       }
       if (isDeepStrictEqual(effectiveDesign(revised), effectiveDesign(spec))) break
       {

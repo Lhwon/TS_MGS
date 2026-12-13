@@ -65,44 +65,55 @@ const server = createServer(async (request, response) => {
             done: true,
             message: {
               content: JSON.stringify(
-                failRegeneration && properties?.schemaVersion
-                  ? { ...specification, objects: [] }
-                  : properties?.action
-                    ? {
-                        action: 'create',
-                        request: '산업용 작업대 생성',
-                      }
-                    : properties?.subject
+                properties?.goal
+                  ? {
+                      target: 'create_asset',
+                      goal: '첨부한 다각도 사진의 작업대를 GLB로 만들어 줘.',
+                      source: 'attached',
+                    }
+                  : failRegeneration && properties?.schemaVersion
+                    ? { ...specification, objects: [] }
+                    : properties?.action
                       ? {
-                          subject: '작업대',
-                          parts: [
-                            { name: '상판', count: 1, cue: '수평 판' },
-                            { name: '다리', count: 4, cue: '모서리에 위치한 지지대' },
-                          ],
-                          hasOpenSpace: true,
-                          silhouette: '얇은 직사각형 상판과 네 모서리 지지대',
+                          action: 'create',
+                          request: '산업용 작업대 생성',
                         }
-                      : properties?.parts
+                      : properties?.subject
                         ? {
+                            subject: '작업대',
                             parts: [
-                              { id: 'top', intent: '수평 판', construction: 'box', operations: [] },
+                              { name: '상판', count: 1, cue: '수평 판' },
+                              { name: '다리', count: 4, cue: '모서리에 위치한 지지대' },
                             ],
+                            hasOpenSpace: true,
+                            silhouette: '얇은 직사각형 상판과 네 모서리 지지대',
                           }
-                        : properties?.review
-                          ? { review: '형상 검토 완료', issues: [] }
-                          : properties?.removeObjects
-                            ? { objects: [{ id: 'top', cornerRadius: 0.015 }] }
-                            : body.messages?.some(({ content }) =>
-                                  content.includes('Prior validation'),
-                                )
-                              ? {
-                                  ...specification,
-                                  objects: [
-                                    { ...specification.objects[0], cornerRadius: 0.015 },
-                                    specification.objects[1],
-                                  ],
-                                }
-                              : specification,
+                        : properties?.parts
+                          ? {
+                              parts: [
+                                {
+                                  id: 'top',
+                                  intent: '수평 판',
+                                  construction: 'box',
+                                  operations: [],
+                                },
+                              ],
+                            }
+                          : properties?.review
+                            ? { review: '형상 검토 완료', issues: [] }
+                            : properties?.removeObjects
+                              ? { objects: [{ id: 'top', cornerRadius: 0.015 }] }
+                              : body.messages?.some(({ content }) =>
+                                    content.includes('Prior validation'),
+                                  )
+                                ? {
+                                    ...specification,
+                                    objects: [
+                                      { ...specification.objects[0], cornerRadius: 0.015 },
+                                      specification.objects[1],
+                                    ],
+                                  }
+                                : specification,
               ),
             },
           }

@@ -15,6 +15,7 @@ import type {
   Route,
 } from './types.cjs'
 import {
+  canLoftPhoto,
   curvedSpecificationSchema,
   formedPanel,
   panelParameters,
@@ -30,63 +31,15 @@ import { parseValues } from './schema.cjs'
 const units: Record<string, number> = { mm: 0.001, cm: 0.01, m: 1 }
 const formedFeatures = new Set(['curvature', 'bend', 'recess', 'ridge'])
 const formedConstructions = new Set(['surface', 'sweep', 'curve', 'loft'])
-const reliefTerms = {
-  recess: /패임|홈|국소\s*오목|recess|groove|localized concavity/i,
-  ridge: /돌출|리브|돌기|ridge|\brib\b|emboss|raised/i,
-}
-
-/** 원문에 폭과 변위가 기록된 단일 S자 특징을 물리 치수로 복구 */
-const explicitRelief = (prompt: string) => {
-  const match = /(?:[sSＳ]\s*자|\bS[- ](?:shaped|curve)\b)[^.!?\n]{0,100}/i.exec(prompt)
-  if (!match) return undefined
-  const clause = prompt.slice(Math.max(0, match.index - 36), match.index + match[0].length)
-  if (/넣지\s*마|제거|삭제|without|do not/i.test(clause)) return undefined
-  const kind: Relief['kind'] | undefined =
-    reliefTerms.recess.test(clause) || /홈/.test(clause)
-      ? 'recess'
-      : reliefTerms.ridge.test(clause)
-        ? 'ridge'
-        : undefined
-  /** 치수 항목에서 크기 추출 */
-  const size = (label: string) => {
-    const measure = new RegExp(
-      `(?:${label})\\s*(?:는|은|:)?\\s*(\\d+(?:\\.\\d+)?)\\s*(mm|cm|m)(?![a-z])`,
-      'i',
-    ).exec(clause)
-    return measure ? Number(measure[1]) * units[measure[2].toLowerCase()] : 0
-  }
-  const widthMeters = size('폭|너비|width')
-  const amount = size(kind === 'ridge' ? '높이|height' : '깊이|depth')
-  if (!kind || !(widthMeters >= 0.0001 && widthMeters <= 2 && amount >= 0.0001 && amount <= 0.5))
-    return undefined
-  return { kind, widthMeters, [kind === 'ridge' ? 'height' : 'depth']: amount }
-}
-
 const curvedGuide =
   ' Build the main shape from profiles and features. For a curved or folded sheet, use formedPanel: size=[width, length] in meters, rise=[crosswise center rise, lengthwise center rise], positive rise convex, negative concave, thickness in meters, orientation horizontal or upright. X is width; upright length is Z, horizontal length is Y. A formedPanel builds one continuous mesh with its own thickness. Optional profileType fold produces straight facets. Relief uses id, kind recess or ridge, a nonempty normalized region [u0,v0,u1,v1], and a direction. Use depth for a recess and height for a ridge, signed displacement is computed by the engine. ' +
   'Use box with cornerRadius for intentional planar faces and genuinely rounded plan corners. Use loft for changing transverse sections, sweep for a path and revolve for axisymmetric parts. If a frontal projection with usable masked profile is supplied, photoLoft may reference its original photoIndex and use dimensions in XYZ with ordered [width,height] sectionScales; physical scale is never taken from pixels. Do not approximate required curved or relief surfaces by stacking boxes. Assemble in the same coordinate frame.'
 
 const singlePanelGuide =
-  'Return only physical parameters of one continuous panel. Size=[width,length] in meters; horizontal length is depth, upright length is height. Rise=[signed crosswise center rise,signed lengthwise center rise] in meters, convex positive and concave negative. Panel thickness is not total height. Use an empty relief array when no features are requested. Grooves and ribs belong to relief: positive depth for a recess or positive height for a ridge. Use pathShape=sCurve for an S path and widthMeters for its full width. For custom curves use line as normalized UV control points. For straight features use two points or region [u0,v0,u1,v1] and direction longitudinal/transverse. Keep explicit measurements and a stable id for each feature.'
+  'Return only physical parameters of one continuous panel. Size=[width,length] in meters; horizontal length is depth, upright length is height. Rise=[signed crosswise center rise,signed lengthwise center rise] in meters, convex positive and concave negative. Panel thickness is not total height. Use an empty relief array when no features are requested. Grooves and ribs belong to relief: positive depth for a recess or positive height for a ridge. Use pathShape=sCurve with four normalized UV Bezier points, two controls on opposite sides of the chord, for an S path and widthMeters for its full width. For custom curves use line as normalized UV control points. For straight features use two points or region [u0,v0,u1,v1] and direction longitudinal/transverse. Keep explicit measurements and a stable id for each feature.'
 
 const roundedGuide =
   ' Keep planar faces and make the rounded outline with one rounded footprint per solid. A box with cornerRadius has real circular corners in XY with unchanged Z height. Put the explicit radius in cornerRadius in meters. For an asymmetric planar outline use extrude with a closed 2D outline. Use loft only when the cross section intentionally changes. Locate neighboring fixtures using shared dimensions instead of placing separate blocks near the rounded corners.'
-
-/** 분류 응답에서 생략된 형상 계열을 사용자가 명시한 표면 특징으로 보완 */
-const geometryIntent = (route: Route, prompt: string) => ({
-  ...route,
-  form:
-    route.form ??
-    (/곡면|곡률|굴곡|\bcurved\s+(?:face|surface|panel)\b/i.test(prompt)
-      ? 'formedSurface'
-      : undefined),
-})
-
-/** 부착물 또는 프레임을 포함하는 전체 조립과 단일 패널 요청 구분 */
-const requestsSinglePanel = (prompt: string) =>
-  /(?:패널|판재|부품)\s*만|^\s*(?:단일|한\s*장의|single panel\b|one sheet\b)\s|\bpanel only\b/i.test(
-    prompt,
-  )
 
 /**
  * 요청 계획과 부품의 실측 단서로 형상 계열 선택
@@ -104,6 +57,7 @@ const selectModelingFamily = (
 ) => {
   const parts = [...(reference?.parts ?? []), ...(plan?.parts ?? [])]
   if (
+    route.requiredFeatures?.some((kind) => formedFeatures.has(kind)) ||
     parts.some(({ features }) =>
       features?.some(
         ({ kind, source, confidence }) =>
@@ -116,13 +70,11 @@ const selectModelingFamily = (
     return 'curved'
   if (
     route.form !== 'planarAssembly' &&
-    (route.complexity === 'complex' ||
-      plan?.parts.some(({ construction }) => formedConstructions.has(construction)) ||
+    (plan?.parts.some(({ construction }) => formedConstructions.has(construction)) ||
       (reference?.parts.some(({ category }) => category === 'sectioned') &&
         projections.some(
-          ({ view, viewSource, profile }) =>
+          ({ view, profile }) =>
             ['front', 'rear', 'left', 'side'].includes(view ?? '') &&
-            viewSource === 'filename' &&
             profile?.usable &&
             profile.curveRatio >= 0.34,
         )))
@@ -232,6 +184,7 @@ const compileSinglePanel = (
   part: Pick<Part, 'id' | 'intent' | 'referenceId' | 'features'>,
   dimensions: Dimensions,
   prompt: string,
+  required: readonly string[] = [],
 ) => {
   const parameters: {
     material?: Design['materials'][number]
@@ -267,36 +220,30 @@ const compileSinglePanel = (
     const sign = polarity ? (polarity === '오목' ? -1 : 1) : Math.sign(rise[axis]) || 1
     rise[axis] = sign * Number(match[1]) * units[match[2].toLowerCase()]
   }
-  const features = panel.relief.filter(
-    ({ kind }) =>
-      reliefTerms[kind].test(prompt) ||
-      (part.referenceId &&
-        part.features?.some((feature) => feature.kind === kind && feature.source === 'observed')),
-  )
-  const explicit = explicitRelief(prompt)
-  const observed = part.features?.find(
-    ({ kind, source }) => source === 'observed' && kind === explicit?.kind,
-  )
-  if (explicit && features.length <= 1) {
-    const existing = features[0]?.kind === explicit.kind ? features[0] : undefined
-    features[0] = {
-      ...existing,
-      ...explicit,
-      id: existing?.id ?? observed?.id ?? 'surface_relief',
-      pathShape: 'sCurve',
-    }
+  // 명세에 포함된 실제 가공 경로는 표현 언어에 관계없이 유지
+  const expected = new Set([...required, ...(part.features ?? []).map((feature) => feature.kind)])
+  const relief = panel.relief
+    .filter((item) => expected.has(item.kind))
+    .map((feature) => prepareReliefPath(feature))
+  for (const kind of required) {
+    if ((kind === 'ridge' || kind === 'recess') && !relief.some((item) => item.kind === kind))
+      throw Error('필수 표면 가공이 누락되었습니다. ' + kind)
   }
-  const relief = features.length === 1 ? [prepareReliefPath(features[0], prompt)] : features
+  for (const feature of part.features ?? []) {
+    if (
+      feature.source === 'observed' &&
+      (feature.kind === 'ridge' || feature.kind === 'recess') &&
+      !relief.some((item) => item.kind === feature.kind)
+    )
+      throw Error('관찰한 표면 가공 경로가 누락되었습니다. ' + feature.id)
+  }
   return {
     schemaVersion: 1,
     name: part.intent.slice(0, 80),
     description: part.intent,
     unit: 'meter' as const,
     coordinateSystem: 'Z_UP' as const,
-    assumptions:
-      explicit && !panel.relief.some(({ line }) => line?.length === 4)
-        ? ['곡선 위치와 폭 방향 굴곡은 표면의 중앙 구간을 기준으로 추정했습니다.']
-        : [],
+    assumptions: [],
     expectedDimensions: dimensions,
     materials: material ? [material] : [],
     objects: [
@@ -330,13 +277,7 @@ const compilePhotoLoft = (raw: unknown, projections: Projection[]) => {
   const { type, photoIndex, dimensions, sectionScales, ...pose } = item
   const source = projections.find(({ index }) => index === photoIndex)
   const profile = source?.profile
-  if (
-    !source ||
-    source.view !== 'front' ||
-    source.viewSource !== 'filename' ||
-    !profile?.usable ||
-    !Array.isArray(profile.points)
-  )
+  if (!source || !canLoftPhoto(source) || !profile)
     throw Error(`확인된 정면 단일 윤곽 후보가 없습니다: ${pose.id}/사진 ${photoIndex + 1}`)
   const [width, depth, height] = dimensions
   const largestWidth = Math.max(...sectionScales.map(([scale]) => scale))
@@ -395,7 +336,8 @@ const modelingEngine = (family: string, projections: Projection[], form?: string
     }
   return {
     family,
-    schema: form === 'roundedEnvelope' ? specificationSchema : curvedSpecificationSchema,
+    schema:
+      form === 'roundedEnvelope' ? specificationSchema : curvedSpecificationSchema(projections),
     guide: form === 'roundedEnvelope' ? roundedGuide : curvedGuide,
     compile: (draft: Partial<Design>, warnings?: string[]) => {
       if (!Array.isArray(draft?.objects)) return draft
@@ -446,9 +388,6 @@ const modelingEngine = (family: string, projections: Projection[], form?: string
 
 export {
   selectModelingFamily,
-  geometryIntent,
-  requestsSinglePanel,
-  reliefTerms,
   modelingEngine,
   assertFormedGeometry,
   compileSinglePanel,

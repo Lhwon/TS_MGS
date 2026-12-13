@@ -209,7 +209,7 @@ const previewGeometry = async ({
   }
 }
 
-/** 신뢰 가능한 파일명 힌트를 우선하고 Vision 분류를 보조 사용 */
+/** 파일명 힌트와 시각 분류 충돌 시 비교 시점 지정 보류 */
 const referenceViews = (
   references: readonly GlbReferenceImage[],
   observed?: Observation,
@@ -224,8 +224,15 @@ const referenceViews = (
       id: 'photo_' + (index + 1),
       name,
       used: true,
-      view: named ?? inferred,
-      viewSource: named ? 'filename' : inferred ? 'vision' : undefined,
+      view: named && inferred && named !== inferred ? undefined : (inferred ?? named),
+      viewSource:
+        named && inferred && named !== inferred
+          ? undefined
+          : named
+            ? 'filename'
+            : inferred
+              ? 'vision'
+              : undefined,
     }
   })
 

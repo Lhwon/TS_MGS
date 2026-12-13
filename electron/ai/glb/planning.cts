@@ -27,7 +27,7 @@ import { structured, type createInference } from './inference.cjs'
 import { planner, operationsGuide, photoGuidance } from './guidance.cjs'
 import { script, blenderArgs } from './execution.cjs'
 
-import { requestsRemoval, type resolveIntent } from './intent.cjs'
+import type { resolveIntent } from './intent.cjs'
 import {
   effectiveDesign,
   geometryDesign,
@@ -44,7 +44,6 @@ import {
   assertFormedGeometry,
   compileSinglePanel,
   modelingEngine,
-  requestsSinglePanel,
   selectModelingFamily,
   singlePanelGuide,
 } from './modeling.cjs'
@@ -61,7 +60,7 @@ import {
   revise,
   recoverSpecification,
 } from './specification.cjs'
-import { meshEditKind, meshEditSchema, meshEditGuide, applyMeshPlan } from './mesh-edit.cjs'
+import { meshEditSchema, meshEditGuide, applyMeshPlan } from './mesh-edit.cjs'
 import { planPartId } from './validation.cjs'
 import {
   analyzePhotos,
@@ -146,7 +145,7 @@ const planDesign = async ({
     shapeEdit,
     base,
     keepMaterials,
-    edgeEditIds,
+    allowRemoval,
     source,
     rebuilding,
     dimensions,
@@ -240,7 +239,10 @@ const planDesign = async ({
   })
   let plan = base?.plan
   const initialFamily = selectModelingFamily(route, reference, plan, projections)
-  if (!base && (initialFamily === 'curved' || reference || redesign)) {
+  // 복잡도는 부품 분석 여부에만 사용하고 공법은 실제 형상 단서로 재판단
+  const needsPlan =
+    initialFamily === 'curved' || route.complexity === 'complex' || reference || redesign
+  if (!base && needsPlan) {
     progress('planning')
     let problem
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
@@ -280,6 +282,7 @@ const planDesign = async ({
           proposed,
           reference,
           redesign ? source?.originalPrompt + '\n' + prompt : prompt,
+          route.requiredFeatures,
         )
       } catch (error) {
         signal.throwIfAborted()
@@ -305,10 +308,15 @@ const planDesign = async ({
     projections,
     route.form,
   )
-  if (engine.family === 'rectilinear' && meshEditKind(prompt)) engine.schema = specificationSchema
+  if (engine.family === 'rectilinear' && route.requiredOperations?.length)
+    engine.schema = specificationSchema
   const curved = engine.family === 'curved'
   const singlePanel =
-    curved && !base && requestsSinglePanel(prompt) && Object.keys(dimensions).length >= 2
+    curved &&
+    !base &&
+    plan?.parts.length === 1 &&
+    plan.parts[0].construction === 'surface' &&
+    Object.keys(dimensions).length >= 2
       ? {
           ...(plan?.parts[0] ?? { id: 'panel', features: undefined }),
           intent: route.name ?? plan?.parts[0]?.intent ?? '곡면 패널',
@@ -397,10 +405,12 @@ const planDesign = async ({
   /** 부품 설계 조건 검증 */
   const validateDesign = (input: Partial<Design>) => {
     const design: Design = validateSpecification({ ...input, expectedDimensions: expected(input) })
+    // 명시적으로 요청한 수정이 누락된 설계는 복구 후보에서 제외
+    if (base) assertRequestedOperations(route, design)
     try {
       if (!base && curved) assertFormedGeometry(design)
       if (references.length) assertPhotoPartLayout(design, reference)
-      assertRequestedOperations(prompt, design, base ? undefined : plan)
+      if (!base) assertRequestedOperations(route, design, plan)
     } catch (error) {
       if (!fallback.valid) fallback.valid = { design, warning: modelingError(error).message }
       throw error
@@ -444,12 +454,20 @@ const planDesign = async ({
     while (remaining.length) {
       const parts = remaining.splice(0, size)
       const views = attachment(parts, 2)
+      const selectedProjections = projections.filter(({ index }) =>
+        views.selected.some((photo) => photo.index === index),
+      )
       const budget = stageTime(2000, 70000, remaining.length ? 42000 : 18000)
       if (budget < 6000) throw Error('부품 묶음의 생성 시간이 부족합니다.')
       const result: Design & Revision = await structured(
         modelRequest,
         model,
-        batchSpecificationSchema(parts, !!modelDraft, curved && route.form !== 'roundedEnvelope'),
+        batchSpecificationSchema(
+          parts,
+          !!modelDraft,
+          curved && route.form !== 'roundedEnvelope',
+          selectedProjections,
+        ),
         [
           {
             role: 'system',
@@ -465,9 +483,7 @@ const planDesign = async ({
               dimensions,
               envelope,
               parts,
-              projections: projections.filter(({ index }) =>
-                views.selected.some((photo) => photo.index === index),
-              ),
+              projections: selectedProjections,
               attachments: views.selected,
               existing: modelDraft?.objects
                 .filter(({ helper }) => !helper)
@@ -556,7 +572,7 @@ const planDesign = async ({
           1250,
         )
         progress('checking')
-        const result = applyMeshPlan(base.spec, schema, proposal ?? {}, designWarnings, prompt)
+        const result = applyMeshPlan(base.spec, schema, proposal ?? {}, designWarnings, localEdit)
         spec = result.spec
         localFeatures = result.applied
         if (isDeepStrictEqual(geometryDesign(spec), geometryDesign(base.spec)))
@@ -604,6 +620,7 @@ const planDesign = async ({
               singlePanel,
               dimensions,
               prompt,
+              route.requiredFeatures,
             )
           : staged
             ? await buildInGroups()
@@ -612,9 +629,11 @@ const planDesign = async ({
                 model,
                 base || patchDraft
                   ? scopedRevisionSchema(
-                      !!base && requestsRemoval(prompt),
+                      !!base && allowRemoval,
                       keepMaterials,
-                      edgeEditIds,
+                      route.edit === 'appearance'
+                        ? base?.spec.objects.map(({ id }) => id)
+                        : undefined,
                     )
                   : engine.schema,
                 patchDraft
@@ -645,13 +664,18 @@ const planDesign = async ({
         const prior = base?.spec ?? draft
         if (!prior) throw Error('이전 설계를 확인하세요.')
         const patch: Revision = normalizeRevision(prior, answer)
-        assertRemovalIntent(patch, prior, base ? prompt : '')
-        const added = edgeEditIds && patch.objects?.filter(({ id }) => !edgeEditIds.includes(id))
-        if (added?.length)
-          throw Object.assign(Error('기존 객체 ID로 모서리만 수정하세요.'), {
-            code: 'GLB_REFERENCE',
-            ids: added.map(({ id }) => id),
-          })
+        assertRemovalIntent(patch, prior, !!base && allowRemoval)
+        if (
+          base &&
+          route.edit === 'appearance' &&
+          (patch.alignments?.length ||
+            patch.objects?.some(
+              (item) =>
+                !prior.objects.some((original) => original.id === item.id) ||
+                Object.keys(item).some((field) => field !== 'id' && field !== 'materialId'),
+            ))
+        )
+          throw Error('재질 변경 범위에 형상 수정이 포함되었습니다.')
         if (
           keepMaterials &&
           (patch.materials?.length ||

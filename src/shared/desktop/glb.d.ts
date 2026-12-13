@@ -67,6 +67,12 @@ export interface GlbTurn {
     draftId?: string
     form?: string
     edit?: string
+    preserveMaterials?: boolean
+    removalQuote?: string
+    requiredFeatures?: (
+      'curvature' | 'bend' | 'recess' | 'ridge' | 'opening' | 'rounding' | 'thickness'
+    )[]
+    requiredOperations?: string[]
     complexity?: string
   }
 }

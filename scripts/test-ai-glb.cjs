@@ -471,6 +471,7 @@ const run = async () => {
     // 기술 검증을 통과한 부분 재설계를 새로운 버전으로 제공하고 원본 유지
     payload = { ...before, materials: [{ ...wood, color: '#111111' }] }
     const partialRedesign = await turn({
+      plan: { action: 'revise', edit: 'redesign' },
       previous: first.id,
       prompt: '전체적으로 더 정교하고 원본과 비슷하게 만들어 줘.',
     })

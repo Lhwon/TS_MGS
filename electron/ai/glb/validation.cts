@@ -8,7 +8,16 @@ import type { GlbDimensions } from '../../../src/shared/desktop/glb.d.ts' with {
   'resolution-mode': 'import',
 }
 
-import type { Dimensions, Feature, MeshPart, Operation, Part, Shape, Issue } from './types.cjs'
+import type {
+  Design,
+  Dimensions,
+  Feature,
+  MeshPart,
+  Operation,
+  Part,
+  Shape,
+  Issue,
+} from './types.cjs'
 import type { Mesh, Object3D } from 'three' with { 'resolution-mode': 'import' }
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -275,6 +284,109 @@ const detachedParts = ({
   return issues
 }
 
+/**
+ * 최종 월드 외곽에서 접촉 제약 위반과 얇은 부품을 가로지르는 관통 후보 분리
+ * @param parts Blender 변환과 치수 보정 이후의 미터 단위 외곽
+ * @param alignments 설계에서 명시한 축별 정렬 관계
+ * @returns 재검토할 부품과 실측 오차 목록
+ */
+export const assemblyIssues = (
+  parts: MeshPart[] = [],
+  alignments: Design['alignments'] = [],
+): Issue[] => {
+  const byId = new Map(parts.map((part) => [part.id, part]))
+  const issues: Issue[] = []
+  const constrained = new Set<string>()
+  // 좌표 반올림 오차와 단순 면 접촉을 관통으로 해석하지 않도록 허용 범위 설정
+  const tolerance = 0.0001
+  for (const { object, target, axis, anchor, targetAnchor, offset } of alignments) {
+    if (anchor === 'center' || targetAnchor === 'center' || anchor === targetAnchor || offset)
+      continue
+    const a = byId.get(object)
+    const b = byId.get(target)
+    if (!a || !b) continue
+    constrained.add([object, target].sort().join(':'))
+    const index = 'XYZ'.indexOf(axis)
+    const delta =
+      anchor === 'min' ? a.lower[index] - b.upper[index] : b.lower[index] - a.upper[index]
+    const gap = Math.max(
+      0,
+      ...a.lower.map((low, k) =>
+        k === index ? 0 : Math.max(low, b.lower[k]) - Math.min(a.upper[k], b.upper[k]),
+      ),
+    )
+    if (Math.abs(delta) > tolerance || gap > tolerance)
+      issues.push({
+        id: object,
+        related: [object, target],
+        kind: 'contact',
+        problem: `${target} 접촉 확인 필요 · ${axis}축 간격 ${(delta * 1000).toFixed(2)} mm, 횡방향 이격 ${(gap * 1000).toFixed(2)} mm`,
+      })
+  }
+
+  // 외곽만으로 구멍이나 의도적인 결합을 판별할 수 없으므로 강제 이동 없이 모델에 검토 요청
+  for (const inner of parts) {
+    for (const outer of parts) {
+      if (issues.length >= 6) return issues
+      if (inner === outer) continue
+      const axis = inner.lower.findIndex(
+        (low, k) => low < outer.lower[k] - tolerance && inner.upper[k] > outer.upper[k] + tolerance,
+      )
+      if (
+        axis < 0 ||
+        !inner.lower.every(
+          (low, k) =>
+            k === axis ||
+            (Math.min(inner.upper[k], outer.upper[k]) - Math.max(low, outer.lower[k]) > tolerance &&
+              inner.upper[k] - low < outer.upper[k] - outer.lower[k] - tolerance),
+        )
+      )
+        continue
+      if (constrained.has([inner.id, outer.id].sort().join(':'))) continue
+      const excess = inner.upper[axis] - outer.upper[axis]
+      issues.push({
+        id: inner.id,
+        related: [inner.id, outer.id],
+        kind: 'penetration',
+        axis: axis === 0 ? 'X' : axis === 1 ? 'Y' : 'Z',
+        problem: `${outer.id} 외곽 양면 관통 후보 · ${'XYZ'[axis]}축 상한 초과 ${(excess * 1000).toFixed(2)} mm. 의도된 관통이 아니면 맞닿는 면과 각 부품 길이 검토`,
+      })
+    }
+  }
+  return issues
+}
+
+/**
+ * 전면 접촉이 필요한 경우에만 작은 부품의 돌출된 가장자리를 기준 부품에 정렬
+ * @param moving 이동할 부품의 실측 외곽
+ * @param target 고정 기준 부품의 실측 외곽
+ * @param normal 맞닿는 면의 수직축
+ * @returns 접촉면에 평행한 축의 추가 정렬 제약
+ */
+export const fitContact = (moving: MeshPart, target: MeshPart, normal: string) => {
+  const constraints: NonNullable<Design['alignments']> = []
+  for (const [i, axis] of (['X', 'Y', 'Z'] as const).entries()) {
+    if (axis === normal || moving.upper[i] - moving.lower[i] >= target.upper[i] - target.lower[i])
+      continue
+    const anchor =
+      moving.lower[i] < target.lower[i]
+        ? 'min'
+        : moving.upper[i] > target.upper[i]
+          ? 'max'
+          : undefined
+    if (anchor)
+      constraints.push({
+        object: moving.id,
+        target: target.id,
+        axis,
+        anchor,
+        targetAnchor: anchor,
+        offset: 0,
+      })
+  }
+  return constraints
+}
+
 /** 계획 부품에 속한 메시와 실제 연산 기록에서 관찰한 특징 확인 */
 const partGeometryIssues = (
   plan: PartPlan | undefined,
@@ -344,9 +456,10 @@ const partGeometryIssues = (
 
 /** 계획에서 빠진 명시적 형상 요청을 실제 메시 근거에서 확인 */
 const requestedGeometryIssues = (
-  prompt: string,
+  features: Feature['kind'][],
   parts: MeshPart[] = [],
   operations: Operation[] = [],
+  prompt = '',
 ): Issue[] => {
   const thickness = prompt.match(
     /(?:두께|\bthickness\b)\s*(?:는|를|:|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m)(?![a-z])/i,
@@ -354,18 +467,11 @@ const requestedGeometryIssues = (
   const value = thickness
     ? Number(thickness[1]) * ({ mm: 0.001, cm: 0.01, m: 1 }[thickness[2].toLowerCase()] ?? 1)
     : undefined
-  const matches: [RegExp, Feature['kind']][] = [
-    [
-      /곡면|곡률|굴곡|단면.{0,18}둥글|둥근\s*단면|곡선형\s*(?:내부|외부|몸체)|\b(?:curved surface|compound curvature|rounded cross.section)\b/i,
-      'curvature',
-    ],
-    [/돌출\s*리브|리브|\braised rib\b/i, 'ridge'],
-    [/패임|홈(?:을|이|\s)|\brecess\b|\bgroove\b/i, 'recess'],
-    [/관통\s*구멍|\bthrough hole\b/i, 'opening'],
-  ]
-  const requirements: Feature[] = matches
-    .filter(([pattern]) => pattern.test(prompt))
-    .map(([, kind]) => ({ id: 'requested_' + kind, kind, source: 'observed' }))
+  const requirements: Feature[] = Array.from(new Set(features), (kind) => ({
+    id: 'requested_' + kind,
+    kind,
+    source: 'observed',
+  }))
   if (value && value > 0)
     requirements.push({
       id: 'requested_thickness',

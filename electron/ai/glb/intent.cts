@@ -13,9 +13,8 @@ import type {
 } from '../../../src/shared/desktop/glb.d.ts' with { 'resolution-mode': 'import' }
 
 import type { Route, Design, Assessment, Observation, Plan, MeshPart, Operation } from './types.cjs'
-import { geometryIntent } from './modeling.cjs'
 import { routeSchema, verify } from './specification.cjs'
-import { meshEditKind, selectDraft } from './mesh-edit.cjs'
+import { selectDraft } from './mesh-edit.cjs'
 import { structured, type createInference, type Metrics } from './inference.cjs'
 
 export interface Artifact {
@@ -65,11 +64,6 @@ const getReferenceImages = ({ image, images }: GlbTurn): readonly GlbReferenceIm
     )
   return references
 }
-
-/** 삭제가 명시된 수정 요청에서만 본 모델 부품의 삭제 허용 */
-export const requestsRemoval = (prompt: string) =>
-  /삭제|제거|빼\s*줘|없애|떼어|\b(?:remove|delete|without|replace)\b/i.test(prompt) &&
-  !/삭제하지|제거하지|\b(?:don.t|do not|never)\s+(?:remove|delete)\b/i.test(prompt)
 
 /** 자연어에서 축 이름과 절대 치수가 나란히 명시된 경우 원문 수치를 검증 기준으로 적용 */
 const explicitDimensions = (prompt: string) => {
@@ -204,7 +198,7 @@ export const resolveIntent = async (
                   'Use the actual user request for request and a short object name for name. Keep explicit measurements. ' +
                   'Set complexity to complex only if curved parts, folds, variable sections or recesses are required. Simple rectangular assemblies and repeated straight parts are regular. ' +
                   'Set form from the main geometry: planarAssembly for straight panels and repetition; formedSurface for meaningful face curvature; changingProfile for swept or varying sections; bentProfile for folds; surfaceRelief for a physical recess or ridge; roundedEnvelope for intentional rounded outer proportions. Classify features, not the subject name. Small edge bevels and straight round stock do not change a planar assembly. ' +
-                  'For revise set edit: appearance for explicitly cosmetic changes, geometry for a named local shape change, redesign for broad requests. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Omit draftId for the current model only.',
+                  'List requiredFeatures and requiredOperations explicitly requested, excluding negations. For revise set edit: appearance for cosmetic changes, edgeBevel for edge machining, surfaceForm for local relief, mixedMesh for both, geometry for other shape changes, redesign for broad requests. Set preserveMaterials if requested. Only for an explicit deletion copy the exact removal directive to removalQuote. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Choose the exact draftId even for the current model when multiple results exist.',
               },
               {
                 role: 'user',
@@ -230,46 +224,26 @@ export const resolveIntent = async (
               console.warn('GLB 요청 분기 실패:', cause.message)
               return { action: 'delegate' } as const
             })
-  const route = geometryIntent(routed, prompt)
+  const route = routed
   if (route.action === 'delegate') return null
 
   const editing: Artifact | undefined =
-    route.action === 'revise'
-      ? selectDraft({ prompt, draftId: route.draftId }, drafts, previous)
-      : undefined
+    route.action === 'revise' ? selectDraft(route.draftId, drafts) : undefined
   if (route.action === 'revise' && !editing) throw Error('수정할 생성 모델이 없습니다.')
-  const broadRequest =
-    /실사|원본.{0,18}비슷|전체.{0,16}정교|photoreal|more realistic|closer.{0,24}(?:original|reference)/i.test(
-      prompt,
-    )
-  const cosmeticOnly =
-    /(?:색상|재질|텍스처)만\s|\bonly\b.{0,20}\b(?:color|material|texture)\b/i.test(prompt)
-  const localEdit = editing && !cosmeticOnly && meshEditKind(prompt)
-  const redesign =
-    !!editing && !localEdit && !cosmeticOnly && (route.edit === 'redesign' || broadRequest)
-  const shapeEdit =
-    !!editing &&
-    !cosmeticOnly &&
-    (redesign || route.edit === 'geometry' || /굴곡|절곡|곡면|\bcurvature\b/i.test(prompt))
-  const base = redesign ? undefined : editing
-  const keepMaterials =
-    !!base &&
-    /(?:재질|색상|텍스처)(?:(?:과|와|·|,|\s)*(?:재질|색상|텍스처))*\s*(?:은|는|을|를)?\s*(?:그대로|유지|변경하지)/i.test(
-      prompt,
-    )
-  // 기존 모서리만 가공하는 요청에서는 복제본 생성 차단
-  const edgeEditIds =
-    base &&
-    keepMaterials &&
-    !requestsRemoval(prompt) &&
-    !/추가|복제|새로|\b(?:add|copy|duplicate)\b/i.test(prompt) &&
-    /모서리.{0,22}(?:둥글|라운드|반경|모따기)|\b(?:round|fillet|bevel)\b.{0,20}\b(?:corner|edge)/i.test(
-      prompt,
-    )
-      ? base.spec.objects
-          .filter(({ type, helper }) => type !== 'group' && !helper)
-          .map(({ id }) => id)
+  // 국소 가공은 원본 객체의 가공 이력만 변경하고 조립 설계와 분리
+  const localEdit =
+    editing &&
+    (route.edit === 'edgeBevel' || route.edit === 'surfaceForm' || route.edit === 'mixedMesh')
+      ? route.edit
       : undefined
+  const redesign = !!editing && route.edit === 'redesign'
+  const shapeEdit = !!editing && (redesign || route.edit === 'geometry' || !!localEdit)
+  const base = redesign ? undefined : editing
+  const keepMaterials = !!base && (route.preserveMaterials === true || !!localEdit)
+  const removal = route.removalQuote?.trim()
+  const allowRemoval =
+    !!base && !localEdit && route.edit === 'geometry' && !!removal && prompt.includes(removal)
+
   const source = payload.regenerate ? previous : editing
   const rebuilding = !!(payload.regenerate || redesign)
   const dimensions = {
@@ -286,7 +260,7 @@ export const resolveIntent = async (
     shapeEdit,
     base,
     keepMaterials,
-    edgeEditIds,
+    allowRemoval,
     source,
     rebuilding,
     dimensions,

@@ -23,6 +23,7 @@ export {
   rectilinearSpecificationSchema,
   planSchema,
   revisionSchema,
+  canLoftPhoto,
   curvedSpecificationSchema,
   formedPanel,
   panelParameters,
@@ -115,15 +116,17 @@ type CheckedShape = Omit<Shape, 'features' | 'modifiers'> & {
   )
 type CheckedDesign = Omit<Design, 'objects'> & { objects: CheckedShape[] }
 /** 사용자가 지정한 S자 경로를 면 좌표의 베지어 제어점으로 전개 */
-const prepareReliefPath = <T extends PathInput>(feature: T, prompt = '') => {
+const prepareReliefPath = <T extends PathInput>(feature: T) => {
   const { pathShape, pathAxis, ...rest } = feature
-  const specified = /(?:[sSＳ]\s*자|\bS[- ](?:shaped|curve)\b)/i.test(prompt)
-  if (pathShape !== 'sCurve' && !specified) return rest
+  if (pathShape !== 'sCurve') return rest
   const line = rest.line
   if (
     line?.length === 4 &&
     line.every(
-      (point) => Array.isArray(point) && point.length === 2 && point.every((n) => n >= 0 && n <= 1),
+      (point) =>
+        Array.isArray(point) &&
+        point.length === 2 &&
+        point.every((n) => Number.isFinite(n) && n >= 0 && n <= 1),
     )
   ) {
     const [start, ...points] = line
@@ -131,23 +134,9 @@ const prepareReliefPath = <T extends PathInput>(feature: T, prompt = '') => {
     /** 평면 방향 판정용 외적 계산 */
     const cross = ([u, v]: number[]) =>
       (end[0] - start[0]) * (v - start[1]) - (end[1] - start[1]) * (u - start[0])
-    if (cross(points[0]) * cross(points[1]) < -1e-4) return { ...rest, interpolation: 'bezier' }
+    if (cross(points[0]) * cross(points[1]) < 0) return { ...rest, interpolation: 'bezier' }
   }
-  const [u0, v0, u1, v1] = rest.region ?? [0, 0, 1, 1]
-  return {
-    ...rest,
-    interpolation: 'bezier',
-    line: [
-      [0.18, 0.28],
-      [0.37, 0.82],
-      [0.63, 0.18],
-      [0.82, 0.72],
-    ].map(([u, v]) =>
-      pathAxis === 'V'
-        ? [u0 + v * (u1 - u0), v0 + u * (v1 - v0)]
-        : [u0 + u * (u1 - u0), v0 + v * (v1 - v0)],
-    ),
-  }
+  throw Error('S자 경로에는 양 끝점을 잇는 선 양쪽에 제어점을 둔 UV 좌표 네 개가 필요합니다.')
 }
 
 /** 구분 기호와 대소문자 차이만 허용하는 참조 이름 정규화 */

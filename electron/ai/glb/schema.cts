@@ -5,7 +5,7 @@
  * 작성일자: 2026-12-11
  */
 
-import type { Part } from './types.cjs'
+import type { Part, Projection } from './types.cjs'
 
 export interface Schema {
   type?: string
@@ -457,18 +457,43 @@ const panelParameters = object(
   },
   ['size', 'rise', 'thickness', 'orientation', 'relief'],
 )
-const curvedVariants = [
-  formedPanel,
-  photoLoft,
-  ...shape.anyOf.filter(({ properties }) => properties.type.enum[0] !== 'mesh'),
-]
-const curvedSpecificationSchema = {
+
+/** 정면으로 확인된 유효 윤곽과 원본 사진의 대응 관계 검증 */
+const canLoftPhoto = (item: Projection) =>
+  item.view === 'front' &&
+  !!item.viewSource &&
+  !!item.profile?.usable &&
+  Array.isArray(item.profile.points) &&
+  item.profile.points.length >= 3
+
+/** 참조 가능한 사진이 있을 때만 해당 원본 순번으로 로프트 연산 제한 */
+const curvedVariants = (sources: Projection[]) => {
+  const indices = sources.filter(canLoftPhoto).map(({ index }) => index)
+  return [
+    formedPanel,
+    ...(indices.length
+      ? [
+          {
+            ...photoLoft,
+            properties: {
+              ...photoLoft.properties,
+              photoIndex: { ...photoLoft.properties.photoIndex, enum: indices },
+            },
+          },
+        ]
+      : []),
+    ...shape.anyOf.filter(({ properties }) => properties.type.enum[0] !== 'mesh'),
+  ]
+}
+
+const curvedSpecificationSchema = (sources: Projection[]) => ({
   ...specificationSchema,
   properties: {
     ...specificationSchema.properties,
-    objects: array({ anyOf: curvedVariants }, 96, 1),
+    objects: array({ anyOf: curvedVariants(sources) }, 96, 1),
   },
-}
+})
+
 const revisionSchema = object(
   {
     ...Object.fromEntries(
@@ -485,7 +510,12 @@ const revisionSchema = object(
 )
 
 /** 분할 설계에서 계획한 공법과 결합·절삭용 기본 형상만 구조화 응답에 제공 */
-const batchSpecificationSchema = (parts: Part[], continuation: boolean, curved = false) => {
+const batchSpecificationSchema = (
+  parts: Part[],
+  continuation: boolean,
+  curved = false,
+  sources: Projection[] = [],
+) => {
   const schema = continuation ? revisionSchema : specificationSchema
   const allowed = new Set([
     'group',
@@ -498,7 +528,7 @@ const batchSpecificationSchema = (parts: Part[], continuation: boolean, curved =
   const planIds = parts.flatMap(({ id, alias }) => (alias ? [id, alias] : [id]))
   if (curved && allowed.has('surface')) allowed.add('formedPanel')
   if (curved && allowed.has('loft')) allowed.add('photoLoft')
-  const variants = (curved ? curvedVariants : shape.anyOf)
+  const variants = (curved ? curvedVariants(sources) : shape.anyOf)
     .filter(({ properties }) => allowed.has(properties.type.enum[0]))
     .map((variant) =>
       'planId' in variant.properties
@@ -513,6 +543,7 @@ const batchSpecificationSchema = (parts: Part[], continuation: boolean, curved =
     },
   }
 }
+const featureKinds = ['curvature', 'bend', 'recess', 'ridge', 'opening', 'rounding', 'thickness']
 const routeSchema = object(
   {
     action: choice('delegate', 'create', 'revise'),
@@ -527,14 +558,20 @@ const routeSchema = object(
       'surfaceRelief',
       'roundedEnvelope',
     ),
-    edit: choice('appearance', 'geometry', 'redesign'),
+    edit: choice('appearance', 'geometry', 'redesign', 'edgeBevel', 'surfaceForm', 'mixedMesh'),
+    preserveMaterials: { type: 'boolean' },
+    removalQuote: string(250),
+    requiredFeatures: array(choice(...featureKinds), featureKinds.length),
+    requiredOperations: array(
+      choice('sweep', 'loft', 'revolve', 'solidify', 'bend', 'boolean', 'edgeBevel', 'surfaceForm'),
+      8,
+    ),
     draftId: string(36),
   },
   ['action', 'request'],
 )
 // 원본 사진에서 관찰한 부품 및 형상 단서의 정규화 좌표
 const photoEvidence = array(object({ index: integer(0, 7), region }, ['index']), 3)
-const featureKinds = ['curvature', 'bend', 'recess', 'ridge', 'opening', 'rounding', 'thickness']
 const features = array(
   object(
     {
@@ -700,6 +737,7 @@ export {
   rectilinearSpecificationSchema,
   planSchema,
   revisionSchema,
+  canLoftPhoto,
   curvedSpecificationSchema,
   formedPanel,
   panelParameters,

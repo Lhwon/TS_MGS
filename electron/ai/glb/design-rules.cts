@@ -12,6 +12,7 @@ import {
   type Revision,
   type Observation,
   type Plan,
+  type Route,
 } from './types.cjs'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -22,8 +23,7 @@ import {
   normalizeRevision,
 } from './specification.cjs'
 import { planPartId } from './validation.cjs'
-import { reliefTerms } from './modeling.cjs'
-import { requestsRemoval } from './intent.cjs'
+
 /** 형상에 쓰이지 않는 재질과 설명만 달라진 수정 응답의 판별 기준 */
 const effectiveDesign = ({ name, objects, materials, alignments }: Design) => {
   const used = new Set(
@@ -52,10 +52,14 @@ const scopedRevisionSchema = (
     properties.removeMaterials = { ...properties.removeMaterials, maxItems: 0 }
   }
   if (keepMaterials || existingIds) {
-    properties.materials = { ...properties.materials, maxItems: 0 }
-    const fields = { ...properties.objects.items.properties }
+    if (keepMaterials) properties.materials = { ...properties.materials, maxItems: 0 }
+
+    const source = properties.objects.items.properties
+    const fields = existingIds
+      ? { id: { ...source.id, enum: existingIds }, materialId: source.materialId }
+      : { ...source }
     if (keepMaterials) delete fields.materialId
-    if (existingIds) fields.id = { ...fields.id, enum: existingIds }
+
     properties.objects = {
       ...properties.objects,
       items: { ...properties.objects.items, properties: fields },
@@ -65,11 +69,18 @@ const scopedRevisionSchema = (
 }
 
 /** Blender 실행 전에 기존 본 모델 부품의 삭제 범위 검증 */
-const assertRemovalIntent = (patch: Revision, design: Design, prompt: string) => {
+const assertRemovalIntent = (patch: Revision, design: Design, allowRemoval: boolean) => {
+  if (allowRemoval) return
+  if (patch.removeMaterials?.length)
+    throw Object.assign(Error('사용자 요청에서 기존 재질 삭제 의도를 확인할 수 없습니다.'), {
+      code: 'GLB_EDIT_CONFLICT',
+      ids: patch.removeMaterials,
+    })
+
   const removed = design.objects.filter(
     ({ id, helper }) => !helper && patch.removeObjects?.includes(id),
   )
-  if (removed.length && !requestsRemoval(prompt))
+  if (removed.length)
     throw Object.assign(Error('사용자 요청에서 기존 부품 삭제 의도를 확인할 수 없습니다.'), {
       code: 'GLB_EDIT_CONFLICT',
       ids: removed.map(({ id }) => id),
@@ -112,18 +123,13 @@ const identifyObservation = (
   })),
 })
 
-// 사용자 원문 인용의 형상 유형 확인 기준
-const featureTerms = {
-  curvature: /곡면|곡률|굴곡|둥글|curv|rounded/i,
-  bend: /절곡|구부|굽|bend|fold/i,
-  ...reliefTerms,
-  opening: /개구|관통|구멍|open|hole/i,
-  rounding: /둥글|라운드|round|fillet/i,
-  thickness: /두께|thick/i,
-}
-
 /** 부품 계획에 고유 ID를 발급하고 사진 또는 원문에 근거한 특징을 보존 */
-const identifyPlan = (plan: Plan, reference: Observation | undefined, prompt: string): Plan => {
+const identifyPlan = (
+  plan: Plan,
+  reference: Observation | undefined,
+  prompt: string,
+  requested: Route['requiredFeatures'] = [],
+): Plan => {
   verify(planSchema, plan, '부품 계획')
   const aliases = plan.parts.map(({ id }) => referenceKey(id))
   if (new Set(aliases).size !== aliases.length) throw Error('부품 계획 ID가 중복되었습니다.')
@@ -162,12 +168,12 @@ const identifyPlan = (plan: Plan, reference: Observation | undefined, prompt: st
           ...feature,
           quote,
           id: id + '_feature_' + (order + 1),
-          // 추정한 형상을 사용자 요구로 승격하지 않도록 원문 근거 확인
+          // 전체 지시를 복사한 경우 개별 특징의 근거는 별도 요구 분석과 대조
           source:
             feature.source === 'observed' &&
-            quote &&
+            quote?.trim() &&
             prompt.includes(quote) &&
-            featureTerms[feature.kind].test(quote)
+            (quote.trim() !== prompt.trim() || requested.includes(feature.kind))
               ? 'observed'
               : 'estimated',
         })),
@@ -226,7 +232,7 @@ const focusRepair = (patch: Revision, design: Design, affected: Set<string>) => 
 }
 
 /** 요청에 명시된 제작 연산을 대체 형상으로 생략하지 않았는지 검증 */
-const assertRequestedOperations = (prompt: string, spec: Design, plan?: Plan) => {
+const assertRequestedOperations = (route: Route, spec: Design, plan?: Plan) => {
   const visible = spec.objects.filter(({ helper, type }) => !helper && type !== 'group')
   const operationNames = new Set(
     visible.flatMap(({ type, modifiers = [] }) => [
@@ -234,25 +240,8 @@ const assertRequestedOperations = (prompt: string, spec: Design, plan?: Plan) =>
       ...modifiers.map((operation) => operation.method ?? operation.type),
     ]),
   )
-  for (const [pattern, choices] of [
-    [/(?:\b(?:sweep)\b|스윕)/i, ['sweep', 'curve']],
-    [/(?:\b(?:loft)\b|로프트)/i, ['loft']],
-    [/(?:\b(?:revolve)\b|회전 가공)/i, ['revolve']],
-    [/(?:\b(?:solidify)\b|솔리디파이)/i, ['solidify']],
-    [/\bbend\b/i, ['bend']],
-    [/절곡/i, ['bend', 'sweep', 'loft']],
-    [/(?:\bboolean\b|불리언)/i, ['boolean']],
-    [
-      /(?:곡면|curved panel|surface grid)/i,
-      ['surface', 'loft', 'sweep', 'curve', 'bend', 'subdivision'],
-    ],
-    [/(?:관통 구멍|\bthrough hole\b)/i, ['boolean', 'revolve', 'sweep']],
-  ] as const) {
-    if (pattern.test(prompt) && !choices.some((choice) => operationNames.has(choice)))
-      throw Error(
-        '요청한 형상에는 실제 메시 연산이 필요합니다. 다음 연산 중 적합한 것을 적용하세요: ' +
-          choices.join(', '),
-      )
+  for (const operation of route.requiredOperations ?? []) {
+    if (!operationNames.has(operation)) throw Error('요청한 메시 연산 누락 · ' + operation)
   }
   const invalid = visible.filter((part) => part.planId && !planPartId(part, plan))
   if (plan && invalid.length)

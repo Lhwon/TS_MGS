@@ -45,6 +45,12 @@ try {
     env,
     args: [...(options.includes('--packaged') ? [] : [root]), '--user-data-dir=' + data],
   })
+  // 실서버 검증 실패 시 파일 경로나 모델 응답 원문 없이 진단만 출력
+  app.process().stderr?.on('data', (chunk) => {
+    const message = String(chunk)
+    const diagnostic = message.match(/GLB (?:명세|부품 계획) 복구 실패:[\s\S]*?\n\}/)
+    if (diagnostic) console.error(diagnostic[0])
+  })
   await app.evaluate(({ dialog }, file) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
   }, output)

@@ -4,13 +4,14 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-11
  */
-import type { GlbDimensions, GlbView } from '../../../src/shared/desktop/glb.d.ts' with {
+import type { GlbDimensions, GlbTurn, GlbView } from '../../../src/shared/desktop/glb.d.ts' with {
   'resolution-mode': 'import',
 }
 
 export type Dimensions = Partial<GlbDimensions>
-export type FeatureKind =
-  'curvature' | 'ridge' | 'recess' | 'opening' | 'bend' | 'rounding' | 'thickness'
+type AssetPlan = NonNullable<GlbTurn['plan']>
+export type FeatureKind = NonNullable<AssetPlan['requiredFeatures']>[number]
+
 export interface Feature {
   id: string
   kind: FeatureKind
@@ -87,7 +88,14 @@ export interface Design {
   expectedDimensions: Dimensions
   objects: Shape[]
   materials: { id: string; color: string; opacity: number }[]
-  alignments?: { object: string; target: string; axis: string; offset?: number }[]
+  alignments?: {
+    object: string
+    target: string
+    axis: 'X' | 'Y' | 'Z'
+    anchor: 'min' | 'max' | 'center'
+    targetAnchor: 'min' | 'max' | 'center'
+    offset?: number
+  }[]
 }
 export interface Revision {
   expectedDimensions?: Dimensions
@@ -125,6 +133,7 @@ export interface Operation {
 }
 export interface Issue {
   id: string
+  axis?: 'X' | 'Y' | 'Z'
   problem: string
   global?: boolean
   related?: string[]
@@ -150,14 +159,9 @@ export interface Relief {
   region?: number[]
   direction?: string
 }
-export interface Route {
-  action: 'create' | 'revise' | 'delegate'
+export type Route = Omit<AssetPlan, 'action'> & {
+  action: AssetPlan['action'] | 'delegate'
   request?: string
-  form?: string
-  draftId?: string
-  complexity?: string
-  edit?: string
-  name?: string
 }
 
 export interface ModelingError extends Error {

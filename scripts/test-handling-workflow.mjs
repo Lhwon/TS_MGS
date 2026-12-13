@@ -24,9 +24,17 @@ try {
     const THREE = await import(code.match(/import \* as THREE from "([^"]+)"/)[1])
     const previous = THREE.Scene.prototype.onBeforeRender
     THREE.Scene.prototype.onBeforeRender = (renderer, scene, camera, ...rest) => {
-      window.__handlingScene = scene
+      // 선택 윤곽과 마스크의 후처리 패스가 실제 작업 장면을 덮어쓰지 않도록 구분
+      if (
+        renderer.domElement.closest('.facility-canvas-wrap') &&
+        scene.children.some(({ type }) => type === 'GridHelper')
+      )
+        window.__handlingScene = scene
       Reflect.apply(previous, scene, [renderer, scene, camera, ...rest])
     }
+    window.__handlingStore = (
+      await import('/src/features/facility-editor/model/studio.ts')
+    ).useFacilityEditor()
     const map = (await import('/src/features/map-editor/model/editor.ts')).useEditor()
     map.load(
       JSON.stringify({
@@ -45,11 +53,7 @@ try {
   await page.getByTestId('mode-facility').click()
   await page.getByTestId('default-catalog').click()
   await page.getByTestId('catalog-register-defaults').click()
-  await page.waitForFunction(
-    async () =>
-      (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor().document
-        .assets.length === 23,
-  )
+  await page.waitForFunction(() => window.__handlingStore.document.assets.length === 23)
   assert.equal(await page.getByTestId('instance-count').textContent(), '0')
   await page.getByTestId('default-catalog').click()
   await page.getByTestId('catalog-register-defaults').click()
@@ -71,32 +75,39 @@ try {
     await page.getByTestId('default-catalog').click()
     await page.getByTestId(`catalog-model-${id}`).click()
     await page.getByTestId('place-center').click()
-    await page.waitForFunction(async () => {
-      const store = (
-        await import('/src/features/facility-editor/model/studio.ts')
-      ).useFacilityEditor()
+    // Promise 자체를 완료로 보는 실행 환경에서도 실제 배치 ID가 확인될 때까지 동기 검사
+    const placed = await page.waitForFunction((assetId) => {
+      const store = window.__handlingStore
+      const item = store.document.instances.find((instance) => instance.assetId === assetId)
+      if (!item || store.selectedId !== item.id) return false
       let count = 0
       window.__handlingScene?.traverse((object) => {
-        if (object.userData.ids?.includes(store.selectedId)) count++
+        if (object.userData.ids?.includes(item.id)) count++
       })
-      return count > 0
-    })
+      return count > 0 && item.id
+    }, id)
     await page.getByTestId('selection-focus').click()
     await page.getByTestId('tool-select').click()
-    await page.waitForTimeout(300)
-    assert.equal(await page.locator('.facility-status.error').count(), 0)
-    meshes[id] = await page.evaluate(async () => {
-      const store = (
-        await import('/src/features/facility-editor/model/studio.ts')
-      ).useFacilityEditor()
+    // 선택 전환 중 임시 메시에서 최종 렌더링 메시로 교체되는 프레임 대기
+    const instanceId = await placed.jsonValue()
+    const rendered = await page.waitForFunction((instanceId) => {
+      if (!window.__handlingStore.document.instances.some((item) => item.id === instanceId))
+        throw Error('배치 참조 소실')
       let count = 0
-      window.__handlingScene.traverse((object) => {
-        if (object.userData.ids?.includes(store.selectedId)) count++
+      window.__handlingScene?.traverse((object) => {
+        if (object.isMesh && object.visible && object.userData.ids?.includes(instanceId)) count++
       })
       return count
-    })
+    }, instanceId)
+    meshes[id] = await rendered.jsonValue()
+    await rendered.dispose()
+    await placed.dispose()
+    assert.ok(meshes[id] > 0, id)
+    assert.equal(await page.locator('.facility-status.error').count(), 0)
     await page.locator('.facility-canvas-wrap').screenshot({ path: path.join(output, `${id}.png`) })
     await page.getByTestId('instance-remove').click()
+    await page.getByTestId('feedback-apply').click()
+    await page.getByTestId('instance-count').filter({ hasText: /^0$/ }).waitFor()
   }
   const stableSave = await page.evaluate(async () => {
     const store = (

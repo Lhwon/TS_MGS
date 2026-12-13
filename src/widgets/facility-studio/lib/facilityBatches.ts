@@ -27,25 +27,11 @@ import type { createFloorSurfaces } from '@bem/map3d/floor-surfaces'
 import type { getWallOverlapPass } from './wallOverlapPass.ts'
 import {
   facilityPartMatrix,
+  placementTransform,
   FACILITY_CYLINDER_SEGMENTS,
 } from '@/entities/facility/facilityDimensions.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
-/** 미터 단위 모델 위치와 배율과 회전으로 렌더링과 선택 핸들이 공유하는 루트 행렬 구성 */
-export const placementTransform = (instance: FacilityInstance) => {
-  const rotation = new THREE.Quaternion().setFromAxisAngle(
-    new THREE.Vector3(0, 0, 1),
-    THREE.MathUtils.degToRad(instance.rotation),
-  )
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3(
-      instance.position.x / 1000,
-      instance.position.y / 1000,
-      instance.position.z / 1000,
-    ),
-    rotation,
-    new THREE.Vector3(instance.scale?.x ?? 1, instance.scale?.y ?? 1, instance.scale?.z ?? 1),
-  )
-}
+export { placementTransform }
 /** 형상 재구성이 필요한지 확인하고 벽의 개구부는 실제 치수가 달라질 때만 다시 생성 */
 const sameGeometry = (a: FacilityInstance, b: FacilityInstance) =>
   a.id === b.id &&

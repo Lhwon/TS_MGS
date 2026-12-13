@@ -69,7 +69,7 @@ try {
     '사용자 편집 랙',
   )
   /** 다른 프로젝트 지도를 다시 열고 삼차원 자동 로딩을 실행하는 화면 전환 */
-  const openProject = async (token, scene) => {
+  const openProject = async (token, scene, discardChanges = false) => {
     await page.getByTestId('mode-map').click()
     await page.evaluate(
       ({ token, scene }) => {
@@ -81,14 +81,15 @@ try {
     await page.getByTestId('app-menu').click()
     await page.locator('[data-command="BT_open_file"]').click()
     await page.getByTestId('feedback-apply').click()
+    if (discardChanges) await page.getByRole('button', { name: '계속 열기' }).click()
     await page.getByTestId('mode-facility').click()
   }
-  await openProject('project-b', JSON.stringify({ ...doc, instances: doc.instances.slice(0, 1) }))
-  await page.waitForFunction(
-    async () =>
-      (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor().document
-        .instances.length === 1,
+  await openProject(
+    'project-b',
+    JSON.stringify({ ...doc, instances: doc.instances.slice(0, 1) }),
+    true,
   )
+  await page.getByTestId('instance-count').filter({ hasText: /^1$/ }).waitFor()
   await openProject('project-b', null)
   assert.equal(await page.getByTestId('instance-count').textContent(), '1')
   await openProject('project-empty', null)

@@ -5,7 +5,24 @@
  * 작성일자: 2026-11-19
  */
 import * as THREE from 'three'
-import type { FacilityAsset, FacilityPart } from '@bem/map3d'
+import type { FacilityAsset, FacilityInstance, FacilityPart } from '@bem/map3d'
+
+/** 미터 단위 모델 위치와 배율과 회전으로 렌더링과 선택 핸들이 공유하는 루트 행렬 구성 */
+export const placementTransform = (instance: FacilityInstance) => {
+  const rotation = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 0, 1),
+    THREE.MathUtils.degToRad(instance.rotation),
+  )
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(
+      instance.position.x / 1000,
+      instance.position.y / 1000,
+      instance.position.z / 1000,
+    ),
+    rotation,
+    new THREE.Vector3(instance.scale?.x ?? 1, instance.scale?.y ?? 1, instance.scale?.z ?? 1),
+  )
+}
 
 export const FACILITY_CYLINDER_SEGMENTS = 24
 

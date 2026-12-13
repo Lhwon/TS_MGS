@@ -1,9 +1,9 @@
 <!--
 /**
-  ● 파일명: ProjectExplorer.vue
-  ● 설명: 지도 노드와 포트 검색 및 표시 레이어를 관리하는 탐색 패널
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+  파일명: ProjectExplorer.vue
+  설명: 지도 노드와 포트 검색 및 표시 레이어를 관리하는 탐색 패널
+  작성자: 이희원
+  작성일자: 2026-11-16
  */
 -->
 <script setup lang="ts">
@@ -22,22 +22,7 @@ const emit = defineEmits<{
 const editor = useEditor()
 const search = ref('')
 const tab = ref<'nodes' | 'ports'>('nodes')
-watch(
-  () => editor.mapRevision,
-  () => {
-    search.value = ''
-    tab.value = 'nodes'
-  },
-)
 const list = ref<HTMLElement>()
-watch(
-  () => [editor.selectedId, tab.value],
-  async () => {
-    await nextTick()
-    if (tab.value === 'nodes')
-      list.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
-  },
-)
 const filteredNodes = computed(() =>
   editor.document.nodes.filter((node) =>
     `${node.id} ${node.name} ${node.realId ?? ''} ${node.uid ?? ''}`
@@ -81,6 +66,23 @@ const select = (id: number) => {
   editor.selectedId = id
   emit('focus', id)
 }
+
+watch(
+  () => editor.mapRevision,
+  () => {
+    search.value = ''
+    tab.value = 'nodes'
+  },
+)
+
+watch(
+  () => [editor.selectedId, tab.value],
+  async () => {
+    await nextTick()
+    if (tab.value === 'nodes')
+      list.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  },
+)
 </script>
 <template>
   <v-sheet
@@ -99,11 +101,11 @@ const select = (id: number) => {
         />
       </div>
       <div>
-        <strong :title="editor.document.name">{{ editor.document.name }}</strong
-        ><small
-          ><span class="state-dot flex-shrink-0"></span
-          >{{ editor.readOnly ? '기존 MGS 미리보기' : '로컬 프로젝트' }}</small
-        >
+        <strong :title="editor.document.name">{{ editor.document.name }}</strong>
+        <small>
+          <span class="state-dot flex-shrink-0"></span>
+          {{ editor.readOnly ? '기존 MGS 미리보기' : '로컬 프로젝트' }}
+        </small>
       </div>
     </div>
     <div
@@ -120,8 +122,10 @@ const select = (id: number) => {
         prepend-icon="mgs:node"
         @click="tab = 'nodes'"
       >
-        노드<span data-testid="node-count">{{ editor.document.nodes.length }}</span></v-btn
-      ><v-btn
+        노드
+        <span data-testid="node-count">{{ editor.document.nodes.length }}</span>
+      </v-btn>
+      <v-btn
         id="ports-tab"
         role="tab"
         aria-controls="object-list"
@@ -131,35 +135,39 @@ const select = (id: number) => {
         prepend-icon="mgs:port"
         @click="tab = 'ports'"
       >
-        포트<span>{{ editor.document.ports.length }}</span>
+        포트
+        <span>{{ editor.document.ports.length }}</span>
       </v-btn>
     </div>
     <div class="search-field d-flex align-center">
       <v-icon
         icon="mgs:search"
         :size="17"
-      /><FormField
-          :label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
-          v-slot="{ id: fieldId }"
-        >
-          <input
-            :id="fieldId"
-            v-model="search"
-            :aria-label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
-            :placeholder="tab === 'nodes' ? '노드 이름 또는 ID 검색' : '포트 이름 또는 ID 검색'"
-          />
-        </FormField><v-btn
+      />
+      <FormField
+        :label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
+        v-slot="{ id: fieldId }"
+      >
+        <input
+          :id="fieldId"
+          v-model="search"
+          :aria-label="tab === 'nodes' ? '노드 검색' : '포트 검색'"
+          :placeholder="tab === 'nodes' ? '노드 이름 또는 ID 검색' : '포트 이름 또는 ID 검색'"
+        />
+      </FormField>
+      <v-btn
         v-if="search"
         class="icon-button pa-0 flex-shrink-0"
+        title="검색 초기화"
         aria-label="검색 초기화"
         @click="search = ''"
-          icon="mgs:close"
-          style="--mgs-icon-size: 13px"
-        />
+        icon="mgs:close"
+        style="--mgs-icon-size: 13px"
+      />
     </div>
     <div class="list-heading d-flex justify-space-between">
-      <span>{{ tab === 'nodes' ? '이름 / 좌표' : '포트 / 연결 노드' }}</span
-      ><span>{{ tab === 'nodes' ? filteredNodes.length : filteredPorts.length }}개</span>
+      <span>{{ tab === 'nodes' ? '이름 / 좌표' : '포트 / 연결 노드' }}</span>
+      <span>{{ tab === 'nodes' ? filteredNodes.length : filteredPorts.length }}개</span>
     </div>
     <div
       ref="list"
@@ -169,8 +177,8 @@ const select = (id: number) => {
       :aria-labelledby="tab === 'nodes' ? 'nodes-tab' : 'ports-tab'"
       tabindex="0"
     >
-      <template v-if="tab === 'nodes'"
-        ><v-btn
+      <template v-if="tab === 'nodes'">
+        <v-btn
           v-for="node in filteredNodes.slice(0, 120)"
           :key="node.id"
           class="object-row d-flex w-100 align-center text-start"
@@ -179,19 +187,24 @@ const select = (id: number) => {
           :aria-pressed="editor.selectedId === node.id"
           @click="select(node.id)"
         >
-          <span class="object-symbol flex-shrink-0"
-            ><v-icon
+          <span class="object-symbol flex-shrink-0">
+            <v-icon
               icon="mgs:node"
-              :size="16" /></span
-          ><span class="object-details d-flex flex-column ga-1"
-            ><strong>{{ node.name || `N${node.id}` }}</strong
-            ><small>{{
-              node.realId === undefined
-                ? `${node.x.toLocaleString()}, ${node.y.toLocaleString()}`
-                : `R${node.realId} · U${node.uid ?? '—'}`
-            }}</small></span
-          ><span class="object-id ml-auto">#{{ node.id }}</span
-          ><v-icon
+              :size="16"
+            />
+          </span>
+          <span class="object-details d-flex flex-column ga-1">
+            <strong>{{ node.name || `N${node.id}` }}</strong>
+            <small>
+              {{
+                node.realId === undefined
+                  ? `${node.x.toLocaleString()}, ${node.y.toLocaleString()}`
+                  : `R${node.realId} · U${node.uid ?? '—'}`
+              }}
+            </small>
+          </span>
+          <span class="object-id ml-auto">#{{ node.id }}</span>
+          <v-icon
             v-if="editor.selectedId === node.id"
             icon="mgs:chevron"
             :size="13"
@@ -204,18 +217,19 @@ const select = (id: number) => {
           <v-icon
             icon="mgs:search"
             :size="24"
-          /><strong>노드를 찾을 수 없습니다</strong
-          ><span>검색어를 바꾸거나 노드를 추가하세요.</span>
+          />
+          <strong>노드를 찾을 수 없습니다</strong>
+          <span>검색어를 바꾸거나 노드를 추가하세요.</span>
         </div>
         <p
           v-if="filteredNodes.length > 120"
           class="list-limit text-center my-3 mx-0"
         >
           상위 120개 표시 · 검색으로 좁히세요
-        </p></template
-      >
-      <template v-else
-        ><v-btn
+        </p>
+      </template>
+      <template v-else>
+        <v-btn
           v-for="port in filteredPorts.slice(0, 120)"
           :key="port.id"
           class="object-row port-row d-flex w-100 align-center text-start"
@@ -223,14 +237,17 @@ const select = (id: number) => {
           :data-port-id="port.id"
           @click="select(port.nodeId)"
         >
-          <span class="object-symbol flex-shrink-0"
-            ><v-icon
+          <span class="object-symbol flex-shrink-0">
+            <v-icon
               icon="mgs:port"
-              :size="16" /></span
-          ><span class="object-details d-flex flex-column ga-1"
-            ><strong>{{ port.id }}</strong
-            ><small>{{ port.name }}</small></span
-          ><span class="object-id ml-auto">N{{ port.nodeId }}</span>
+              :size="16"
+            />
+          </span>
+          <span class="object-details d-flex flex-column ga-1">
+            <strong>{{ port.id }}</strong>
+            <small>{{ port.name }}</small>
+          </span>
+          <span class="object-id ml-auto">N{{ port.nodeId }}</span>
         </v-btn>
         <div
           v-if="!filteredPorts.length"
@@ -239,27 +256,29 @@ const select = (id: number) => {
           <v-icon
             icon="mgs:port"
             :size="24"
-          /><strong>표시할 포트가 없습니다</strong><span>포트는 지도 파일에서 불러옵니다.</span>
+          />
+          <strong>표시할 포트가 없습니다</strong>
+          <span>포트는 지도 파일에서 불러옵니다.</span>
         </div>
         <p
           v-if="filteredPorts.length > 120"
           class="list-limit text-center my-3 mx-0"
         >
           상위 120개 표시 · 검색으로 좁히세요
-        </p></template
-      >
+        </p>
+      </template>
     </div>
     <div
       v-if="editor.document.legacy"
       class="legacy-source-info flex-shrink-0 d-flex flex-column"
       data-testid="legacy-summary"
     >
-      <strong>MGS Ver.{{ editor.document.legacy.version }}</strong
-      ><span>원본 노드 {{ editor.document.legacy.nodeRecords.toLocaleString() }}개 레코드</span
-      ><span
-        >고유 노드 {{ editor.document.nodes.length.toLocaleString() }}개 · 연결
-        {{ editor.document.edges.length.toLocaleString() }}개</span
-      >
+      <strong>MGS Ver.{{ editor.document.legacy.version }}</strong>
+      <span>원본 노드 {{ editor.document.legacy.nodeRecords.toLocaleString() }}개 레코드</span>
+      <span>
+        고유 노드 {{ editor.document.nodes.length.toLocaleString() }}개 · 연결
+        {{ editor.document.edges.length.toLocaleString() }}개
+      </span>
     </div>
     <details
       class="layer-section flex-shrink-0"
@@ -269,8 +288,9 @@ const select = (id: number) => {
         <v-icon
           icon="mgs:layers"
           :size="16"
-        /><strong>표시 레이어</strong
-        ><v-icon
+        />
+        <strong>표시 레이어</strong>
+        <v-icon
           class="details-chevron ml-auto"
           icon="mgs:down"
           :size="13"
@@ -282,15 +302,19 @@ const select = (id: number) => {
           :key="layer.id"
           class="layer-option d-flex align-center"
           :class="{ enabled: props.layers[layer.id] }"
-          ><v-icon
+        >
+          <v-icon
             :icon="'mgs:' + layer.icon"
-            :size="15" /><span>{{ layer.name }}</span
-          ><input
+            :size="15"
+          />
+          <span>{{ layer.name }}</span>
+          <input
             type="checkbox"
             :checked="props.layers[layer.id]"
             :aria-label="`${layer.name} 표시`"
             @change="emit('layer', layer.id, ($event.target as HTMLInputElement).checked)"
-        /></label>
+          />
+        </label>
       </div>
     </details>
     <details class="layer-section identity-section flex-shrink-0">
@@ -298,8 +322,9 @@ const select = (id: number) => {
         <v-icon
           icon="mgs:text"
           :size="16"
-        /><strong>ID·좌표 표시</strong
-        ><v-icon
+        />
+        <strong>ID·좌표 표시</strong>
+        <v-icon
           class="details-chevron ml-auto"
           icon="mgs:down"
           :size="13"
@@ -311,13 +336,15 @@ const select = (id: number) => {
           :key="layer.id"
           class="layer-option d-flex align-center"
           :class="{ enabled: props.layers[layer.id] }"
-          ><span>{{ layer.name }}</span
-          ><input
+        >
+          <span>{{ layer.name }}</span>
+          <input
             type="checkbox"
             :checked="props.layers[layer.id]"
             :aria-label="`${layer.name} 표시`"
             @change="emit('layer', layer.id, ($event.target as HTMLInputElement).checked)"
-        /></label>
+          />
+        </label>
       </div>
     </details>
     <v-btn

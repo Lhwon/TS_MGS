@@ -1,3 +1,9 @@
+/**
+ * 파일명: ribbon.types.ts
+ * 설명: 작업 리본 항목 타입
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
 
 export interface RibbonButton<Id extends string = string> {
@@ -16,3 +22,18 @@ export interface RibbonGroup<Id extends string = string> {
 }
 
 export type RibbonActions<Id extends string> = Readonly<Record<Id, RibbonAction>>
+
+/** 편집 도구와 전체 명령 목록이 공유하는 표시 및 실행 정보 */
+export interface RibbonItem extends RibbonAction {
+  id: string
+  label: string
+  icon: string
+  caption?: string
+  testId?: string
+  reason?: string
+}
+
+export interface ToolGroup {
+  label: string
+  buttons: RibbonItem[]
+}

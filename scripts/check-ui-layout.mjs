@@ -1,5 +1,8 @@
 /**
- * 테마와 화면 크기별 리본 및 대화상자의 정렬과 텍스트 잘림 검증
+ * 파일명: check-ui-layout.mjs
+ * 설명: 테마와 화면 크기별 리본 및 대화상자의 정렬과 텍스트 잘림 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -15,9 +18,9 @@ const server = await createServer({
   cacheDir: path.join(output, 'vite'),
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
 })
-const reports = [],
-  issues = [],
-  errors = []
+const reports = []
+const issues = []
+const errors = []
 let browser
 try {
   await server.listen()
@@ -37,10 +40,10 @@ try {
   const shortcutHelp = page.getByRole('dialog', { name: '편집 단축키' })
   await shortcutHelp.locator('kbd').first().waitFor()
   assert.equal(await shortcutHelp.locator('.v-overlay__scrim').count(), 0)
-  const dialogPadding = await shortcutHelp.locator('.v-card-text').evaluate((body) =>
-    getComputedStyle(body).padding,
-  )
-  assert.equal(dialogPadding, '8px')
+  const dialogPadding = await shortcutHelp
+    .locator('.v-card-text')
+    .evaluate((body) => getComputedStyle(body).padding)
+  assert.equal(dialogPadding, '16px')
   await page.mouse.click(2, 2)
   assert.equal(await shortcutHelp.isVisible(), true)
   await shortcutHelp.getByRole('button', { name: '도움말 닫기' }).click()
@@ -70,22 +73,56 @@ try {
     })
     assert.equal(aligned, true)
   }
+  // 일반 입력과 기본 선택 요소의 양 끝 및 높이 일치 검증
+  await curveDialog.getByRole('button', { name: '팝업 닫기' }).click({ trial: true })
+  const columns = await curveDialog
+    .locator('.app-form-field :is(.v-field, select)')
+    .evaluateAll((fields) =>
+      fields.map((field) => {
+        const { left, right, height } = field.getBoundingClientRect()
+        return [left, right, height]
+      }),
+    )
+  assert.equal(columns.length, 4)
+  assert.equal(columns[0][2], 36)
+  for (const column of columns) assert.deepEqual(column, columns[0])
   await curveDialog.getByRole('button', { name: '팝업 닫기' }).click()
   await curveDialog.waitFor({ state: 'hidden' })
 
   /** 레이아웃 반영 이후 버튼 안의 실제 텍스트와 아이콘 위치 측정 */
   const audit = async (scope) => {
     await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
     )
     const result = await page.evaluate(() => {
-      const clipping = [],
-        icons = []
+      const clipping = []
+      const icons = []
       for (const button of document.querySelectorAll(
-        '.design-ribbon-commands .v-btn, .ribbon-group .v-btn',
+        '.studio-menu .v-btn, .studio-header .v-btn, .studio-ribbon .v-btn, .studio-rail .v-btn',
       )) {
         const box = button.getBoundingClientRect()
         if (!box.width || !box.height || getComputedStyle(button).visibility === 'hidden') continue
+        // 활성 표시와 구분선에 따른 클릭 영역 및 아이콘 중심 이동 검증
+        const rail = button.closest('.studio-rail')?.getBoundingClientRect()
+        if (rail) {
+          const icon = button.querySelector('svg')?.getBoundingClientRect()
+          const center = (rect) => rect.left + rect.width / 2
+          if (
+            rail.width !== 44 ||
+            box.width !== 36 ||
+            box.height !== 36 ||
+            !icon ||
+            icon.width !== 20 ||
+            icon.height !== 20 ||
+            Math.abs(center(box) - center(rail)) > 0.5 ||
+            Math.abs(center(icon) - center(box)) > 0.5 ||
+            Math.abs(icon.top + icon.height / 2 - box.top - box.height / 2) > 0.5
+          )
+            icons.push({ label: button.getAttribute('aria-label'), rail, box, icon })
+        }
         const walker = document.createTreeWalker(
           button.querySelector('.v-btn__content') ?? button,
           NodeFilter.SHOW_TEXT,
@@ -111,7 +148,7 @@ try {
               })
         }
       }
-      for (const group of document.querySelectorAll('.design-ribbon-commands')) {
+      for (const group of document.querySelectorAll('.ribbon-strip, .studio-controls')) {
         const positions = [...group.querySelectorAll('.v-btn svg')]
           .map((svg) => ({ svg, rect: svg.getBoundingClientRect() }))
           .filter(({ rect }) => rect.width && rect.height)
@@ -135,6 +172,12 @@ try {
     if (result.clipping.length || result.icons.length || result.pageOverflow)
       issues.push({ scope, ...result })
   }
+  // 리본 정의와 새 메뉴의 실제 명령 순서 대조
+  const commands = await page.evaluate(async () =>
+    (await import('/src/features/map-editor/config/ribbon.ts')).MGS_RIBBON.map((tab) =>
+      tab.groups.flatMap((group) => group.buttons.map((button) => button.id)),
+    ),
+  )
   const tabs = page.getByRole('tablist', { name: '3D 작업 메뉴' })
   for (const theme of ['light', 'dark']) {
     await page.evaluate(async (value) => {
@@ -145,6 +188,7 @@ try {
       const height = width <= 1024 ? 768 : 900
       await page.setViewportSize({ width, height })
       await page.getByTestId('mode-facility').click()
+      if (width < 960) await page.getByTestId('context-toggle').click()
       for (const name of ['File', 'View', 'Facility', 'Building', 'Lighting', 'Tools', 'Help']) {
         await tabs.getByRole('tab', { name, exact: true }).click()
         if (name === 'Building')
@@ -159,6 +203,25 @@ try {
               mode: 'equipment',
             }),
           )
+        // 현재 작업에서 실행 가능한 설계 명령과 비활성 상태의 동기화 검증
+        if (width === 1920) {
+          /** 화면에서 접근 가능한 명령 수집 */
+          const readCommands = async (selector) =>
+            page
+              .locator(
+                selector + (selector === '#facility-ribbon' ? ' [data-tool]' : ' [data-command]'),
+              )
+              .evaluateAll((items) =>
+                items.map((item) => [item.dataset.command ?? item.dataset.tool, item.disabled]),
+              )
+          const compact = await readCommands('#facility-ribbon')
+          assert.ok(compact.length > 0)
+          await page.getByTestId('app-menu').click()
+          await page.locator('.menu-commands').waitFor()
+          assert.deepEqual(await readCommands('.menu-commands'), compact)
+          await page.keyboard.press('Escape')
+          await page.locator('.menu-commands').waitFor({ state: 'hidden' })
+        }
         await audit(`${theme}-${width}-3d-${name}`)
         if (width === 1366 && name === 'File')
           await page.screenshot({ path: path.join(output, `${theme}-file.png`) })
@@ -167,7 +230,10 @@ try {
       const chooser = page.getByTestId('tutorial-chooser')
       await chooser.waitFor()
       await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          }),
       )
       await page.evaluate(() =>
         Promise.allSettled(
@@ -181,11 +247,11 @@ try {
         const rect = card.getBoundingClientRect()
         const buttons = [...card.querySelectorAll('[data-testid^="tutorial-start-"]')].map(
           (button) => {
-            const title = button.querySelector('strong'),
-              description = title.nextElementSibling
-            const box = button.getBoundingClientRect(),
-              first = title.getBoundingClientRect(),
-              second = description.getBoundingClientRect()
+            const title = button.querySelector('strong')
+            const description = title.nextElementSibling
+            const box = button.getBoundingClientRect()
+            const first = title.getBoundingClientRect()
+            const second = description.getBoundingClientRect()
             return {
               left: box.left,
               top: box.top,
@@ -337,7 +403,9 @@ try {
               (element, { panel, field }) => {
                 const control = element.matches(field) ? element : element.querySelector(field)
                 const container = element.closest(panel)
-                const label = element.closest('.app-form-field')?.querySelector('.app-form-field-label')
+                const label = element
+                  .closest('.app-form-field')
+                  ?.querySelector('.app-form-field-label')
                 const bounds = control.getBoundingClientRect()
                 const panelBounds = container.getBoundingClientRect()
                 return {
@@ -389,7 +457,25 @@ try {
           path: path.join(output, `${theme}-designer.png`),
           animations: 'disabled',
         })
+        // 세 축의 개별 부품 입력이 실제 편집 열에서 잘리지 않는지 검증
+        await page.getByTestId('part-box').click()
+        const axes = designer.locator('.designer-numbers .v-field')
+        await axes.first().waitFor()
+        const layout = await axes.evaluateAll((fields) =>
+          fields.map((field) => {
+            const row = field.closest('.designer-numbers').getBoundingClientRect()
+            const input = field.querySelector('input').getBoundingClientRect()
+            return input.width > 40 && input.left >= row.left && input.right <= row.right + 1
+          }),
+        )
+        assert.ok(layout.length >= 3 && layout.every(Boolean))
+        await designer.getByTestId('part-surface').scrollIntoViewIfNeeded()
+        await page.screenshot({
+          path: path.join(output, theme + '-parts.png'),
+          animations: 'disabled',
+        })
         await page.getByTestId('designer-close').click()
+        await page.getByTestId('feedback-apply').click()
         await page.getByTestId('default-catalog').click()
         await page.getByTestId('model-catalog').waitFor()
         await page.screenshot({
@@ -401,7 +487,9 @@ try {
         await glb.waitFor()
         await page.evaluate(
           () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+            new Promise((resolve) => {
+              requestAnimationFrame(() => requestAnimationFrame(resolve))
+            }),
         )
         await page.evaluate(() =>
           Promise.allSettled(
@@ -411,6 +499,12 @@ try {
               .map((animation) => animation.finished),
           ),
         )
+        // 등록 전 비활성 버튼과 캔버스 마운트 영역의 실제 크기 확인
+        const preview = await glb.locator('.glb-preview-stage').boundingBox()
+        assert.ok(preview.width > 400 && preview.height >= 190)
+        const register = glb.getByTestId('glb-register')
+        assert.ok(await register.isDisabled())
+        assert.ok(await register.evaluate((el) => Number(getComputedStyle(el).opacity) < 1))
         const glbBox = await glb.boundingBox()
         if (
           glbBox.x < 0 ||
@@ -423,16 +517,42 @@ try {
           path: path.join(output, `${theme}-glb.png`),
           animations: 'disabled',
         })
+        await glb
+          .getByTestId('glb-file')
+          .setInputFiles(path.resolve('public/models/default-equipment/robot.glb'))
+        const canvas = glb.getByTestId('glb-preview-canvas')
+        await canvas.waitFor()
+        const bounds = await canvas.boundingBox()
+        assert.ok(
+          Math.abs(bounds.width - preview.width) <= 1 &&
+            Math.abs(bounds.height - preview.height) <= 1,
+        )
+        assert.match(await glb.getByTestId('glb-preview-size').textContent(), /mm/)
+        await page.screenshot({
+          path: path.join(output, theme + '-preview.png'),
+          animations: 'disabled',
+        })
         await glb.getByRole('button', { name: '취소', exact: true }).click()
         await page.getByTestId('catalog-close').click()
       }
       await page.getByTestId('mode-map').click()
+      await page.getByTestId('app-menu').click()
       const mapTabs = page.getByRole('tablist', { name: 'MGS 작업 메뉴' })
+      await mapTabs.waitFor()
       const count = await mapTabs.getByRole('tab').count()
+      assert.equal(count, 8)
       for (let index = 0; index < count; index++) {
         await mapTabs.getByRole('tab').nth(index).click()
+        assert.deepEqual(
+          await page
+            .locator('.menu-commands [data-command]')
+            .evaluateAll((items) => items.map((item) => item.dataset.command)),
+          commands[index],
+        )
         await audit(`${theme}-${width}-2d-${index}`)
       }
+      await page.keyboard.press('Escape')
+      await mapTabs.waitFor({ state: 'hidden' })
     }
   }
   await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(reports, null, 2))

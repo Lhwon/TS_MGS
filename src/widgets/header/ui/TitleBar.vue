@@ -1,8 +1,14 @@
+<!--
+  파일명: TitleBar.vue
+  설명: 제목 표시줄 및 문서 정보
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 defineProps<{
   projectName: string
-  sceneFile: string
-  sceneDirty: boolean
+  sceneFile?: string
+  sceneDirty?: boolean
   mapFile: string
   mapDirty: boolean
   mapReadOnly: boolean
@@ -10,30 +16,34 @@ defineProps<{
 </script>
 
 <template>
-  <div class="facility-project-info">
-    <strong :title="projectName">{{ projectName }}</strong>
-    <small :title="sceneFile">{{ sceneFile }} · {{ sceneDirty ? '미저장' : '저장됨' }}</small>
-    <small :title="mapFile">
-      지도 {{ mapFile }} · {{ mapReadOnly ? '읽기 전용' : mapDirty ? '미저장' : '저장됨' }}
-    </small>
+  <div class="title-path d-flex align-center ga-2 mx-2 flex-grow-1 overflow-hidden">
+    <span
+      v-if="projectName !== mapFile"
+      class="text-truncate text-medium-emphasis d-none d-md-inline"
+      :title="projectName"
+    >
+      {{ projectName }}
+    </span>
+    <v-icon
+      v-if="projectName !== mapFile"
+      icon="mgs:chevron"
+      size="13"
+      class="d-none d-md-inline"
+    />
+    <strong
+      class="text-truncate"
+      :title="sceneFile ? sceneFile + ' · ' + mapFile : mapFile"
+    >
+      {{ sceneFile || mapFile }}
+    </strong>
+    <span class="d-none d-sm-inline text-no-wrap text-medium-emphasis">
+      {{
+        !sceneFile && mapReadOnly
+          ? '읽기 전용'
+          : (sceneFile ? sceneDirty : mapDirty)
+            ? '미저장'
+            : '저장됨'
+      }}
+    </span>
   </div>
 </template>
-
-<style scoped lang="scss">
-strong {
-  font-weight: 600;
-}
-.facility-project-info {
-  display: grid;
-  flex: 0 1 228px;
-  min-width: 134px;
-  padding: 0 12px;
-  border-inline-start: 1px solid var(--border);
-  color: var(--text-secondary);
-}
-.facility-project-info > * {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-</style>

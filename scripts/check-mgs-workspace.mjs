@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-mgs-workspace.mjs
-  ● 설명: 기존 MGS 작업 영역의 구성과 작은 화면 배치 및 지도 도구 이관 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-23
+ * 파일명: check-mgs-workspace.mjs
+ * 설명: 기존 MGS 작업 영역의 구성과 작은 화면 배치 및 지도 도구 이관 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-23
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -106,8 +106,208 @@ try {
   })
   const workspace = page.getByTestId('mgs-workspace')
   const quick = page.getByTestId('mgs-quick')
+  // 작업 패널 전환에 따른 캔버스와 편집 도구의 상대 위치 검증
+  /** 화면의 지도 영역 측정 */
+  const mapBounds = () => workspace.locator('.mgs-map').boundingBox()
+  // 선택이 없는 초기 화면에서 수동 속성 패널 표시 후 크기 비교
+  await page.getByTestId('toggle-right').click()
+  const initial = await mapBounds()
+  for (const id of ['toggle-left', 'toggle-right', 'tray-Output']) {
+    await page.getByTestId(id).click()
+    const resized = await mapBounds()
+    const dock = await quick.boundingBox()
+    assert.ok(
+      id === 'tray-Output' ? resized.height < initial.height : resized.width > initial.width,
+    )
+    assert.ok(dock.x >= 0 && dock.x + dock.width <= 1440 && dock.y + dock.height <= resized.y)
+    await page.getByTestId(id).click()
+  }
+  // 셸 변경이 문서와 선택 및 캔버스 호스트를 교체하지 않는지 검증
+  /** 화면 상태 반영 대기 */
+  const settle = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+  /** 검증 시점의 작업 상태 기록 */
+  const snapshot = () =>
+    page.evaluate(() => {
+      const e = window.__mgsEditor
+      return JSON.stringify([
+        e.document,
+        e.mapRevision,
+        e.dirty,
+        e.canUndo,
+        e.canRedo,
+        e.selectedNodeIds,
+      ])
+    })
+  const screen = await snapshot()
+  const canvasHandle = await workspace.locator('.map-viewport canvas').first().elementHandle()
+  assert.equal(await page.getByTestId('project-picker').count(), 0)
+  assert.equal(await page.locator('.studio-dock').count(), 0)
+  assert.equal(await page.locator('.studio-header').count(), 1)
+
+  // 직접 도구와 더보기 도구의 전체 접근 경로 및 활성 상태 대조
+  const mapCommands = await page.evaluate(async () =>
+    (await import('/src/features/map-editor/config/ribbon.ts')).MGS_RIBBON.map((tab) => ({
+      name: tab.name,
+      ids: tab.groups.flatMap((g) => g.buttons.map((b) => b.id)),
+    })),
+  )
+  /** 작업 탭 전환 */
+  const switchTab = async (name) => {
+    await page.locator('[data-ribbon-tab="' + name + '"]').click()
+    await settle()
+  }
+  const overflow = page.getByTestId('ribbon-overflow')
+  const extras = page.getByLabel('리본 더보기', { exact: true }).and(page.locator('.v-list'))
+  for (const tab of mapCommands) {
+    await switchTab(tab.name)
+    const items = await quick
+      .locator('[data-tool]')
+      .evaluateAll((rows) => rows.map((r) => r.dataset.tool))
+    if (await overflow.isVisible()) {
+      await overflow.click()
+      await extras.waitFor()
+      items.push(
+        ...(await extras
+          .locator('[data-tool]')
+          .evaluateAll((rows) => rows.map((r) => r.dataset.tool))),
+      )
+      await page.keyboard.press('Escape')
+      await extras.waitFor({ state: 'hidden' })
+    }
+    assert.deepEqual(
+      items.filter((id) => tab.ids.includes(id)).sort(),
+      [...tab.ids].sort(),
+      tab.name,
+    )
+  }
+  await switchTab('View')
+  /** 레이어 표시 변경 재현 */
+  const changeLayer = async () => {
+    await overflow.click()
+    await extras.waitFor()
+    // 뷰포트 단위를 픽셀로 잘못 제한해 목록이 한 줄만 보이는 문제 검증
+    assert.ok(await extras.evaluate((list) => list.clientHeight > 160))
+    const layer = extras.locator('[data-tool="TBT_show_lu_height"]')
+    const active = await layer.evaluate((el) => el.classList.contains('v-list-item--active'))
+    await layer.click()
+    await extras.waitFor({ state: 'hidden' })
+    return active
+  }
+  const originalLayer = await changeLayer()
+  assert.notEqual(await changeLayer(), originalLayer)
+  await switchTab('Drawing')
+  await page.evaluate(() => {
+    window.__mgsEditor.readOnly = true
+  })
+  for (const id of ['tool-add', 'tool-connect']) assert.ok(await page.getByTestId(id).isDisabled())
+  assert.ok(await page.getByTestId('tool-pan').isEnabled())
+  await page.evaluate(() => {
+    window.__mgsEditor.readOnly = false
+  })
+
+  // 분할선 및 하단 패널 조작 이후 실제 노드 투영 위치에서 선택 검증
+  for (const label of ['탐색기 너비', '속성 너비']) {
+    const divider = page.getByRole('separator', { name: label, exact: true })
+    const width = await divider.getAttribute('aria-valuenow')
+    await divider.press('ArrowRight')
+    assert.notEqual(await divider.getAttribute('aria-valuenow'), width)
+  }
+  await page.getByTestId('tray-Output').click()
+  const bottom = page.getByRole('separator', { name: '하단 패널 높이' })
+  await bottom.press('ArrowUp')
+  assert.equal(await bottom.getAttribute('aria-valuenow'), '170')
+  await page.getByRole('button', { name: '패널 최대화' }).click()
+  assert.ok(Number(await bottom.getAttribute('aria-valuenow')) > 170)
+  await page.getByRole('button', { name: '패널 복원' }).click()
+  await settle()
+  await page.getByTestId('fit-map').click()
+  await settle()
+  const projected = await page.evaluate(() => window.__mgsProject(-1200, -400))
+  await page.mouse.click(projected.x, projected.y)
+  assert.equal(await page.evaluate(() => window.__mgsEditor.selectedId), 1)
+  await page.getByTestId('open-ai').click()
+  await page.getByTestId('ai-prompt').fill('도면 확인')
+  await page.getByTestId('toggle-right').click()
+  assert.ok(await page.getByTestId('node-x').isVisible())
+  await page.getByTestId('open-ai').click()
+  assert.equal(await page.getByTestId('ai-prompt').inputValue(), '도면 확인')
+  await page.getByTestId('open-ai').click()
+  await settle()
+  const normal = await mapBounds()
+  await page.getByTestId('maximize-canvas').click()
+  await settle()
+  const large = await mapBounds()
+  assert.ok(large.width > normal.width && large.height > normal.height)
+  await page.getByTestId('maximize-canvas').click()
+  await settle()
+  assert.deepEqual(await mapBounds(), normal)
+  assert.ok(
+    await canvasHandle.evaluate((el) => el === document.querySelector('.map-viewport canvas')),
+  )
+  await page.evaluate(() => window.__mgsEditor.clearSelection())
+  await page.getByTestId('tray-Output').click()
+  await page.getByTestId('ribbon-collapse').click()
+  assert.ok(await quick.isHidden())
+  await page.getByTestId('ribbon-collapse').click()
+  await settle()
+  assert.equal(await snapshot(), screen)
+  console.log(
+    'Ribbon access, overflow execution, splitters, projected pointer, AI draft and canvas identity OK',
+  )
+
+  // 화면 이동과 두 지점 측정이 원본 지도에 미치는 영향 검증
+  const documentBefore = await page.evaluate(() => JSON.stringify(window.__mgsEditor.document))
+  await page.getByTestId('tool-pan').click()
+  /** 원점의 화면 좌표 계산 */
+  const projectOrigin = () => page.evaluate(() => window.__mgsProject(0, 0))
+  const origin = await projectOrigin()
+  await page.mouse.move(initial.x + 190, initial.y + 190)
+  await page.mouse.down()
+  await page.mouse.move(initial.x + 220, initial.y + 220, { steps: 5 })
+  await page.mouse.up()
+  assert.notDeepEqual(await projectOrigin(), origin)
+  await quick.getByRole('button', { name: /거리 측정/ }).click()
+  await page.mouse.click(initial.x + 180, initial.y + 190)
+  await page.mouse.click(initial.x + 260, initial.y + 190)
+  assert.match(await page.evaluate(() => window.__mgsEditor.message), /^거리 [0-9.]+ mm$/)
+  assert.equal(
+    await page.evaluate(() => JSON.stringify(window.__mgsEditor.document)),
+    documentBefore,
+  )
+  await page.getByTestId('tool-select').click()
+  const explorer = page.getByTestId('mgs-summary')
+  const nodeGroup = explorer.getByRole('button', { name: /^Node\s*3$/ })
+  await nodeGroup.click()
+  const filter = explorer.getByLabel('Node 필터')
+  assert.ok((await filter.boundingBox()).width > 150)
+  await filter.fill('N2')
+  await explorer.locator('button[title="2 · N2"]').click()
+  assert.equal(await page.getByTestId('node-x').inputValue(), '1200')
+  await nodeGroup.click()
+  await page.getByTestId('activity-Search').click()
+  await explorer.getByLabel('노드 식별자 종류').selectOption('port')
+  await explorer.getByLabel('포트 식별자 검색').fill('P1')
+  await page.getByTestId('mgs-find-node').click()
+  const portName = workspace.getByLabel('포트 이름')
+  await portName.fill('Changed')
+  assert.equal(await page.evaluate(() => window.__mgsEditor.document.ports[0].name), 'Load')
+  await workspace.getByRole('button', { name: '변경 사항 적용' }).click()
+  assert.equal(await page.evaluate(() => window.__mgsEditor.document.ports[0].name), 'Changed')
+  await page.getByTestId('undo').click()
+  assert.equal(await page.evaluate(() => window.__mgsEditor.document.ports[0].name), 'Load')
+  await page.getByTestId('fit-map').click()
+  const menu = page.getByTestId('app-menu')
+  await menu.click()
   const ribbon = page.getByTestId('mgs-ribbon')
+  /** 작업 탭 탐색 */
   const tab = (name) => ribbon.getByRole('tab', { name, exact: true })
+  await ribbon.waitFor()
   assert.deepEqual(await ribbon.getByRole('tab').allInnerTexts(), [
     'File',
     'View',
@@ -118,10 +318,19 @@ try {
     'GRID',
     'Expert / Developer',
   ])
+  await page.keyboard.press('Escape')
+  await page.locator('.studio-menu').waitFor({ state: 'hidden' })
+  assert.equal(
+    await quick.getByTestId('port-mode').getAttribute('aria-label'),
+    '포트 편집 (E) · 지도 우클릭',
+  )
+  await quick.getByTestId('more-tools').click()
+  const tools = page.locator('.studio-menu:visible')
+  await tools.waitFor()
   assert.deepEqual(
-    (await quick.locator('button').allInnerTexts()).map((label) => label.trim()).filter(Boolean),
+    (await tools.locator('button').allInnerTexts()).map((label) => label.trim()).filter(Boolean),
     [
-      '[E] Edit Port',
+      '그리기 설정',
       'Render VHL',
       'Set Real ID',
       'Verify Node',
@@ -132,8 +341,13 @@ try {
       'Use Crosshair',
       'Capture',
       'Map Copy',
+      '포트 진입 설정',
+      'AES 데이터 생성',
     ],
   )
+  await page.keyboard.press('Escape')
+  await page.locator('.studio-menu').waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Bay Filter' }).click()
   await page.getByTestId('mgs-summary').getByLabel('추가할 Bay').selectOption('2')
   await page.getByTestId('mgs-summary').getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByTestId('mgs-summary').getByRole('button', { name: 'Apply', exact: true }).click()
@@ -142,23 +356,29 @@ try {
     ['edge-b'],
   )
   await page.getByTestId('mgs-summary').getByRole('button', { name: 'Reset', exact: true }).click()
+  /** 테스트 대상의 좌표 반환 */
   const point = (x, y) => page.evaluate(([x, y]) => window.__mgsProject(x, y), [x, y])
   const before = await point(1200, -400)
-  await quick.getByRole('button', { name: 'Rotate Map' }).click()
+  await workspace.getByRole('button', { name: 'Rotate Map' }).click()
   const after = await point(1200, -400)
   assert.notDeepEqual(after, before)
   assert.equal(await page.evaluate(() => window.__mgsEditor.document.nodes[1].x), 1200)
   const canvas = workspace.locator('.map-viewport canvas').first()
   await canvas.hover({ position: { x: 100, y: 110 } })
   await workspace.locator('.map-crosshair:not([hidden])').waitFor()
-  await quick.getByRole('button', { name: 'Use Crosshair' }).click()
+  await quick.getByTestId('more-tools').click()
+  await tools.getByRole('button', { name: 'Use Crosshair' }).click()
   assert.equal(await workspace.locator('.map-crosshair:not([hidden])').count(), 0)
 
+  await menu.click()
   await tab('View').click()
-  await ribbon.getByRole('combobox', { name: 'Port Type' }).selectOption('LowHeight Port')
+  await tools.getByRole('combobox', { name: 'Port Type' }).selectOption('LowHeight Port')
   assert.equal(await page.evaluate(() => window.__mgsEditor.portDisplayType), 'LowHeight Port')
+  await page.keyboard.press('Escape')
+  await page.locator('.studio-menu').waitFor({ state: 'hidden' })
   await page.keyboard.press('m')
-  await quick.getByRole('button', { name: 'Path Plan Test' }).click()
+  await quick.getByTestId('more-tools').click()
+  await tools.getByRole('button', { name: 'Path Plan Test' }).click()
   const plan = page.getByTestId('path-plan-test')
   await plan.waitFor()
   for (const [x, y] of [
@@ -178,10 +398,12 @@ try {
   await page.waitForFunction(() => window.__mgsEditor.pathPlanPreview.length === 3)
   await plan.getByRole('button', { name: 'Close', exact: true }).click()
 
+  await page.getByTestId('tray-Problems').click()
   await page.getByRole('button', { name: 'Verify Blocking Data' }).click()
   const review = page.getByTestId('mgs-block-review')
   await review.locator('input[type=file]').setInputFiles({
-    name: 'fixture.blk', mimeType: 'text/plain',
+    name: 'fixture.blk',
+    mimeType: 'text/plain',
     buffer: Buffer.from('2\n1\t0\t1\t0\t1\t1\t1\t1\t2\t1\t2\t0\t0\t0\n'),
   })
   await review.getByText('PRE_O', { exact: true }).waitFor()
@@ -197,38 +419,510 @@ try {
     await page.setViewportSize({ width, height })
     for (let theme = 0; theme < 2; theme++) {
       await page.getByTestId('theme-toggle').click()
+      await menu.click()
       for (const name of ['File', 'View', 'Drawing', 'Data', 'Vehicle', 'Expert / Developer']) {
         await tab(name).click()
-        const violations = await ribbon.locator('.ribbon-label').evaluateAll((labels) =>
-          labels
-            .filter((label) => {
-              const section = label.closest('button').getBoundingClientRect()
-              const text = label.getBoundingClientRect()
-              return (
-                text.bottom > section.bottom + 1 ||
-                text.left < section.left - 1 ||
-                text.right > section.right + 1 ||
-                text.top < section.top - 1
-              )
-            })
-            .map((label) => label.textContent),
-        )
+        const violations = await tools
+          .locator('.menu-commands button .v-btn__content')
+          .evaluateAll((labels) =>
+            labels
+              .filter((label) => {
+                const section = label.closest('button').getBoundingClientRect()
+                const text = label.getBoundingClientRect()
+                return (
+                  text.bottom > section.bottom + 1 ||
+                  text.left < section.left - 1 ||
+                  text.right > section.right + 1 ||
+                  text.top < section.top - 1
+                )
+              })
+              .map((label) => label.textContent),
+          )
         assert.deepEqual(violations, [], `${width}px ${name}`)
       }
+      await page.keyboard.press('Escape')
+      await page.locator('.studio-menu').waitFor({ state: 'hidden' })
       const bounds = await workspace.locator('.mgs-map').boundingBox()
       assert.ok(bounds && bounds.height > 180 && bounds.x + bounds.width <= width + 1)
-      const cards = await workspace
-        .locator('.selected-actions button')
-        .evaluateAll((buttons) => buttons.map((button) => [button.offsetLeft, button.offsetTop]))
-      assert.equal(new Set(cards.map(([x]) => x)).size, 3)
-      assert.equal(new Set(cards.map(([, y]) => y)).size, 2)
+      await page.getByTestId('tray-Selection').click()
+      const cards = workspace.locator('.selected-actions button')
+      assert.equal(await cards.count(), 4)
+      assert.ok(
+        await cards.evaluateAll((buttons) =>
+          buttons.every(
+            (b) =>
+              b.clientWidth >= b.scrollWidth - 1 && b.getBoundingClientRect().right <= innerWidth,
+          ),
+        ),
+      )
+      const dock = await quick.boundingBox()
+      assert.ok(dock.x >= 0 && dock.x + dock.width <= width && dock.y + dock.height <= bounds.y)
+      await page.getByTestId('tray-Problems').click()
     }
   }
 
   if (process.env.MGS_WORKSPACE_SCREENSHOT) {
     await page.setViewportSize({ width: 1440, height: 900 })
+    await menu.click()
     await tab('Data').click()
     await page.screenshot({ path: process.env.MGS_WORKSPACE_SCREENSHOT })
+  }
+  // 선택한 행과 편집 대상 및 읽기 전용 명령의 실행 조건 대조
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.evaluate(() => {
+    const editor = window.__mgsEditor
+    const map = structuredClone(editor.document)
+    map.edges.push({ id: 'return', from: 2, to: 1, speed: 35, direction: 0 })
+    map.areas = {
+      bays: ['Alpha', 'Bravo'].map((name) => ({ name, zone: 'Z1' })),
+      groups: ['G1', 'G2'].map((name) => ({
+        name,
+        zone: 'Z1',
+        loadLimit: -1,
+        unloadLimit: -1,
+        agvType: 0,
+        bays: [2],
+      })),
+      zones: [
+        { name: 'Z1', groups: [1, 2] },
+        { name: 'Z2', groups: [] },
+      ],
+      offsets: ['First', 'Second'].map((name) => ({ name, realId: 1, offset: 0, groups: [2] })),
+      limits: ['First', 'Second'].map((name) => ({ name, loadLimit: 1, unloadLimit: 1 })),
+    }
+    editor.load(JSON.stringify(map), 'selection.json')
+  })
+  const area = page.getByTestId('area-editor')
+  /** 도구 그룹 실행 버튼 탐색 */
+  const groupButton = (name) =>
+    explorer.getByRole('button', { name: new RegExp('^' + name + '\\s*\\d+$') })
+  /** 검토용 화면 기록이 요청된 경우에만 현재 조작 결과 저장 */
+  const capture = async (name) => {
+    if (process.env.MGS_PHASE_SCREENSHOTS)
+      await page.screenshot({
+        path: path.join(process.env.MGS_PHASE_SCREENSHOTS, name + '.png'),
+        animations: 'disabled',
+      })
+  }
+  await groupButton('Bay').click()
+  await explorer.getByLabel('Bay 필터').fill('Bravo')
+  await explorer.locator('[title="2 · Bravo"]').click()
+  const bay = await area.getByLabel('Bay 이름').inputValue()
+  await capture('bay')
+  await area.getByRole('button', { name: '취소' }).click()
+  await area.waitFor({ state: 'hidden' })
+  await groupButton('Path').click()
+  await explorer.locator('[title$="· return"]').click()
+  const paths = await explorer.locator('button[title*="→"][aria-pressed="true"]').allTextContents()
+  await capture('path')
+  await page.evaluate(() => {
+    window.__mgsEditor.readOnly = true
+  })
+  await menu.click()
+  await ribbon.waitFor()
+  const differences = []
+  for (const label of await ribbon.getByRole('tab').allInnerTexts()) {
+    await tab(label).click()
+    await tools.locator('[data-command]').first().waitFor()
+    differences.push(
+      ...(await tools.locator('[data-command]').evaluateAll(async (buttons) => {
+        const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
+        const contracts = getAppCommandContracts()
+        return buttons
+          .map((b) => {
+            const id = b.dataset.command
+            const command = contracts.find((c) => c.id === 'map.ribbon.' + id)
+            return !b.disabled !== !!command?.available ? id : null
+          })
+          .filter(Boolean)
+      })),
+    )
+  }
+  const property = page.locator('[data-command="BT_clear_property"]')
+  assert.ok(await property.isDisabled())
+  await capture('readonly')
+  await page.keyboard.press('Escape')
+  await tools.waitFor({ state: 'hidden' })
+  assert.deepEqual(
+    { bay, paths: paths.length, differences },
+    { bay: 'Bravo', paths: 1, differences: [] },
+  )
+
+  await page.evaluate(() => {
+    window.__mgsEditor.readOnly = false
+  })
+  // 원본 행 참조와 설정창 재실행 및 한 기반 번호 재계산 검증
+  /** 영역 편집 종료 */
+  const closeArea = async () => {
+    await area.getByRole('button', { name: '취소' }).click()
+    await area.waitFor({ state: 'hidden' })
+  }
+  for (const [name, label, expected] of [
+    ['Zone', 'Zone 이름', 'Z2'],
+    ['Bay Group', '그룹 이름', 'G2'],
+    ['Bay', 'Bay 이름', 'Alpha'],
+  ]) {
+    await groupButton(name).click()
+    await explorer.getByLabel(name + ' 필터').fill(expected)
+    await explorer.locator('[title$="· ' + expected + '"]').click()
+    assert.equal(await area.getByLabel(label, { exact: true }).inputValue(), expected)
+    if (name === 'Bay') {
+      await area.getByRole('button', { name: '삭제', exact: true }).click()
+      await page.getByTestId('feedback-apply').click()
+      assert.ok(await area.getByLabel(label).isDisabled())
+      await area.getByRole('button', { name: '적용', exact: true }).click()
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const map = window.__mgsEditor.document
+          return [
+            map.areas.bays[0].name,
+            map.areas.groups[0].bays,
+            map.ports[0].bays,
+            map.edges[1].bays,
+          ]
+        }),
+        ['Bravo', [1], [1], [1]],
+      )
+    }
+    await closeArea()
+  }
+  await explorer.getByLabel('Bay 필터').fill('Bravo')
+  await explorer.locator('[title="1 · Bravo"]').click()
+  assert.equal(await area.getByLabel('Bay 이름').inputValue(), 'Bravo')
+  await closeArea()
+  await page.evaluate(() => {
+    const editor = window.__mgsEditor
+    editor.openAreaEditor('bays', { name: 'Bravo', zone: 'Z1' })
+    if (editor.areaEditorOpen) throw new Error('잘못된 원본 행 허용')
+    editor.undo()
+  })
+  for (const [category, label] of [
+    ['offsets', 'Offset 이름'],
+    ['limits', '제한 이름'],
+  ]) {
+    await page.evaluate((key) => {
+      const editor = window.__mgsEditor
+      editor.openAreaEditor(key, editor.document.areas[key][1])
+    }, category)
+    assert.equal(await area.getByLabel(label, { exact: true }).inputValue(), 'Second')
+    await closeArea()
+  }
+
+  // 단일 경로와 노드 기반 일괄 편집의 대상 분리
+  await groupButton('Path').click()
+  await explorer.locator('[title$="· return"]').click()
+  const speed = workspace.getByLabel('Speed', { exact: true })
+  assert.equal(await speed.inputValue(), '35')
+  const forward = await page.evaluate(() => window.__mgsEditor.document.edges[0])
+  await speed.fill('72')
+  await workspace.getByRole('button', { name: '변경 사항 적용' }).click()
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { agentContext } = await import('/src/widgets/ai-assistant/model/tools.ts')
+      const editor = window.__mgsEditor
+      const { edge, nodeIds } = agentContext().selection
+      return [editor.document.edges[0], edge.id, edge.speed, nodeIds, editor.selectedEdges.length]
+    }),
+    [forward, 'return', 72, [], 1],
+  )
+  await page.getByTestId('undo').click()
+  assert.equal(await speed.inputValue(), '35')
+  await page.getByTestId('redo').click()
+  assert.equal(await speed.inputValue(), '72')
+  // 개별 경로의 일괄 편집에서도 반대 경로가 변경되지 않는지 확인
+  const selectionTab = page.getByTestId('tray-Selection')
+  await selectionTab.click()
+  await page.getByRole('button', { name: 'Selected Path Edit', exact: true }).click()
+  const selectedEditor = page.getByTestId('selected-map-editor')
+  const pathSpeed = selectedEditor.locator('[data-field="controlSpeed"]')
+  await pathSpeed.getByLabel('Speed m/min', { exact: true }).fill('15')
+  await pathSpeed.getByRole('button', { name: 'Set' }).click()
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const edges = window.__mgsEditor.document.edges
+      return [edges[0], edges[2].controls.forward.controlSpeed, !!edges[2].controls.backward]
+    }),
+    [forward, 25, false],
+  )
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
+  await selectionTab.click()
+  await page.getByTestId('fit-map').click()
+  const middle = await point(0, -400)
+  for (const expected of ['edge-a', 'return']) {
+    await page.mouse.click(middle.x, middle.y)
+    assert.equal(await page.evaluate(() => window.__mgsEditor.selectedEdge?.id), expected)
+  }
+  await page.keyboard.press('Escape')
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const editor = window.__mgsEditor
+      if (editor.selectedEdge) throw new Error('경로 선택 해제 실패')
+      editor.selectedIds = [1, 2]
+      return editor.selectedEdges.map((edge) => edge.id)
+    }),
+    ['edge-a', 'return'],
+  )
+  // 사용자 취소가 이력과 원본 문서에 미치는 영향 검증
+  await selectionTab.click()
+  await page.getByTestId('edit-selected-node').click()
+  await page.evaluate(() => {
+    window.beforeCancel = window.__mgsEditor.document
+  })
+  await selectedEditor.getByRole('button', { name: '선택 삭제', exact: true }).click()
+  await page.getByTestId('feedback-cancel').click()
+  await page.getByTestId('app-feedback').waitFor({ state: 'hidden' })
+  assert.ok(await page.evaluate(() => window.beforeCancel === window.__mgsEditor.document))
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
+  await page.evaluate(() => {
+    const editor = window.__mgsEditor
+    editor.selectEdge('return')
+    editor.commit((map) => {
+      map.edges = map.edges.filter((edge) => edge.id !== 'return')
+    })
+    if (editor.selectedEdge || editor.selectedIds.length) throw new Error('삭제한 경로 선택 잔류')
+    editor.undo()
+    editor.redo()
+    if (editor.selectedEdge || editor.selectedIds.length)
+      throw new Error('이력 이동 후 경로 선택 잔류')
+    editor.undo()
+    editor.selectEdge('return')
+    editor.load(JSON.stringify(editor.document), 'other.json')
+    if (editor.selectedEdge || editor.selectedIds.length)
+      throw new Error('다른 지도에 이전 선택 잔류')
+  })
+  console.log('Bay, Zone, Group, Offset, Limit, path identity, Inspector, canvas, undo/redo OK')
+
+  const beforeSwitch = await snapshot()
+  await page.getByTestId('mode-facility').click()
+  await page.locator('.facility-layout').waitFor()
+  await page.getByTestId('mode-map').click()
+  await workspace.waitFor()
+  assert.equal(await snapshot(), beforeSwitch)
+  {
+    // 편집 초안 수명과 선택 변경 및 실제 필드 이력 검증
+    await page.evaluate(async () => {
+      const editor = window.__mgsEditor
+      const { emptyDocument } = await import('/src/entities/map/model/map.ts')
+      const map = emptyDocument()
+      map.nodes = [
+        { id: 1, x: -2000, y: -1000, name: 'A', property: 1 },
+        { id: 2, x: 2000, y: 1000, name: 'B', property: 2 },
+      ]
+      window.fixture = JSON.stringify(map)
+      editor.load(window.fixture, 'edit.json')
+      editor.selectedIds = [1, 2]
+    })
+    if (!(await page.getByTestId('edit-selected-node').isVisible())) await selectionTab.click()
+    await page.getByTestId('edit-selected-node').click()
+    const property = selectedEditor.locator('[data-field="property"]')
+    const value = property.locator('input').first()
+    await property
+      .getByText(/값 다름/)
+      .first()
+      .waitFor({ timeout: 4000 })
+    await value.fill('7')
+    await page.evaluate(() => (window.__mgsEditor.selectedIds = [2]))
+    await page.waitForFunction(
+      () => document.querySelector('[data-field=property] input')?.value === '',
+    )
+    await value.fill('2')
+    await property.getByRole('button', { name: 'Set', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.__mgsEditor.canUndo), false)
+    await value.fill('7')
+    await property.getByRole('button', { name: 'Set', exact: true }).click()
+    assert.deepEqual(
+      await page.evaluate(() => window.__mgsEditor.document.nodes.map((n) => n.property)),
+      [1, 7],
+    )
+    await value.fill('9')
+    await page.evaluate(() => window.__mgsEditor.load(window.fixture, 'replacement.json'))
+    await selectedEditor.waitFor({ state: 'hidden', timeout: 3500 })
+    assert.deepEqual(
+      await page.evaluate(() => window.__mgsEditor.document.nodes.map((n) => n.property)),
+      [1, 2],
+    )
+    console.log('Mixed values, target reset, no-op and stale draft OK')
+    // 좌표 계산을 렌더러와 독립적으로 검산하는 실제 포인터 입력
+    /** 장면 좌표의 화면 투영 */
+    const project = async (x, y) => page.evaluate(([x, y]) => window.__mgsProject(x, y), [x, y])
+    /** 대상 좌표 클릭 재현 */
+    const clickAt = async (x, y) => {
+      const point = await project(x, y)
+      await page.mouse.click(point.x, point.y)
+      await settle()
+    }
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.tool = 'select'
+      e.portMode = false
+      e.viewTurns = 1
+    })
+    await settle()
+    for (const expanded of [true, false]) {
+      await page.getByTestId('maximize-canvas').click()
+      await settle()
+      await page.getByTestId('fit-map').click()
+      await settle()
+      await clickAt(expanded ? -2000 : 2000, expanded ? -1000 : 1000)
+      assert.equal(await page.evaluate(() => window.__mgsEditor.selectedId), expanded ? 1 : 2)
+    }
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.viewTurns = 0
+      e.clearSelection()
+      e.shapeTool = 1
+    })
+    await settle()
+    /** 작업 중인 포인터를 취소 또는 정상 완료할 수 있는 드래그 시작 */
+    const startDrag = async () => {
+      const p = await project(-850, -650)
+      const q = await project(850, 650)
+      await page.mouse.move(p.x, p.y)
+      await page.mouse.down()
+      await page.mouse.move(q.x, q.y, { steps: 4 })
+    }
+    /** 지도 도형 상태 확인 */
+    const shapes = () => page.evaluate(() => window.__mgsEditor.document.shapes?.length ?? 0)
+    await startDrag()
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    assert.equal(await shapes(), 0)
+    await page.evaluate(() => (window.__mgsEditor.shapeTool = 1))
+    await startDrag()
+    await page.evaluate(() => window.__mgsEditor.load(window.fixture, 'other.json'))
+    await page.mouse.up()
+    assert.equal(await shapes(), 0)
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.shapeTool = 1
+      e.tool = 'select'
+      e.readOnly = true
+    })
+    await settle()
+    await startDrag()
+    await page.mouse.up()
+    assert.equal(await shapes(), 0)
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.readOnly = false
+      e.shapeTool = 1
+    })
+    await settle()
+    await startDrag()
+    await page.mouse.up()
+    assert.equal(await shapes(), 1)
+    await page.evaluate(() => window.__mgsEditor.undo())
+    assert.equal(await shapes(), 0)
+    await page.evaluate(() => window.__mgsEditor.redo())
+    assert.equal(await shapes(), 1)
+    console.log(
+      'Rotation, maximize/restore, Escape, replacement, read-only, shape drag and undo/redo OK',
+    )
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.shapeTool = null
+      e.tool = 'add'
+      e.curveOptions.force = false
+      e.curveOptions.autoSelect = false
+    })
+    await settle()
+    await clickAt(300, -420)
+    assert.equal(await page.evaluate(() => window.__mgsEditor.document.nodes.length), 3)
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.clearSelection()
+      e.tool = 'connect'
+    })
+    await settle()
+    await clickAt(-2000, -1000)
+    await clickAt(300, -420)
+    assert.equal(await page.evaluate(() => window.__mgsEditor.document.edges.length), 1)
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.tool = 'add'
+      e.selectedId = 3
+      Object.assign(e.curveOptions, {
+        force: true,
+        radius: 500,
+        divide: 15,
+        angle: 90,
+        dynamicRadius: false,
+      })
+    })
+    await settle()
+    await clickAt(980, 400)
+    assert.ok(
+      await page.evaluate(() => window.__mgsEditor.document.nodes.some((n) => n.curve)),
+      await page.evaluate(() => window.__mgsEditor.message),
+    )
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.curveOptions.force = false
+      e.tool = 'select'
+      e.addPort(3, 200, 570)
+      e.portMode = true
+    })
+    await settle()
+    await clickAt(200, 570)
+    assert.ok(
+      await page.evaluate(
+        () => window.__mgsEditor.selectedPortId === window.__mgsEditor.document.ports[0].id,
+      ),
+    )
+    console.log('Node, path, pointer-driven curve, port creation and picking OK')
+    // 경로 원점 위치에서 미니맵과 실제 캔버스의 선택 및 중심 이동 검증
+    await page.evaluate(() => {
+      const editor = window.__mgsEditor
+      editor.portMode = false
+      editor.clearSelection()
+    })
+    const mini = page.getByRole('img', { name: '전체 지도 미니맵' })
+    if (!(await mini.isVisible())) await page.getByTestId('toggle-left').click()
+    await settle()
+    const first = await mini
+      .locator('path')
+      .first()
+      .evaluate((path) => {
+        const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM())
+        return { x: p.x, y: p.y }
+      })
+    await page.mouse.click(first.x, first.y)
+    await settle()
+    const focus = await page.evaluate(() => {
+      const editor = window.__mgsEditor
+      const node = editor.document.nodes.find((n) => n.id === editor.document.edges[0].from)
+      const point = window.__mgsProject(node.x, node.y)
+      const box = document.querySelector('.map-viewport canvas').getBoundingClientRect()
+      return {
+        selected: editor.selectedId === node.id,
+        center: Math.hypot(point.x - box.left - box.width / 2, point.y - box.top - box.height / 2),
+      }
+    })
+    assert.ok(focus.selected && focus.center < 1, JSON.stringify(focus))
+    await page.getByTestId('fit-map').click()
+    await page.evaluate(() => window.__mgsEditor.clearSelection())
+    await settle()
+    // 영역 선택은 문서와 이력을 보존하며 드래그한 범위의 노드만 추가
+    const rect = await page.locator('.map-viewport canvas').first().boundingBox()
+    const beforeArea = await page.evaluate(() => {
+      window.originalMap = window.__mgsEditor.document
+      return window.__mgsEditor.dirty
+    })
+    await page.mouse.move(rect.x + 45, rect.y + 50)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width - 43, rect.y + rect.height - 48, { steps: 4 })
+    await page.mouse.up()
+    assert.ok(
+      await page.evaluate((dirty) => {
+        const editor = window.__mgsEditor
+        return (
+          editor.dirty === dirty &&
+          editor.document === window.originalMap &&
+          [1, 2, 3].every((id) => editor.selectedIds.includes(id))
+        )
+      }, beforeArea),
+    )
+    console.log('Overview focus and area selection without document edits OK')
   }
   assert.deepEqual(errors, [])
   console.log(

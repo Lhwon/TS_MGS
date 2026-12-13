@@ -1,3 +1,9 @@
+/**
+ * 파일명: ribbon.config.ts
+ * 설명: 작업 리본 구성 정보
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   quickSceneCommands,
   type FacilityMenu,

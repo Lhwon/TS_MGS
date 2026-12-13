@@ -5,6 +5,7 @@
  * 작성일자: 2026-11-23
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { mdiArrowRight, mdiDeleteOutline, mdiPlus, mdiSkipNext } from '@mdi/js'
 import AppDialog from '@/shared/ui/AppDialog.vue'
@@ -44,7 +45,13 @@ const result = computed(() => {
 
     return { path: shortestMapPath(editor.document, start, goal, vehicleBays.value), error: '' }
   } catch (cause) {
-    return { path: null, error: cause instanceof Error ? cause.message : String(cause) }
+    return {
+      path: null,
+      error: userMessage(
+        cause,
+        '경로를 계산할 수 없습니다. 출발 노드와 도착 노드를 확인해 주세요.',
+      ),
+    }
   }
 })
 
@@ -53,7 +60,11 @@ const rows = computed(() =>
   (result.value?.path?.nodes ?? []).flatMap((id) => {
     const node = nodesById.value.get(id)
 
-    if (!node || (node.curve && !showCurve.value) || (node.virtual && !node.curve && !showVirtual.value)) {
+    if (
+      !node ||
+      (node.curve && !showCurve.value) ||
+      (node.virtual && !node.curve && !showVirtual.value)
+    ) {
       return []
     }
 
@@ -65,7 +76,9 @@ const rows = computed(() =>
 const canAddBay = computed(() => {
   const value = Number(bay.value)
 
-  return Number.isSafeInteger(value) && value >= 1 && value <= 999 && !vehicleBays.value.includes(value)
+  return (
+    Number.isSafeInteger(value) && value >= 1 && value <= 999 && !vehicleBays.value.includes(value)
+  )
 })
 
 /**
@@ -126,7 +139,7 @@ onBeforeUnmount(() => {
 <template>
   <AppDialog
     v-model="editor.pathPlanOpen"
-    title="Path Planning Test"
+    title="경로 계획 시험"
     max-width="720"
     :retain-focus="false"
     scroll-strategy="none"
@@ -135,13 +148,26 @@ onBeforeUnmount(() => {
     cancel-label="Close"
     :show-apply="false"
   >
-    <v-container fluid class="pa-0">
+    <v-container
+      fluid
+      class="pa-0"
+    >
       <!-- 출발 및 도착 노드 선택 상태 -->
-      <v-sheet border rounded="lg" color="transparent" class="pa-3 mb-2">
-        <v-row no-gutters align="center">
+      <v-sheet
+        border
+        rounded="lg"
+        color="transparent"
+        class="pa-3 mb-3"
+      >
+        <v-row
+          no-gutters
+          align="center"
+        >
           <v-col class="pa-0">
             <v-list-item
-              :subtitle="editor.pathPlanTargets[0] !== undefined ? `N${editor.pathPlanTargets[0]}` : '미선택'"
+              :subtitle="
+                editor.pathPlanTargets[0] !== undefined ? `N${editor.pathPlanTargets[0]}` : '미선택'
+              "
               density="compact"
               class="pa-0"
             >
@@ -151,13 +177,22 @@ onBeforeUnmount(() => {
             </v-list-item>
           </v-col>
 
-          <v-col cols="auto" class="px-3">
-            <v-icon :icon="[mdiArrowRight]" class="text-medium-emphasis" size="20" />
+          <v-col
+            cols="auto"
+            class="px-3"
+          >
+            <v-icon
+              :icon="[mdiArrowRight]"
+              class="text-medium-emphasis"
+              size="20"
+            />
           </v-col>
 
           <v-col class="pa-0">
             <v-list-item
-              :subtitle="editor.pathPlanTargets[1] !== undefined ? `N${editor.pathPlanTargets[1]}` : '미선택'"
+              :subtitle="
+                editor.pathPlanTargets[1] !== undefined ? `N${editor.pathPlanTargets[1]}` : '미선택'
+              "
               density="compact"
               class="pa-0"
             >
@@ -181,15 +216,27 @@ onBeforeUnmount(() => {
         </v-card-text>
       </v-sheet>
 
-      <v-row no-gutters>
+      <v-row density="comfortable">
         <!-- 경로 계산 결과 및 노드 목록 -->
-        <v-col cols="12" sm="7" class="pa-1">
-          <v-card variant="outlined" rounded="lg" height="100%">
+        <v-col
+          cols="12"
+          sm="7"
+        >
+          <v-card
+            variant="outlined"
+            rounded="lg"
+            height="100%"
+          >
             <v-card-item class="px-3 py-2">
               <v-card-title class="text-caption font-weight-bold">Path Result</v-card-title>
 
               <template #append>
-                <v-chip v-if="result?.path" size="x-small" variant="tonal" color="primary">
+                <v-chip
+                  v-if="result?.path"
+                  size="x-small"
+                  variant="tonal"
+                  color="primary"
+                >
                   {{ rows.length }} Nodes
                 </v-chip>
               </template>
@@ -197,13 +244,24 @@ onBeforeUnmount(() => {
 
             <v-divider />
 
-            <v-card-text v-if="result?.error" class="pa-3">
-              <v-alert type="error" variant="tonal" density="compact" :text="result.error" />
+            <v-card-text
+              v-if="result?.error"
+              class="pa-3"
+            >
+              <v-alert
+                type="error"
+                variant="tonal"
+                density="compact"
+                :text="result.error"
+              />
             </v-card-text>
 
             <template v-else-if="result?.path">
               <v-card-text class="pa-3">
-                <v-sheet color="transparent" class="d-flex align-center justify-space-between flex-wrap ga-1">
+                <v-sheet
+                  color="transparent"
+                  class="d-flex align-center justify-space-between flex-wrap ga-1"
+                >
                   <span class="text-caption text-medium-emphasis">Total Distance</span>
                   <span class="text-body-2 font-weight-bold text-primary">
                     {{ Math.round(result.path.distance).toLocaleString() }} {{ result.path.units }}
@@ -213,7 +271,12 @@ onBeforeUnmount(() => {
 
               <v-divider />
 
-              <v-table density="compact" fixed-header height="220" class="text-caption">
+              <v-table
+                density="compact"
+                fixed-header
+                height="220"
+                class="text-caption"
+              >
                 <thead>
                   <tr>
                     <th class="text-center">Order</th>
@@ -222,29 +285,50 @@ onBeforeUnmount(() => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(node, index) in rows" :key="node.id">
+                  <tr
+                    v-for="(node, index) in rows"
+                    :key="node.id"
+                  >
                     <td class="text-center">{{ index + 1 }}</td>
                     <td class="text-center">{{ node.id }}</td>
                     <td class="text-center">{{ node.realId ?? '—' }}</td>
                   </tr>
                   <tr v-if="!rows.length">
-                    <td colspan="3" class="text-center text-medium-emphasis">표시할 노드가 없습니다.</td>
+                    <td
+                      colspan="3"
+                      class="text-center text-medium-emphasis"
+                    >
+                      표시할 노드가 없습니다.
+                    </td>
                   </tr>
                 </tbody>
               </v-table>
             </template>
 
-            <v-sheet v-else min-height="160" color="transparent" class="d-flex align-center justify-center pa-4">
+            <v-sheet
+              v-else
+              min-height="160"
+              color="transparent"
+              class="d-flex align-center justify-center pa-4"
+            >
               <v-card-text class="pa-0 text-center text-caption text-medium-emphasis">
-                출발 및 도착 노드를 선택하면<br />경로 결과가 표시됩니다.
+                출발 및 도착 노드를 선택하면
+                <br />
+                경로 결과가 표시됩니다.
               </v-card-text>
             </v-sheet>
           </v-card>
         </v-col>
 
         <!-- 경로 시험 옵션 및 차량 Bay 설정 -->
-        <v-col cols="12" sm="5" class="pa-1">
-          <v-card variant="outlined" rounded="lg">
+        <v-col
+          cols="12"
+          sm="5"
+        >
+          <v-card
+            variant="outlined"
+            rounded="lg"
+          >
             <v-card-item class="px-3 py-2">
               <v-card-title class="text-caption font-weight-bold">Planning Options</v-card-title>
             </v-card-item>
@@ -252,16 +336,37 @@ onBeforeUnmount(() => {
             <v-divider />
 
             <v-card-text class="pa-2">
-              <v-defaults-provider :defaults="{ VCheckbox: { density: 'compact', hideDetails: true, color: 'primary' } }">
-                <v-checkbox label="Use Block PP" title="원본 Block PP 엔진 이관 중" disabled />
-                <v-checkbox v-model="animate" label="Use Animation" />
-                <v-checkbox v-model="stepByStep" label="One step by step" />
-                <v-checkbox v-model="showVirtual" label="Show Virtual Node" />
-                <v-checkbox v-model="showCurve" label="Show Curve Node" />
-              </v-defaults-provider>
+              <v-checkbox
+                label="Use Block PP"
+                title="원본 Block PP 엔진 이관 중"
+                disabled
+              />
+              <v-checkbox
+                v-model="animate"
+                label="Use Animation"
+              />
+              <v-checkbox
+                v-model="stepByStep"
+                label="One step by step"
+              />
+              <v-checkbox
+                v-model="showVirtual"
+                label="Show Virtual Node"
+              />
+              <v-checkbox
+                v-model="showCurve"
+                label="Show Curve Node"
+              />
 
-              <v-sheet v-if="stepByStep" color="transparent" class="d-flex align-center ga-2 mt-2">
-                <v-chip size="small" variant="text">
+              <v-sheet
+                v-if="stepByStep"
+                color="transparent"
+                class="d-flex align-center ga-2 mt-2"
+              >
+                <v-chip
+                  size="small"
+                  variant="text"
+                >
                   {{ shownNodes }} / {{ result?.path?.nodes.length ?? 0 }}
                 </v-chip>
                 <v-spacer />
@@ -289,7 +394,7 @@ onBeforeUnmount(() => {
                   size="small"
                   density="compact"
                   variant="text"
-                  title="Clear Vehicle Bay"
+                  title="차량 Bay 비우기"
                   aria-label="Clear Vehicle Bay"
                   :disabled="!vehicleBays.length"
                   @click="vehicleBays = []"
@@ -298,14 +403,33 @@ onBeforeUnmount(() => {
             </v-card-item>
 
             <v-card-text class="px-3 pt-0 pb-3">
-              <v-sheet color="transparent" class="d-flex flex-wrap ga-1 mb-2">
-                <v-chip v-if="!vehicleBays.length" size="small" variant="tonal">All</v-chip>
-                <v-chip v-for="id in vehicleBays" :key="id" size="small" variant="tonal" color="primary">
+              <v-sheet
+                color="transparent"
+                class="d-flex flex-wrap ga-1 mb-2"
+              >
+                <v-chip
+                  v-if="!vehicleBays.length"
+                  size="small"
+                  variant="tonal"
+                >
+                  All
+                </v-chip>
+                <v-chip
+                  v-for="id in vehicleBays"
+                  :key="id"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                >
                   {{ id }}
                 </v-chip>
               </v-sheet>
 
-              <FormField label="Bay No." :label-width="56" v-slot="{ id: fieldId }">
+              <FormField
+                label="Bay No."
+                :label-width="56"
+                v-slot="{ id: fieldId }"
+              >
                 <v-text-field
                   :id="fieldId"
                   v-model="bay"
@@ -326,7 +450,7 @@ onBeforeUnmount(() => {
                       density="compact"
                       variant="text"
                       color="primary"
-                      title="Add Vehicle Bay"
+                      title="차량 Bay 추가"
                       aria-label="Add Vehicle Bay"
                       :disabled="!canAddBay"
                       @click="addBay"

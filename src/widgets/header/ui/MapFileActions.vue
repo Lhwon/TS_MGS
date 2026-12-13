@@ -1,4 +1,10 @@
 <!--
+  파일명: MapFileActions.vue
+  설명: 지도 파일 실행 명령 표시
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
+<!--
 /**
  ● 파일명 MapFileActions.vue
   ● 설명 지도 파일 명령과 단축키 안내를 제공하는 리본 구성
@@ -55,7 +61,7 @@ const commands = [
 
 <template>
   <div
-    class="design-ribbon-commands"
+    class="d-flex flex-column mb-2"
     role="group"
     aria-label="지도 파일 작업"
   >
@@ -71,14 +77,12 @@ const commands = [
       "
       @click="command.action"
       :prepend-icon="'mgs:' + command.icon"
-      stacked
       :text="command.label"
     />
     <v-btn
       title="단축키 도움말 (?)"
       @click="emit('help')"
       prepend-icon="mgs:help"
-      stacked
       text="단축키 도움말"
     />
   </div>

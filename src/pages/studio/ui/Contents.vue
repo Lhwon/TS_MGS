@@ -1,10 +1,13 @@
 <!--
-  ● 파일명: Contents.vue
-  ● 설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+  파일명: Contents.vue
+  설명: 지도와 설비 편집 화면 및 파일 작업과 단축키를 조합하는 편집 페이지
+  작성자: 이희원
+  작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import { confirmAction, notify, userMessage } from '@/shared/lib/feedback.ts'
+import AppFeedback from '@/shared/ui/AppFeedback.vue'
+import { useCloseProtection } from '../model/useCloseProtection.ts'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import ShortcutHelp from '@/pages/studio/ui/ShortcutHelp.vue'
 import {
@@ -23,12 +26,12 @@ import { parseFacilitySceneFile } from '@bem/map3d'
 
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
-import { useEditor, type Tool } from '@/features/map-editor/model/editor.ts'
-import { toggleCurveOption, togglePortMode } from '@/features/map-editor/model/editorTools.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useMapFiles, type NativeSaveOptions } from '@/features/map-editor/model/useMapFiles.ts'
+import type { MapProjectSelection } from '@/shared/desktop/bridge.d.ts'
 import MapProjectDialog from '@/features/map-editor/ui/MapProjectDialog.vue'
 import MapSaveDialog from '@/features/map-editor/ui/MapSaveDialog.vue'
-import { defineAppCommand, registerAppCommands, type AppCommand } from '@/shared/lib/input/commands.ts'
+import { useStudioCommands } from '../model/useStudioCommands.ts'
 import AiAssistant from '@/widgets/ai-assistant/ui/AiAssistant.vue'
 import MapViewport from '@/widgets/map-canvas/ui/MapViewport.vue'
 import MgsWorkspace from '@/widgets/mgs-workspace/ui/MgsWorkspace.vue'
@@ -36,11 +39,12 @@ import MapObjectEditor from '@/widgets/node-inspector/ui/MapObjectEditor.vue'
 import NodeInspector from '@/widgets/node-inspector/ui/NodeInspector.vue'
 
 // 3D 편집 화면의 초기 로딩 비용을 줄이기 위한 비동기 컴포넌트
-const FacilityStudio = defineAsyncComponent(() =>
-  import('@/widgets/facility-studio/ui/FacilityStudio.vue'),
+const FacilityStudio = defineAsyncComponent(
+  () => import('@/widgets/facility-studio/ui/FacilityStudio.vue'),
 )
 
 // 부모 컴포넌트와 공유하는 AI 패널 표시 여부 및 현재 작업 모드
+const emit = defineEmits<{ settings: [tab: string] }>()
 const assistantOpen = defineModel<boolean>('assistantOpen', { required: true })
 const mode = defineModel<'map' | 'facility'>('mode', { required: true })
 
@@ -53,16 +57,25 @@ const modelDraftDirty = ref(false)
 
 // 지도 파일 작업과 프로젝트 전환 시 3D 편집 상태 초기화
 const files = useMapFiles(
-  (opening) =>
-    !facility.busy &&
-    (!opening ||
-      (!facility.dirty && !modelDraftDirty.value) ||
-      window.confirm(
-        '다른 프로젝트를 열면 저장하지 않은 3D 변경을 버립니다. 계속하시겠습니까?',
-      )),
+  async (opening) => {
+    if (facility.busy) return false
+    if (!opening || (!facility.dirty && !modelDraftDirty.value)) return true
+    return confirmAction({
+      title: '프로젝트 변경',
+      message: '프로젝트가 바뀌면 저장하지 않은 3D 변경사항이 사라집니다.',
+      detail: '다른 프로젝트를 여시겠습니까?',
+      action: '계속 열기',
+      danger: true,
+    })
+  },
   () => {
     facility.resetForProject()
     modelDraftDirty.value = false
+  },
+  () => {
+    const scene = facility.document
+    const draft = modelDraftDirty.value
+    return () => !facility.busy && scene === facility.document && draft === modelDraftDirty.value
   },
 )
 
@@ -71,7 +84,10 @@ const saveDialogOpen = ref(false)
 
 // 새 프로젝트로 저장할지 여부 및 선택한 저장 대상의 토큰
 const saveToNewProject = ref(false)
+const savePickerOpen = ref(false)
+const mapOnly = ref(false)
 const saveProjectToken = ref<string>()
+const saveSelection = shallowRef<MapProjectSelection>()
 
 // 동일한 프로젝트 설계 조회를 중복 실행하지 않기 위한 진행 중인 작업 참조
 let projectSceneLoading: Promise<void> | undefined
@@ -141,7 +157,9 @@ const fileActions = computed(() => ({
   onSave: () => requestSave(),
   onSaveAs: () => requestSave(true),
   onFolder: files.openFolder,
-  onHelp: () => { helpOpen.value = true },
+  onHelp: () => {
+    helpOpen.value = true
+  },
 }))
 
 // 화면 전환 및 지도 포커스
@@ -203,61 +221,90 @@ const showGeneratedMap = async () => {
 
 // 지도 저장
 
-/**
- * 지도 저장 가능 여부를 검증하고 파일 형식에 따라 저장 옵션 창 또는 일반 저장 실행
- *
- * @param saveAs 새 프로젝트로 저장할지 여부
- */
-const requestSave = async (saveAs = false) => {
-  if (files.busy.value || editor.readOnly) return
+/** 저장에 성공한 경우에만 새 현장과 현재 문서 연결 */
+const saveWithOptions = async (options?: NativeSaveOptions) => {
+  if (exitSave && !exitSave.valid()) {
+    exitSave.finish(false)
+    saveDialogOpen.value = false
+    notify('편집 내용이 바뀌어 저장을 중단했습니다. 확인 후 다시 저장해 주세요.', true)
+    return false
+  }
+  const saved = await files.save(
+    saveToNewProject.value,
+    mapOnly.value,
+    options,
+    saveProjectToken.value,
+  )
+  if (!saved) {
+    exitSave?.finish(false)
+    return false
+  }
 
-  // 실제 거리 축척이 확정되지 않은 지도는 저장 방지
+  if (saveSelection.value && editor.projectToken && editor.projectToken === saveProjectToken.value)
+    editor.projectSelection = { ...saveSelection.value, token: editor.projectToken }
+  exitSave?.finish(!editor.dirty)
+  saveDialogOpen.value = false
+  return true
+}
+
+/** 대상 프로젝트의 기존 지도를 열지 않고 현재 편집본의 저장 위치만 선택 */
+const chooseSaveProject = async (selection?: MapProjectSelection | 'recent') => {
+  if (files.busy.value) return false
+  files.busy.value = true
+  try {
+    const isCurrent = editor.captureMapContext()
+    const token = await window.desktop?.selectSaveProject?.(selection)
+    if (!token || !isCurrent()) return false
+    saveProjectToken.value = token
+    saveSelection.value = selection === 'recent' ? undefined : selection
+  } finally {
+    files.busy.value = false
+  }
+  if (mapOnly.value) return saveWithOptions()
+
+  saveDialogOpen.value = true
+  return true
+}
+
+/** 지도 단독 저장과 묶음 저장의 공통 축척 검사 및 프로젝트 선택 */
+const requestSave = async (saveAs = false, only = false, exiting = false) => {
+  if (
+    files.busy.value ||
+    editor.readOnly ||
+    savePickerOpen.value ||
+    saveDialogOpen.value ||
+    files.projectOpen.value
+  )
+    return
   if (editor.document.units === 'px') {
     editor.message = '도면의 기준 길이로 축척을 확정한 후 JMAPX를 저장하세요.'
     return
   }
-
-  // 원본 지도 또는 JMAPX 파일은 저장 항목 선택 절차 실행
   if (
-    mode.value === 'map' &&
-    (editor.legacySource || editor.sourceName.toLowerCase().endsWith('.jmapx'))
+    !only &&
+    ((!exiting && mode.value !== 'map') ||
+      !(editor.legacySource || editor.sourceName.toLowerCase().endsWith('.jmapx')))
   ) {
-    saveToNewProject.value = saveAs
-    saveProjectToken.value = undefined
+    return Boolean(await files.save(saveAs))
+  }
 
-    // 새 프로젝트가 필요한 경우 운영체제에서 저장 대상을 선택
-    if (window.desktop?.selectSaveProject && (saveAs || !editor.projectToken)) {
-      files.busy.value = true
-
+  saveToNewProject.value = saveAs
+  mapOnly.value = only
+  saveProjectToken.value = undefined
+  saveSelection.value = undefined
+  if (window.desktop?.selectSaveProject && (saveAs || !editor.projectToken)) {
+    if (window.desktop.listMapProjects) savePickerOpen.value = true
+    else {
       try {
-        const target = await window.desktop.selectSaveProject()
-
-        if (!target) return
-
-        saveProjectToken.value = target
-      } catch (cause) {
-        editor.message = cause instanceof Error ? cause.message : String(cause)
-        return
-      } finally {
-        files.busy.value = false
+        await chooseSaveProject()
+      } catch (error) {
+        editor.message = userMessage(error)
       }
     }
-
-    saveDialogOpen.value = true
-  } else {
-    void files.save(saveAs)
+    return
   }
-}
-
-/**
- * 선택한 저장 옵션으로 지도 파일을 저장하고 작업 성공 시 저장 창 닫기
- *
- * @param options 사용자가 선택한 저장 항목 및 설정
- */
-const saveWithOptions = async (options: NativeSaveOptions) => {
-  if (await files.save(saveToNewProject.value, false, options, saveProjectToken.value)) {
-    saveDialogOpen.value = false
-  }
+  if (only) await saveWithOptions()
+  else saveDialogOpen.value = true
 }
 
 // 프로젝트 3D 설계 로딩
@@ -314,11 +361,11 @@ const readProjectScene = async () => {
     const document = parseFacilitySceneFile(file)
 
     facility.loadDocument(document, file.name)
-    facility.message = `프로젝트 3D 설계 자동 로딩 완료: ${file.name}`
+    facility.message = `${file.name} 설계를 불러왔습니다.`
   } catch (error) {
     // 현재 프로젝트와 일치하는 조회의 오류만 표시
     if (editor.mapRevision === revision && editor.projectToken === token) {
-      facility.message = error instanceof Error ? error.message : String(error)
+      facility.message = userMessage(error)
     }
   } finally {
     facility.busy = false
@@ -353,350 +400,75 @@ const updateCursor = (x: number, y: number) => {
   cursor.y = y
 }
 
-// 키보드 및 브라우저 이벤트
+// 종료 요청에서만 저장 대화상자의 실제 완료까지 대기
+let exitSave: { valid: () => boolean; finish: (saved: boolean) => void } | undefined
 
-/**
- * 현재 작업 모드와 입력 요소의 포커스에 따라 편집 단축키 실행
- *
- * @param event 키보드 입력 이벤트
- */
-const keyboard = (event: KeyboardEvent) => {
-  // 대화상자가 표시된 동안 작업 화면의 단축키 실행 방지
-  if (document.querySelector('.v-dialog.v-overlay--active')) {
-    return
-  }
-
-  // 운영체제별 보조 키와 대소문자 구분 없는 입력 키
-  const mod = event.ctrlKey || event.metaKey
-  const key = event.key.toLowerCase()
-
-  // 3D 설비 편집 단축키
-  if (mode.value === 'facility') {
-    // 포커스와 관계없이 사용할 수 있는 파일 저장 및 열기
-    if (mod && key === 's') {
-      event.preventDefault()
-      void facility.save(editor.projectToken)
-      return
+/** 저장 대상 선택과 옵션 적용을 거쳐 실제 저장 결과 반환 */
+const saveBeforeClose = async () => {
+  if (savePickerOpen.value || saveDialogOpen.value || files.projectOpen.value) return false
+  const valid = editor.captureMapContext()
+  const scene = facility.document
+  const result = await requestSave(!editor.projectToken, false, true)
+  if (!savePickerOpen.value && !saveDialogOpen.value) return result === true
+  return new Promise<boolean>((resolve) => {
+    exitSave = {
+      valid: () => valid() && scene === facility.document && !modelDraftDirty.value,
+      finish: (saved) => {
+        exitSave = undefined
+        resolve(saved)
+      },
     }
-
-    if (mod && key === 'o') {
-      event.preventDefault()
-      void files.open()
-      return
-    }
-
-    // 텍스트 입력 요소의 기본 편집 동작 보호
-    if (
-      event.target instanceof HTMLElement &&
-      (event.target.closest('input, textarea, select') || event.target.isContentEditable)
-    ) {
-      return
-    }
-
-    // 선택한 설비의 복사 및 붙여넣기
-    if (mod && (key === 'c' || key === 'v')) {
-      // 일반 텍스트 선택 영역이 존재하면 브라우저 복사 동작 유지
-      if (key === 'c' && window.getSelection()?.isCollapsed === false) return
-
-      try {
-        const handled =
-          key === 'c' ? facility.copySelection(editor.document.ports) : facility.pasteSelection()
-
-        if (handled) {
-          event.preventDefault()
-        }
-      } catch (cause) {
-        event.preventDefault()
-        facility.message = cause instanceof Error ? cause.message : String(cause)
-      }
-
-      return
-    }
-
-    // 설비 편집 이력의 실행 취소 및 다시 실행
-    if (mod && key === 'z') {
-      event.preventDefault()
-
-      if (event.shiftKey) {
-        facility.redo()
-      } else {
-        facility.undo()
-      }
-    }
-
-    if (key === 'delete') {
-      facility.remove()
-    }
-
-    if (key === 'escape') {
-      facility.selectedId = null
-    }
-
-    return
-  }
-
-  // 2D 지도 파일 저장 및 열기
-  if (mod && key === 's') {
-    event.preventDefault()
-    requestSave(event.shiftKey)
-    return
-  }
-
-  if (mod && key === 'o') {
-    event.preventDefault()
-    void files.open()
-    return
-  }
-
-  // 텍스트 입력 중 지도 편집 단축키 실행 방지
-  if (
-    event.target instanceof HTMLElement &&
-    (event.target.closest('input, textarea, select') || event.target.isContentEditable)
-  ) {
-    return
-  }
-
-  // 지도 편집 이력의 실행 취소 및 다시 실행
-  if (mod && key === 'z') {
-    event.preventDefault()
-
-    if (event.shiftKey) {
-      editor.redo()
-    } else {
-      editor.undo()
-    }
-
-    return
-  }
-
-  if (mod && key === 'y') {
-    event.preventDefault()
-    editor.redo()
-    return
-  }
-
-  // 운영체제 및 브라우저의 다른 조합 단축키와 충돌 방지
-  if (mod || event.altKey) return
-
-  // 곡선 편집 옵션 및 포트 모드 전환
-  if (key === 'f') {
-    toggleCurveOption(editor, 'force')
-  }
-
-  if (key === 'r') {
-    toggleCurveOption(editor, 'reverse')
-  }
-
-  if (key === 'e') {
-    togglePortMode(editor)
-  }
-
-  // 경로 계획 창 열기 및 닫기
-  if (key === 'p' && !mod) {
-    editor.openPathPlan()
-  }
-
-  if (key === 'escape' && editor.pathPlanOpen) {
-    editor.pathPlanOpen = false
-    return
-  }
-
-  // 선택한 지도 객체 삭제
-  if (key === 'delete') {
-    event.preventDefault()
-
-    try {
-      editor.removeSelected()
-    } catch (cause) {
-      editor.message = cause instanceof Error ? cause.message : String(cause)
-    }
-  }
-
-  if (key === 'escape') {
-    editor.clearSelection()
-  }
-
-  // 전체 지도 또는 여백 없는 전체 보기
-  if (key === 'm' || key === 'n') {
-    event.preventDefault()
-    canvas.value?.fit(key === 'n')
-  }
-
-  if (key === '?') {
-    helpOpen.value = true
-  }
-
-  // 단축키에 대응하는 지도 편집 도구
-  const tools: Record<string, Tool> = {
-    v: 'select',
-    c: 'connect',
-  }
-  const tool = tools[key]
-
-  // 읽기 전용 지도에서는 선택 도구만 사용 허용
-  if (tool && (!editor.readOnly || tool === 'select')) {
-    editor.tool = tool
-  }
+  })
 }
 
-/**
- * 브라우저 종료 또는 페이지 이탈 시 저장되지 않은 3D 설계 보호
- *
- * @param event 페이지 이탈 직전에 발생한 이벤트
- */
-const beforeUnload = (event: BeforeUnloadEvent) => {
-  // 데스크톱 환경에서는 별도의 미저장 변경 확인 절차 사용
-  if ((facility.dirty || modelDraftDirty.value) && !window.desktop) {
-    event.preventDefault()
-    event.returnValue = ''
-  }
-}
+// 연습 내용을 실제 프로젝트에 저장하지 않도록 원본 세션 복원 전까지 저장 보류
+useCloseProtection(
+  computed(
+    () => modelDraftDirty.value || !!(facilityWorkspace.value?.practicing && facility.dirty),
+  ),
+  saveBeforeClose,
+)
 
-// 에이전트 명령
-
-/**
- * 현재 편집 상태를 기준으로 에이전트가 실행할 수 있는 작업 화면 및 파일 명령 구성
- *
- * @returns 에이전트에 제공할 명령 목록
- */
-const createAppCommands = (): AppCommand[] => [
-  defineAppCommand({
-    id: 'workspace.mode',
-    label: '2D 및 3D 화면 전환',
-    category: 'Workspace',
-    description:
-      '문서를 보존하며 작업 화면 전환. map은 노드 경로 포트 도면 편집. ' +
-      'facility는 GLB 설비와 조명 설정 및 벽 바닥 천장 설계. ' +
-      '기본 벽 바닥 천장 생성은 카탈로그 Asset ID 없이 치수로 작성 가능',
-    effect: 'view',
-    parameters: {
-      mode: { type: 'string', enum: ['map', 'facility'] },
-    },
-    required: ['mode'],
-    run: async ({ mode: value }) => {
-      // 3D 화면 전환 전 비동기 컴포넌트 로드 및 축척 검증
-      if (value === 'facility') {
-        await import('@/widgets/facility-studio/ui/FacilityStudio.vue')
-        openFacility()
-
-        if (mode.value !== 'facility') {
-          throw new Error(editor.message)
-        }
-      } else {
-        mode.value = 'map'
-      }
-
-      // 화면 갱신 후 필요한 프로젝트 설계 로딩 완료 대기
-      await nextTick()
-
-      if (mode.value === 'facility') {
-        await loadProjectScene()
-      }
-
-      return { mode: mode.value }
-    },
-  }),
-  defineAppCommand({
-    id: 'workspace.theme',
-    label: '밝은 테마와 어두운 테마 전환',
-    category: 'Workspace',
-    description: '기존 테마 전환 동작 실행',
-    effect: 'view',
-    parameters: {
-      mode: { type: 'string', enum: ['light', 'dark'] },
-    },
-    required: ['mode'],
-    run: ({ mode: value }) => {
-      // 현재 테마와 요청한 테마가 다른 경우에만 전환
-      if (editor.colorMode !== value) {
-        editor.toggleColorMode()
-      }
-
-      return { mode: editor.colorMode }
-    },
-  }),
-  defineAppCommand({
-    id: 'workspace.layer',
-    label: '맵 표시 레이어 설정',
-    category: 'Workspace',
-    description: '격자 grid 및 노드 nodes 경로 edges 포트 ports 와 라벨 등 기존 레이어 표시 설정',
-    effect: 'view',
-    parameters: {
-      layer: { type: 'string', enum: Object.keys(DEFAULT_LAYERS) as (keyof Layers)[] },
-      visible: { type: 'boolean' },
-    },
-    required: ['layer', 'visible'],
-    run: ({ layer, visible }) => {
-      layers[layer] = visible
-
-      return { layer, visible }
-    },
-  }),
-  {
-    id: 'map.fit',
-    label: '2D 전체 지도 보기',
-    category: '2D/View',
-    description: '현재 이차원 뷰포트의 기존 전체 보기 실행',
-    effect: 'view',
-    available: mode.value === 'map',
-    run: () => canvas.value?.fit(),
-  },
-  defineAppCommand({
-    id: 'map.tool',
-    label: '2D 선택 및 노드 추가와 경로 연결 도구',
-    category: '2D/Drawing',
-    description: '마우스 입력을 받을 편집 도구 활성화이며 도형 생성 완료가 아님',
-    effect: 'interactive',
-    available: mode.value === 'map' && !editor.readOnly,
-    parameters: {
-      tool: { type: 'string', enum: ['select', 'add', 'connect'] },
-    },
-    required: ['tool'],
-    run: ({ tool }) => {
-      editor.tool = tool
-
-      return { tool }
-    },
-  }),
-  {
-    id: 'file.open',
-    label: '지도 열기',
-    category: 'File',
-    description: '기존 확인 및 운영체제 파일 선택 절차 실행',
-    effect: 'dialog',
-    available: !files.busy.value,
-    run: () => files.open(),
-  },
-  {
-    id: 'file.save-options',
-    label: '지도 저장 설정',
-    category: 'File',
-    description: '기존 지도 저장과 저장 옵션 창을 실행하며 실제 저장 여부는 사용자 입력 결과 확인 필요',
-    effect: 'dialog',
-    available: !files.busy.value && !editor.readOnly,
-    run: () => requestSave(),
-  },
-]
-
+useStudioCommands({
+  mode,
+  layers,
+  files,
+  fit: (nodesOnly) => canvas.value?.fit(nodesOnly),
+  helpOpen,
+  savePickerOpen,
+  saveDialogOpen,
+  openFacility,
+  loadProjectScene,
+  requestSave,
+})
 // 부모 컴포넌트에 필요한 리본 메뉴와 파일 동작 및 화면 전환 함수 공개
 defineExpose({ mapRibbon, facilityRibbon, fileActions, openFacility })
 
-// 지도와 설비 및 모델 초안의 미저장 상태를 데스크톱에 동기화
-watch(
-  () => editor.dirty || facility.dirty || modelDraftDirty.value,
-  (dirty) => window.desktop?.setDirty(dirty),
-  { immediate: true },
-)
+// 프로젝트 선택에서 저장 옵션으로 넘어가는 같은 틱의 전환은 취소에서 제외
+watch([savePickerOpen, saveDialogOpen], ([picker, options]) => {
+  if (!picker && !options) exitSave?.finish(false)
+})
 
 // 작업 모드 또는 지도 프로젝트가 변경되면 3D 설계의 자동 로딩 조건 확인
 watch(() => [mode.value, editor.projectToken, editor.mapRevision], loadProjectScene)
 
 watch(
-  () => [pendingGlb.value, facilityWorkspace.value, facility.busy, mode.value, editor.projectToken, editor.mapRevision],
+  () => [
+    pendingGlb.value,
+    facilityWorkspace.value,
+    facility.busy,
+    mode.value,
+    editor.projectToken,
+    editor.mapRevision,
+  ],
   () => {
     const pending = pendingGlb.value
     if (!pending) return
-    if (pending.token !== editor.projectToken || pending.revision !== editor.mapRevision || mode.value !== 'facility') {
+    if (
+      pending.token !== editor.projectToken ||
+      pending.revision !== editor.mapRevision ||
+      mode.value !== 'facility'
+    ) {
       pendingGlb.value = undefined
       return
     }
@@ -707,41 +479,37 @@ watch(
   { flush: 'post' },
 )
 
-// 에이전트 명령 등록 및 컴포넌트 해제 시 사용할 등록 해제 함수 보관
-const unregisterCommands = registerAppCommands(createAppCommands)
-
 // 화면 마운트 시 전역 이벤트 등록 및 마지막 프로젝트 복원
 onMounted(() => {
-  window.addEventListener('keydown', keyboard)
-  window.addEventListener('beforeunload', beforeUnload)
-
   void files.restoreProject()
 })
 
-// 컴포넌트 해제 시 에이전트 명령 등록 해제
-onBeforeUnmount(unregisterCommands)
-
 // 컴포넌트 해제 시 전역 이벤트 제거
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', keyboard)
-  window.removeEventListener('beforeunload', beforeUnload)
+  exitSave?.finish(false)
 })
 </script>
 
 <template>
+  <AppFeedback />
   <!-- 현재 작업 모드에 따라 2D 지도 또는 3D 설비 편집 화면 표시 -->
   <main class="workspace-main d-flex flex-column">
     <MgsWorkspace
       v-if="mode === 'map'"
       ref="mapWorkspace"
+      @settings="emit('settings', $event)"
+      @inspector="assistantOpen = false"
       :busy="files.busy.value"
       :layers="layers"
       :cursor="cursor"
       :zoom="mapZoom"
+      :assistant-open="assistantOpen"
+      @fit="canvas?.fit()"
+      @zoom-by="canvas?.zoomBy($event)"
       @open="files.open()"
       @save="requestSave()"
       @save-as="requestSave(true)"
-      @save-native="files.save(false, true)"
+      @save-native="requestSave(false, true)"
       @folder="files.openFolder()"
       @show-folder="files.showFolder()"
       @create="files.create()"
@@ -765,6 +533,8 @@ onBeforeUnmount(() => {
     <FacilityStudio
       v-else
       ref="facilityWorkspace"
+      @inspector="assistantOpen = false"
+      :assistant-open="assistantOpen"
       :layers="layers"
       @draft-dirty="modelDraftDirty = $event"
       @layer="(key, value) => (layers[key] = value)"
@@ -795,11 +565,22 @@ onBeforeUnmount(() => {
     :choose="files.chooseProject"
   />
 
+  <MapProjectDialog
+    v-if="savePickerOpen"
+    v-model="savePickerOpen"
+    saving
+    :busy="files.busy.value"
+    :choose="chooseSaveProject"
+  />
+
   <!-- 지도 파일 저장 옵션 창 -->
   <MapSaveDialog
     v-model="saveDialogOpen"
     :busy="files.busy.value"
     :message="editor.message"
+    :token="saveProjectToken ?? editor.projectToken"
+    :version="editor.document.legacy?.version"
+    :grid="editor.legacySource?.content.split('\n', 2)[1]?.split('\t')[5] === '1'"
     @save="saveWithOptions"
   />
 
@@ -850,7 +631,6 @@ kbd {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
-
 </style>

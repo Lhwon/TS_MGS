@@ -1,6 +1,13 @@
+<!--
+  파일명: WorkspaceActions.vue
+  설명: 작업 영역 전환과 공통 명령 표시
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 import { useEditor } from '@/features/map-editor/model/editor.ts'
-import TextAction from '@/shared/ui/TextAction.vue'
+import ToolButton from '@/shared/ui/ToolButton.vue'
+import { mdiWeatherNight, mdiWeatherSunny, mdiCreationOutline } from '@mdi/js'
 
 type WorkspaceMode = 'map' | 'facility'
 defineProps<{ mode: WorkspaceMode; assistantOpen: boolean }>()
@@ -9,39 +16,34 @@ const editor = useEditor()
 </script>
 
 <template>
-  <div class="d-flex align-center">
-    <TextAction
-      data-testid="open-ai"
-      :active="mode === 'facility' && assistantOpen"
-      @activate="emit('toggleAssistant')"
-    >
-      AI Agent
-    </TextAction>
+  <div class="d-flex align-center ga-1">
     <div
-      class="mode-segments d-flex ga-1"
+      class="d-flex rounded-lg pa-1"
+      style="background: var(--surface-muted)"
       role="group"
       aria-label="맵 표시 모드"
     >
-      <TextAction
-        data-testid="mode-map"
-        :active="mode === 'map'"
-        @activate="emit('changeMode', 'map')"
-      >
-        2D
-      </TextAction>
-      <TextAction
-        data-testid="mode-facility"
-        :active="mode === 'facility'"
-        @activate="emit('changeMode', 'facility')"
-      >
-        3D
-      </TextAction>
+      <v-btn
+        v-for="value in ['map', 'facility'] as const"
+        :key="value"
+        :data-testid="'mode-' + value"
+        :aria-pressed="mode === value"
+        :text="value === 'map' ? '2D' : '3D'"
+        @click="emit('changeMode', value)"
+      />
     </div>
-    <TextAction
+    <ToolButton
+      data-testid="open-ai"
+      :icon="mdiCreationOutline"
+      label="AI 에이전트"
+      :active="assistantOpen"
+      @click="emit('toggleAssistant')"
+    />
+    <ToolButton
       data-testid="theme-toggle"
-      @activate="editor.toggleColorMode"
-    >
-      {{ editor.colorMode === 'dark' ? 'Light' : 'Dark' }}
-    </TextAction>
+      :icon="editor.colorMode === 'dark' ? mdiWeatherSunny : mdiWeatherNight"
+      :label="editor.colorMode === 'dark' ? '라이트 테마' : '다크 테마'"
+      @click="editor.toggleColorMode"
+    />
   </div>
 </template>

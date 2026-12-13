@@ -34,16 +34,16 @@ TS_MGS는 기존 C# 기반 MGS의 2D 지도 편집 워크플로를 웹 기술 �
 
 ## ✨ 주요 기능
 
-| 영역 | 핵심 기능 |
-| --- | --- |
-| **2D 지도 편집** | 노드·경로·포트·도형 편집, 영역 선택, 속성 수정, Undo / Redo |
+| 영역               | 핵심 기능                                                             |
+| ------------------ | --------------------------------------------------------------------- |
+| **2D 지도 편집**   | 노드·경로·포트·도형 편집, 영역 선택, 속성 수정, Undo / Redo           |
 | **원본 지도 관리** | JMAPX Ver.23/25 열기·저장, MAP/RCS 프로젝트 탐색, 관련 DATA 파일 처리 |
-| **레이아웃 배경** | 이미지 자르기, 여백 제거, 투명도·위치·회전·축척 조정 및 표시 전환 |
-| **도면 분석** | 도면 객체 인식, 검토 항목 수정, 경로 및 3D 설비 제작 보조 |
-| **3D 모델 제작** | 박스·원통 부품 조합, 이동·회전·크기 편집, 다중 선택·일괄 좌표 변경 |
-| **설비 배치** | 포트 기준 모델 배치, 라이브러리 관리, 설계 프로젝트 저장 |
-| **AI 에이전트** | 맵 상태 조회, 도구 기반 편집, 부족한 정보 확인, 실행 결과 관찰 |
-| **렌더링** | 2D/3D 표시 옵션 공유, 대형 좌표 대응, 라벨 재사용 및 가림 처리 |
+| **레이아웃 배경**  | 이미지 자르기, 여백 제거, 투명도·위치·회전·축척 조정 및 표시 전환     |
+| **도면 분석**      | 도면 객체 인식, 검토 항목 수정, 경로 및 3D 설비 제작 보조             |
+| **3D 모델 제작**   | 박스·원통 부품 조합, 이동·회전·크기 편집, 다중 선택·일괄 좌표 변경    |
+| **설비 배치**      | 포트 기준 모델 배치, 라이브러리 관리, 설계 프로젝트 저장              |
+| **AI 에이전트**    | 맵 상태 조회, 도구 기반 편집, 부족한 정보 확인, 실행 결과 관찰        |
+| **렌더링**         | 2D/3D 표시 옵션 공유, 대형 좌표 대응, 라벨 재사용 및 가림 처리        |
 
 ### 1. 2D 지도 편집
 
@@ -60,13 +60,13 @@ TS_MGS는 기존 C# 기반 MGS의 2D 지도 편집 워크플로를 웹 기술 �
 
 ### 2. 원본 지도 입출력
 
-| 작업 | 동작 |
-| --- | --- |
-| **Open / Project Select** | 개별 JMAPX 또는 RCS/MAP 폴더에서 지도 선택, 인접 설정·포트 그룹 파일 로드 |
-| **Map Save / Ctrl+S** | 지도와 선택된 운행 부가 데이터 생성, 시각 기반 새 파일명 사용 |
-| **Save Only Map** | 운행 부가 데이터 재생성을 제외한 지도 저장 |
-| **Save As / Ctrl+Shift+S** | 대상 RCS 또는 MAP 폴더를 지정하여 저장 |
-| **JSON** | 기존 TS_MGS JSON을 연 경우 해당 형식 유지 |
+| 작업                       | 동작                                                                      |
+| -------------------------- | ------------------------------------------------------------------------- |
+| **Open / Project Select**  | 개별 JMAPX 또는 RCS/MAP 폴더에서 지도 선택, 인접 설정·포트 그룹 파일 로드 |
+| **Map Save / Ctrl+S**      | 지도와 선택된 운행 부가 데이터 생성, 시각 기반 새 파일명 사용             |
+| **Save Only Map**          | 운행 부가 데이터 재생성을 제외한 지도 저장                                |
+| **Save As / Ctrl+Shift+S** | 대상 RCS 또는 MAP 폴더를 지정하여 저장                                    |
+| **JSON**                   | 기존 TS_MGS JSON을 연 경우 해당 형식 유지                                 |
 
 저장 산출물의 대표적인 형태는 다음과 같습니다.
 
@@ -143,13 +143,13 @@ AI 에이전트는 **대화 → 현재 상태 조회 → 도구 선택 및 실�
 
 ### 요구 환경
 
-| 항목 | 요구 사항 |
-| --- | --- |
-| 운영체제 | Windows 기준 개발 환경 |
-| Node.js | **24** |
-| 패키지 관리 | npm |
-| 데스크톱 런타임 | Electron |
-| AI 기능(선택) | Ollama 및 사용할 모델 사전 설치 |
+| 항목            | 요구 사항                       |
+| --------------- | ------------------------------- |
+| 운영체제        | Windows 기준 개발 환경          |
+| Node.js         | **24**                          |
+| 패키지 관리     | npm                             |
+| 데스크톱 런타임 | Electron                        |
+| AI 기능(선택)   | Ollama 및 사용할 모델 사전 설치 |
 
 ### 설치 및 실행
 
@@ -211,7 +211,17 @@ TS_MGS/
 └── scripts/          # 개발 실행·검증·이관 테스트
 ```
 
-아키텍처는 **FSD(Feature-Sliced Design)** 기반입니다. 소스 내부 경로는 `@/` 별칭을 사용하며, 현재 프로젝트 문서 기준 다른 슬라이스의 공개 진입점(`index.ts`)을 통해 참조합니다.
+아키텍처는 **FSD(Feature-Sliced Design)** 기반입니다. 소스 내부 경로는 `@/` 별칭을 사용하며, 새 코드는 모듈의 명시적인 경로로 가져옵니다. 기존 공개 진입점은 호환성을 위해 유지하고 새 index.ts는 만들지 않습니다.
+
+### 편집 기능 추가 순서
+
+- 지도 명령은 `src/shared/lib/input/commands.ts`의 `defineAppCommand`와 `registerAppCommands`를 사용합니다. 지도 리본은 `useMapRibbonCommands.ts`, 설비는 `registerFacilityCommands.ts`, 화면 전환은 `useStudioCommands.ts`에서 연결합니다. [명령 위치표](docs/workspace-commands.md)와 도구 입력 규격을 함께 확인합니다.
+- 화면은 현재 상태를 표시하고 `executeAppCommand`가 호출 시점의 실행 조건과 인수를 검사합니다. 선택 ID, 읽기 전용, 실행 중 상태를 다시 검사하고 팝업 열기와 편집 완료를 구분합니다. 취소나 실패를 문서 변경으로 보고하지 않습니다.
+- 지도 데이터 변경은 `src/features/map-editor/model/transaction.ts`의 편집 후보 검증과 `history.ts`의 이력 반영을 거칩니다. 비동기 결과를 적용하기 전 문서와 프로젝트 문맥을 확인합니다. 경로 단일 선택은 경로 ID를 사용합니다. 원본 영역 참조 번호와 화면에 표시한 행 번호를 혼용하지 않습니다.
+- 설비 문서는 `src/features/facility-editor/model/studio.ts`에서 관리합니다. 렌더러와 임시 컨트롤은 Pinia 문서에서 분리합니다. 2D는 MapViewport와 MapScene, 3D는 useFacilityViewport와 FacilityScene에서 입력과 렌더 자원을 연결합니다. 새 자원의 생성 위치에서 해제 경로도 정합니다. Three.js 버전을 변경할 때는 `rendererLookup.ts`의 DFG 텍스처 처리와 화면 전환 시 컨텍스트 해제를 다시 확인합니다.
+- AI 요청은 `src/features/ai-assistant/model/agent.ts`의 `runAgent`와 `transport.ts`를 거칩니다. 화면 명령 어댑터는 `src/widgets/ai-assistant/model/tools.ts`에 있습니다. 명령 검색, 실제 실행, 사용자 입력 대기, 실패 결과를 구분하고 조회한 명령만 도구 별칭에 연결합니다.
+- GLB는 Electron의 `electron/ai/glb`에서 설계 자료와 허용 연산을 검사한 뒤 로컬 Blender에 고정된 스크립트를 전달합니다. 모델 응답으로 셸 명령이나 Python 코드를 작성해 실행하지 않습니다. 임시 결과의 형식과 치수를 검증하고 사용자가 등록을 승인한 뒤에만 설비 문서에 반영합니다.
+- UI는 기존 Vuetify 설정과 `src/shared/theme` 토큰을 우선 사용합니다. 입력 폼과 팝업은 FormField와 AppDialog를 재사용합니다. 선택·실행·오류 상태를 색상에만 의존해 표시하지 않습니다.
 
 ### 코딩 기준
 
@@ -232,16 +242,17 @@ Electron 소스는 `.cts`로 작성합니다. `tsconfig.electron.json`은 소스
 
 ### 개발 명령어
 
-| 명령어 | 설명 |
-| --- | --- |
-| `npm run dev` | Vite + Electron 개발 실행 |
-| `npm run dev:web` | 브라우저 개발 실행 |
-| `npm run format` | 코드 서식 정리 |
-| `npm run format:check` | 코드 서식 검증 |
-| `npm run build:electron` | Electron TypeScript 검사 및 컴파일 |
-| `npm run typecheck` | Electron 및 Vue 타입 검사와 FSD 경계 검사 |
-| `npm run build` | 타입 검사 후 화면 빌드 |
-| `npm start` | 빌드 결과를 Electron으로 실행 |
+| 명령어                   | 설명                                                       |
+| ------------------------ | ---------------------------------------------------------- |
+| `npm run dev`            | Vite + Electron 개발 실행                                  |
+| `npm run dev:web`        | 브라우저 개발 실행                                         |
+| `npm run lint`           | Vue, TypeScript 및 스크립트의 실행 오류와 미사용 코드 검사 |
+| `npm run format`         | 코드 서식 정리                                             |
+| `npm run format:check`   | 코드 서식 검증                                             |
+| `npm run build:electron` | Electron TypeScript 검사 및 컴파일                         |
+| `npm run typecheck`      | Electron 및 Vue 타입 검사와 FSD 경계 검사                  |
+| `npm run build`          | 타입 검사 후 화면 빌드                                     |
+| `npm start`              | 빌드 결과를 Electron으로 실행                              |
 
 ### 회귀·이관 검사
 
@@ -261,11 +272,38 @@ node scripts/check-aes.mjs
 > [!CAUTION]
 > 문서 구조 검사 및 생성 파일 회귀 테스트는 원본 MGS의 전체 운행 검증이나 실제 현장 안전 검증을 대체하지 않습니다.
 
+### 변경 영역별 회귀 검증
+
+Node.js 24에서 잠금 파일 기준으로 `npm ci`를 실행합니다. 브라우저 테스트에는 `scripts/playwright.cjs`가 찾을 수 있는 Playwright와 Edge가 필요합니다. Blender 회귀 테스트는 로컬 Blender를 사용합니다. 테스트에는 운영 지도 대신 별도 프로젝트를 사용합니다.
+
+```powershell
+npm run format:check
+npm run lint
+npm run build
+npm run test:map3d
+node scripts/check-editor-state.mjs
+node scripts/check-agent-scenarios.cjs
+node scripts/check-agent-commands.mjs
+node scripts/check-agent-ui-parity.mjs
+node scripts/check-ui-layout.mjs
+node scripts/check-map-lifecycle.mjs
+node scripts/check-facility-lifecycle.mjs
+node scripts/check-scene-tutorial.mjs
+node scripts/check-floor-materials.mjs
+node scripts/test-project-selection.mjs
+node scripts/test-ai-glb-desktop.mjs --source
+npm run test:ai-glb
+```
+
+- 배포 웹은 `dist/` 전체를 같은 경로 구조로 제공합니다. 하위 경로 끝에 슬래시를 붙이고 기본 설비 목록과 모델 경로를 확인합니다. 정적 파일만 제공하는 서버에는 개발 서버의 `/api/assistant/`가 포함되지 않습니다. 웹에서 AI를 쓰려면 같은 출처의 API 연동이 필요합니다. 데스크톱 전용 기능은 별도로 검증합니다.
+- Windows에서 `npm run electron:dist`로 NSIS 설치 파일을 생성합니다. `artifacts/electron`의 빌드와 격리된 설치 환경의 동작을 구분합니다. 서명 상태와 해시, 설치 및 제거, 설정 복원, 프로젝트 선택과 저장, 지도 재실행, 3D 폴더의 모델과 텍스처, 외부 Blender 종료를 확인합니다.
+- TS_UI가 함께 있을 때 `check-floor-materials.mjs`는 형제 프로젝트의 렌더링 모듈을 사용합니다. TS_UI 루트의 `node tests/facility-document.cjs <project.map3d.json 경로>`로 외부 자산 접근을 확인합니다. 현장 승인 전에는 실제 서버를 통한 지도 전달 및 현장별 단위와 좌표를 별도로 대조합니다.
+
 ## 📌 개발 현황
 
 **기존 C# MGS의 2D 기능 이관 진행 중**
 
-원본 리본 명령 107개 중 **16개는 현재 연결되지 않아 비활성 상태**입니다. 차량 방향 표시, 현재 맵의 IC/JC 경계 후보 확인, LOT Closer 파일 추출 및 특수 주행의 자동 Reverse 옵션을 추가했습니다. 연결된 명령에도 아래 추가 이관 및 검증 항목이 남아 있습니다.
+현재 2D 리본 104개 중 15개는 이관 대기로 비활성 상태입니다. 3D 리본은 42개 항목입니다. 차량 방향 표시, 현재 맵의 IC/JC 경계 후보 확인, LOT Closer 파일 추출 및 특수 주행의 자동 Reverse 옵션을 추가했습니다. 연결된 명령에도 아래 추가 이관 및 검증 항목이 남아 있습니다.
 
 에이전트는 통합 교육 PPT와 두 영상에서 확인한 용어와 작업 절차를 앱 내부에서 검색하며 슬라이드 번호 또는 영상 시각을 반환합니다. 지도에서 포트를 선택하고 진입 방향 변경을 요청하면 연결 노드의 진입 경로와 현재 차량 설정을 확인합니다. 수동 작업에서는 하단 **포트 진입 설정**에서 포트와 경로를 고른 뒤 Reverse를 적용할 수 있습니다. **Verify AES Data**는 치수와 지도에 따른 PRE/NEXT/BOTH 참조를 표시하고 해당 노드를 지도에서 선택합니다.
 
@@ -285,15 +323,15 @@ node scripts/check-aes.mjs
 
 ## 🗂️ 데이터 형식 안내
 
-| 형식 | 용도 | 비고 |
-| --- | --- | --- |
-| `.jmapx` | 2D 운행 지도 | Ver.23/25 편집 지원, 정수 mm 좌표 |
-| `.bem` | 포트 그룹·영역·Around 등 부가 정보 | 지도 파일명과 연계 |
-| `.aesx` | AES 운행 관련 데이터 | `DATA/TRAFFIC/` 하위 저장 |
-| `.json` | TS_MGS 프로젝트·도면 분석 정보 | 참조 영상·인식 상태 등 포함 가능 |
-| `equipment.json` | 3D 설비 모델 및 부품 | TS_UI와 연동 |
-| `map3d.json` | 3D 맵 배치 데이터 | 포트 ID·오프셋·회전·좌표 |
-| `.layout.json` | 편집용 배경 설정 | JMAPX 배경 영상 미포함 보완 |
+| 형식             | 용도                               | 비고                              |
+| ---------------- | ---------------------------------- | --------------------------------- |
+| `.jmapx`         | 2D 운행 지도                       | Ver.23/25 편집 지원, 정수 mm 좌표 |
+| `.bem`           | 포트 그룹·영역·Around 등 부가 정보 | 지도 파일명과 연계                |
+| `.aesx`          | AES 운행 관련 데이터               | `DATA/TRAFFIC/` 하위 저장         |
+| `.json`          | TS_MGS 프로젝트·도면 분석 정보     | 참조 영상·인식 상태 등 포함 가능  |
+| `equipment.json` | 3D 설비 모델 및 부품               | TS_UI와 연동                      |
+| `map3d.json`     | 3D 맵 배치 데이터                  | 포트 ID·오프셋·회전·좌표          |
+| `.layout.json`   | 편집용 배경 설정                   | JMAPX 배경 영상 미포함 보완       |
 
 ---
 

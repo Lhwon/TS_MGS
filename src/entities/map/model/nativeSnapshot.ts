@@ -34,7 +34,12 @@ export const serializeLegacySnapshot = (
         ...edges.get(`${edge.from}-${edge.to}`),
         id: edge.id,
       })),
-      ports: map.ports.map((port) => ({ ...port, ...ports.get(port.id) })),
+      ports: map.ports.map((port) => {
+        const current = ports.get(port.id)
+        const merged = { ...port, ...current }
+        if (current && !current.anchorIssue) delete merged.anchorIssue
+        return merged
+      }),
       portGroups: map.portGroups?.map((group) => ({ ...group, ...groups.get(group.id) })),
     } satisfies MapDocument,
   }

@@ -30,8 +30,24 @@ export const remapLegacySource = (
   for (const group of baseline.portGroups ?? [])
     if (group.nodeId !== undefined) group.nodeId = id(group.nodeId)
   const ending = source.content.includes('\r\n') ? '\r\n' : '\n'
-  const bom = source.content.startsWith('\uFEFF') ? '\uFEFF' : ''
-  const lines = source.content.replace(/^\uFEFF/, '').split(/\r?\n/)
+  const groups = source.groups
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!line.trim()) return line
+      const row = line.split('\t')
+      row[7] = String(id(Number(row[7])))
+      return row.join('\t')
+    })
+    .join(ending)
+  return { content: remapLegacyRecords(source.content, id), groups, baseline }
+}
+
+/** 편집 번호와 클립보드의 상대 번호 사이에 공통으로 적용할 원본 행 참조 갱신 */
+export const remapLegacyRecords = (content: string, id: (value: number) => number) => {
+  const ending = content.includes('\r\n') ? '\r\n' : '\n'
+  const bom = content.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/)
   const header = lines[1].split('\t')
   const nodeCount = Number(header[0])
   const pathCount = Number(header[3])
@@ -63,15 +79,5 @@ export const remapLegacySource = (
     row[1] = String(id(Number(row[1])))
     lines[index] = row.join('\t')
   }
-  const groups = source.groups
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map((line) => {
-      if (!line.trim()) return line
-      const row = line.split('\t')
-      row[7] = String(id(Number(row[7])))
-      return row.join('\t')
-    })
-    .join(ending)
-  return { content: bom + lines.join(ending), groups, baseline }
+  return bom + lines.join(ending)
 }

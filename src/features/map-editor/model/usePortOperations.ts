@@ -7,7 +7,7 @@
 import { computed, ref, watch } from 'vue'
 import type { RunOperation } from './useMapOperations.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
-import { auditPortReferences } from '@/features/map-editor/model/portAudit.ts'
+import { inspectPortPositions, matchPortPositions } from '@/features/map-editor/model/portAudit.ts'
 import { inspectPortApproach } from '@/features/map-editor/model/portApproach.ts'
 
 /** 포트 검토 결과, 이동 대상 및 선택 경로의 후진 설정 동기화 */
@@ -19,7 +19,7 @@ export const usePortOperations = (run: RunOperation, focus: (id: number) => void
   const approachReverse = ref(false)
   const portAudit = computed(() =>
     tab.value === 'port-audit' && editor.operationsOpen
-      ? auditPortReferences(editor.document)
+      ? inspectPortPositions(editor.document)
       : null,
   )
   const auditPage = ref(0)
@@ -31,6 +31,21 @@ export const usePortOperations = (run: RunOperation, focus: (id: number) => void
   const approachRoute = computed(() =>
     approach.value?.approaches.find((row) => row.edgeId === approachEdge.value),
   )
+  const floor = ref<number | null>(1)
+  const floorPorts = computed(() =>
+    tab.value === 'port-audit' && editor.operationsOpen
+      ? editor.document.ports.filter((port) => port.floor === floor.value)
+      : [],
+  )
+  /** 선택한 포트 또는 일괄 복구를 실행 취소 가능한 단일 변경으로 처리 */
+  const match = (id?: string) =>
+    run(() => {
+      let count = 0
+      const changed = editor.commit((map) => {
+        count = matchPortPositions(map, id)
+      })
+      return changed ? '포트 위치 ' + count + '건 복구' : '복구 가능한 포트가 없습니다.'
+    })
   /** 검토 대상 포트를 현재 선택으로 연결하는 지도 탐색 */
   const focusPortIssue = (portId: string, nodeId: number) => {
     editor.selectedPortId = portId
@@ -73,6 +88,9 @@ export const usePortOperations = (run: RunOperation, focus: (id: number) => void
 
   return {
     portAudit,
+    match,
+    floor,
+    floorPorts,
     auditPage,
     approachPort,
     approachEdge,

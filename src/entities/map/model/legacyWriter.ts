@@ -139,7 +139,7 @@ const vehicleDegree = (from: MapNode, to: MapNode) => {
  * @param map 저장할 지도
  * @returns 계획 노드별 연결 경로
  */
-const planningEdges = (map: MapDocument) => {
+export const planningEdges = (map: MapDocument) => {
   const result = new Map<number, { target: number; edge: MapEdge; reverse: boolean }[]>()
   for (const node of map.nodes) result.set(node.id, [])
   for (const edge of map.edges) {
@@ -671,6 +671,8 @@ export const serializeLegacy = (
     const row = original ?? [...Array<string>(259).fill('0'), '']
     if (!original) {
       row[4] = fieldText(port.id)
+      // 미지정 문자열을 숫자 0으로 내보내면 부모 포트 ID로 잘못 해석되는 문제 방지
+      for (const field of PORT_SETTINGS) if (field.kind === 'text') row[field.column] = '(null)'
       row[6] = '16711935'
       row[7] = '16777215'
       row[11] = row[12] = '1000'
@@ -719,18 +721,24 @@ export const serializeLegacy = (
       } else reservationOffset += 1 + count
     }
     const node = nodes.get(port.nodeId)!
-    if (
+    // 기준 노드만 변경되거나 좌표가 동일한 포트를 명시적으로 복구한 경우에도 오프셋 재계산
+    const refreshAnchor =
+      (!!oldPorts.get(port.id)?.anchorIssue && !port.anchorIssue) ||
       moved.has(node.id) ||
       oldPorts.get(port.id)?.nodeId !== port.nodeId ||
       oldNodes.get(node.id)?.uid !== node.uid ||
       oldNodes.get(node.id)?.realId !== node.realId
-    ) {
+    if (refreshAnchor) {
       row[2] = integer(node.x)
       row[3] = integer(node.y)
       row[154] = String(node.uid ?? node.id)
       row[226] = String(node.realId ?? node.id)
     }
-    if (oldPorts.get(port.id)?.x !== port.x || oldPorts.get(port.id)?.y !== port.y) {
+    if (
+      refreshAnchor ||
+      oldPorts.get(port.id)?.x !== port.x ||
+      oldPorts.get(port.id)?.y !== port.y
+    ) {
       row[13] = integer(port.x - node.x)
       row[14] = integer(port.y - node.y)
     }

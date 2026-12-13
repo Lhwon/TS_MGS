@@ -211,7 +211,14 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
      */
     const num = (column: number) => number(fields, column, line)
     const nodeId = num(1)
-    if (!nodes.has(nodeId)) throw new Error(`${line}행: 포트 ${fields[4]}의 연결 노드가 없습니다.`)
+    const anchor = nodes.get(nodeId)
+    if (!anchor) throw new Error(`${line}행: 포트 ${fields[4]}의 연결 노드가 없습니다.`)
+    const inconsistent =
+      num(154) !== (anchor.uid ?? nodeId) ||
+      num(2) !== anchor.x ||
+      num(3) !== anchor.y ||
+      num(9) !== anchor.x + num(13) ||
+      num(10) !== anchor.y + num(14)
     if (fields[208] !== undefined) portUids.set(num(208), fields[4])
     let listOffset = 246
     const reservations: NonNullable<import('@/entities/map/model/map.ts').MapPort['reservations']> =
@@ -236,6 +243,17 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
         ? fields.slice(listOffset + 1, listOffset + 1 + bayCount).map(Number)
         : []
     map.ports.push({
+      ...(inconsistent
+        ? {
+            anchorIssue: {
+              uid: num(154),
+              nodeX: num(2),
+              nodeY: num(3),
+              offsetX: num(13),
+              offsetY: num(14),
+            },
+          }
+        : {}),
       id: fields[4],
       uid: num(208),
       reservations,

@@ -26,6 +26,7 @@ export interface DrawingObject {
   status: 'accepted' | 'review' | 'rejected'
   heightMm?: number
   portId?: string
+  ownsPort?: boolean
   locked?: boolean
 }
 
@@ -71,6 +72,8 @@ export interface MapEdge {
 }
 
 export interface MapPort {
+  // 연결 정보가 일치하지 않는 원본 포트에 한해 명시적 복구에 필요한 값 보존
+  anchorIssue?: { uid: number; nodeX: number; nodeY: number; offsetX: number; offsetY: number }
   uid?: number
   reservations?: Partial<Record<(typeof PORT_RESERVATIONS)[number]['key'], number[]>>
   bays?: number[]
@@ -422,6 +425,16 @@ export const parseDocument = (content: string): MapDocument => {
       ]),
     }
     if (!result.id || !ids.has(result.nodeId)) throw new Error('포트 연결 노드를 확인하세요.')
+    if (port.anchorIssue !== undefined) {
+      const anchor = record(port.anchorIssue, '포트 원본 연결')
+      result.anchorIssue = {
+        uid: numeric(anchor.uid, '연결 UID'),
+        nodeX: numeric(anchor.nodeX, '원본 노드 X'),
+        nodeY: numeric(anchor.nodeY, '원본 노드 Y'),
+        offsetX: numeric(anchor.offsetX, '원본 오프셋 X'),
+        offsetY: numeric(anchor.offsetY, '원본 오프셋 Y'),
+      }
+    }
     if (
       (result.width !== undefined && result.width < 0) ||
       (result.height !== undefined && result.height < 0)
@@ -626,6 +639,11 @@ export const parseDocument = (content: string): MapDocument => {
             throw new Error('설비 높이를 확인하세요.')
         }
         if (object.portId !== undefined) checked.portId = text(object.portId, '연결 포트')
+        if (object.ownsPort !== undefined) {
+          if (typeof object.ownsPort !== 'boolean')
+            throw new Error('도면 포트 연결 상태를 확인하세요.')
+          checked.ownsPort = object.ownsPort
+        }
         if (object.locked !== undefined) {
           if (typeof object.locked !== 'boolean')
             throw new Error('도면 객체 수정 상태를 확인하세요.')

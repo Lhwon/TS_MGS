@@ -13,6 +13,9 @@ const props = defineProps<{ state: ReturnType<typeof usePortOperations> }>()
 const editor = useEditor()
 const {
   portAudit,
+  match,
+  floor,
+  floorPorts,
   auditPage,
   approachPort,
   approachEdge,
@@ -47,13 +50,43 @@ const {
           :color="portAudit.issues.length ? 'warning' : 'success'"
         >
           <v-card-text class="pa-3">
-            <p class="text-caption">누락 참조</p>
+            <p class="text-caption">점검 항목</p>
             <p class="text-h6">{{ portAudit.issues.length }}건</p>
           </v-card-text>
         </v-card>
       </v-col>
     </v-row>
 
+    <div class="d-flex align-center ga-2 flex-wrap my-2">
+      <FormField label="층">
+        <v-text-field
+          v-model.number="floor"
+          type="number"
+          hide-details
+        />
+      </FormField>
+      <v-autocomplete
+        :items="floorPorts"
+        item-title="id"
+        item-value="id"
+        placeholder="층별 포트 찾기"
+        aria-label="층별 포트 찾기"
+        hide-details
+        @update:model-value="
+          (id) => {
+            const port = floorPorts.find((item) => item.id === id)
+            if (port) focusPortIssue(port.id, port.nodeId)
+          }
+        "
+      />
+      <v-btn
+        data-testid="match-all-ports"
+        :disabled="!!editor.editBlockReason || !portAudit.issues.some((item) => item.canMatch)"
+        @click="match()"
+      >
+        전체 위치 맞춤
+      </v-btn>
+    </div>
     <template v-if="portAudit.issues.length">
       <v-table
         density="compact"
@@ -65,7 +98,8 @@ const {
           <tr>
             <th>포트 ID</th>
             <th>참조 항목</th>
-            <th>누락 참조</th>
+            <th>참조 및 복구 좌표</th>
+            <th>복구</th>
           </tr>
         </thead>
 
@@ -87,6 +121,16 @@ const {
             </td>
             <td>{{ issue.field }}</td>
             <td class="text-break">{{ issue.reference }}</td>
+            <td>
+              <v-btn
+                v-if="issue.canMatch"
+                :disabled="!!editor.editBlockReason"
+                data-testid="match-port"
+                @click="match(issue.portId)"
+              >
+                위치 맞춤
+              </v-btn>
+            </td>
           </tr>
         </tbody>
       </v-table>
@@ -107,7 +151,7 @@ const {
       type="success"
       variant="tonal"
       density="compact"
-      text="누락된 포트 참조가 없습니다."
+      text="포트 참조와 위치에 문제가 없습니다."
     />
   </template>
 

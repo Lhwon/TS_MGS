@@ -60,6 +60,7 @@ ipcMain.handle('ai:glb-turn',(_event,payload)=>{
   if(!payload.prompt.includes('GLB로 만들어')) throw Error('테스트에서 맵 요청이 GLB 분기로 전달됨');
   return {id:payload.id,name:'산업용 작업대',fileName:'test.glb',description:'테스트',assumptions:[],warnings:[],dimensions:{width:1,depth:1,height:1},bytes:100,vertices:8,materials:1,objects:1,polygons:12};
 });
+const drawingOptions=[{},{widthMm:160000,heightMm:100000},{terminalPorts:true},{terminalPorts:true},{widthMm:160000,heightMm:90000}];
 ipcMain.handle('ai:propose',(_event,payload)=>{
   global.payloads.push(payload);
   count++;
@@ -67,7 +68,7 @@ ipcMain.handle('ai:propose',(_event,payload)=>{
     const last = payload.history.at(-1);
     if (last?.tool_name === 'generate_drawing_map')
       return {role:'assistant',content:JSON.parse(last.content).result.message};
-    return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'generate_drawing_map',arguments:{drawingColor:'green'}}}]};
+    return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'generate_drawing_map',arguments:{drawingColor:'green',...drawingOptions.shift()}}}]};
   }
   if(payload.prompt.includes('GLB로 만들어'))return {role:'assistant',content:'',tool_calls:[{function:{name:'generate_asset',arguments:{action:'create',request:payload.prompt}}}]};
   if(payload.prompt.includes('노드 두 개와 경로를 만들어')) {
@@ -516,6 +517,10 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   assert.equal(JSON.parse(traceTurns[0].context).map.nodes, 0)
   assert.equal(traceTurns[1].history.at(-1).tool_name, 'generate_drawing_map')
   assert.equal(JSON.parse(traceTurns[1].context).map.edges, draft.edges)
+  const review = JSON.parse(traceTurns[1].history.at(-1).content).result.review
+  assert.equal(review.current.edges, draft.edges)
+  assert.equal(review.delta.edges, draft.edges)
+  assert.equal(review.check.unscaled, true)
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
   console.log(
     'Desktop IPC: marked map traced in image coordinates after model proposal and before review',

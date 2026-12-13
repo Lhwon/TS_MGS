@@ -571,6 +571,25 @@ try {
     return part && ['x', 'y', 'z'].map((axis) => part.size[axis] * (wall.scale?.[axis] ?? 1))
   })
   assert.deepEqual(wallSize, [3000, 100, 2500])
+  // 회전된 벽의 외곽 겹침과 단순 접촉 및 부착 관계 구분 검증
+  const placement = await page.evaluate(async () => {
+    const { reviewPlacement } = await import('/src/entities/facility/placementReview.ts')
+    const doc = window.commandTest.facility.document
+    const source = doc.instances.find((item) => item.assetId.includes('wall'))
+    const wall = { ...source, position: { x: 0, y: 0, z: 0 }, rotation: 90 }
+    const offset = (id, x) => ({ ...wall, id, position: { ...wall.position, x } })
+    const before = {
+      ...doc,
+      instances: [
+        offset('touch', 100),
+        offset('near', 99),
+        { ...offset('mounted', 0), attachedTo: wall.id },
+      ],
+    }
+    return reviewPlacement(before, { ...before, instances: [...before.instances, wall] }, [])
+  })
+  assert.deepEqual(placement.items[0].sizeMm, [100, 3000, 2500])
+  assert.deepEqual(placement.items[0].overlapCandidates, ['near'])
   assert.equal(
     await page
       .getByTestId('equipment-show-building')

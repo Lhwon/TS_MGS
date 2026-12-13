@@ -15,7 +15,7 @@ const { requestJson } = require('../dist-electron/ai/ollama.cjs')
 /** 외부 효과 없이 호출 계약 유지 */
 const noop = () => {}
 /** 명령 실행 결과를 실제 오케스트레이터와 연결하여 이력 및 상태 반환 */
-const run = async (ids, execute, controller = new AbortController()) => {
+const run = async (ids, execute, controller = new AbortController(), recovery = []) => {
   const steps = []
   let history = []
   let failed = false
@@ -24,6 +24,11 @@ const run = async (ids, execute, controller = new AbortController()) => {
   }))
   const queue = [
     { role: 'assistant', content: '', tool_calls },
+    ...recovery.map(({ name, id }) => ({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ function: { name, arguments: { id } } }],
+    })),
     { role: 'assistant', content: '모두 완료했습니다.' },
   ]
   global.window = { desktop: { aiPropose: async () => queue.shift() } }
@@ -79,6 +84,33 @@ const check = async () => {
   })
   assert.match(failed.text, /실행 실패/)
   assert(!failed.text.includes('모두 완료'))
+  // 미등록 명령은 현재 화면 재조회 이후에만 모델이 선택한 새 명령 실행 허용
+  const missing = () =>
+    Object.assign(Error('미등록'), { code: 'COMMAND_REJECTED', missingCommand: true })
+  const lookup = { name: 'get_app_commands', id: 'fresh' }
+  const corrected = { name: 'execute_app_command', id: 'fresh' }
+  const attempts = []
+  const retry = async ({ function: fn }) => {
+    attempts.push(fn.name)
+    if (fn.arguments.id === 'unknown') throw missing()
+    return { status: 'completed' }
+  }
+  const fresh = await run(['unknown'], retry, undefined, [lookup, corrected])
+  assert(!fresh.failed)
+  assert.deepEqual(attempts, ['execute_app_command', 'get_app_commands', 'execute_app_command'])
+  assert((await run(['unknown'], retry, undefined, [corrected])).failed)
+  assert(
+    (
+      await run(
+        ['unknown'],
+        async () => {
+          throw missing()
+        },
+        undefined,
+        [lookup, corrected],
+      )
+    ).failed,
+  )
   assert.match((await run(['same'], async () => ({ status: 'noop' }))).text, /변경할 내용이 없/)
   const controller = new AbortController()
   await assert.rejects(

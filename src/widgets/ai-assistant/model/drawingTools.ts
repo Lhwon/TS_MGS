@@ -1,21 +1,44 @@
 /**
-  ● 파일명: drawingTools.ts
-  ● 설명: 에이전트가 선택한 도면 편집을 기존 지도 기능으로 실행하는 도구
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: drawingTools.ts
+ * 설명: 에이전트가 선택한 도면 편집을 기존 지도 기능으로 실행하는 도구
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import type { Ref } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
-import { assistantContext, validateProposal, inspectMap } from '@/features/ai-assistant/model/proposal.ts'
+import {
+  assistantContext,
+  validateProposal,
+  inspectMap,
+} from '@/features/ai-assistant/model/proposal.ts'
 import { analyzeDrawing } from '@/features/ai-assistant/model/transport.ts'
 import type { DrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
-import { addTerminalPorts, scaleDrawingMap, extractDrawingGraph, buildDrawingMap, calibrateDrawingMap, mergeDrawingRegion, inDrawingRegion, rankedDrawingColors } from '@/features/drawing-import/model/drawing.ts'
+import {
+  addTerminalPorts,
+  scaleDrawingMap,
+  extractDrawingGraph,
+  buildDrawingMap,
+  calibrateDrawingMap,
+  mergeDrawingRegion,
+  inDrawingRegion,
+} from '@/features/drawing-import/model/drawing.ts'
 import { alignDrawingToLayout } from '@/features/drawing-import/model/layout.ts'
-import { recognizeDrawing, visionDrawingGraph } from '@/features/drawing-import/model/recognition.ts'
-import { applyDrawingObjects, drawingObjectBounds, drawingObjectPixelBox, patchDrawingObjects, roundDrawingPaths, validateDrawingMap, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
+import {
+  recognizeDrawing,
+  visionDrawingGraph,
+} from '@/features/drawing-import/model/recognition.ts'
+import {
+  applyDrawingObjects,
+  drawingObjectBounds,
+  drawingObjectPixelBox,
+  patchDrawingObjects,
+  roundDrawingPaths,
+  validateDrawingMap,
+  type DrawingFinding,
+} from '@/features/drawing-import/model/enrichment.ts'
 import { planDrawingRoute } from '@/features/drawing-import/model/routePlan.ts'
-import { type DrawingAttachment, type RouteColor } from '@/features/drawing-import/model/types.ts'
+import { type DrawingAttachment } from '@/features/drawing-import/model/types.ts'
 import type { DrawingObject } from '@/entities/map/model/map.ts'
 /** 기능의 실제 수행 결과를 다음 추론으로 반환하는 도면 편집 */
 export const executeDrawingTool = async (
@@ -24,6 +47,7 @@ export const executeDrawingTool = async (
   request: AbortController,
   drawing: DrawingAttachment | undefined,
   options: {
+    model?: string
     trace?: DrawingRequest
     internal: (value: boolean) => void
     generated: () => void
@@ -32,14 +56,18 @@ export const executeDrawingTool = async (
     settings: { tiles: number; radius: number; vehicleWidth: number; clearance: number }
   },
 ) => {
-  const editor = useEditor(),
-    facility = useFacilityEditor(),
-    map = editor.document,
-    scene = facility.document
+  const editor = useEditor()
+  const facility = useFacilityEditor()
+  const map = editor.document
+  const scene = facility.document
+  const isCurrent = editor.captureMapContext()
+  /** 선택 모델로만 원본 도면 해석 */
+  const inspect: typeof analyzeDrawing = (image, signal, task) =>
+    analyzeDrawing(image, signal, task, options.model)
   if (name === 'plan_drawing_route') {
     if (!drawing) throw new Error('맵을 설계할 도면을 첨부하세요.')
     const { map: draft, rounded, dimensionAxes } = planDrawingRoute(drawing, args)
-    if (request.signal.aborted || editor.document !== map)
+    if (request.signal.aborted || !isCurrent())
       throw new Error('지도 변경으로 작업을 중단했습니다.')
     options.internal(true)
     try {
@@ -96,6 +124,10 @@ export const executeDrawingTool = async (
   }
   if (plan.action === 'generate_drawing_map') {
     if (!drawing) throw new Error('맵을 생성할 도면 이미지를 첨부하세요.')
+    const color = plan.drawingColor
+    if (!color || (color !== 'vision' && !drawing.colors[color]))
+      throw new Error('선택한 경로 색상을 도면에서 찾을 수 없습니다.')
+
     // 단일 축척으로 두 치수를 동시에 만족하는지 편집 전에 검증
     const trace = options.trace
     const sameDrawing = map.drawing?.id === drawing.id
@@ -133,14 +165,27 @@ export const executeDrawingTool = async (
       const result = `도면 경로 생성 완료 · 노드 ${current.nodes.length}개 · 경로 ${current.edges.length}개 · 포트 ${current.ports.length}개 · ${size}${details}${ports}`
       updateMessage(replyId, result, 'applied')
       editor.message = `도면 맵 생성 완료 · 노드 ${current.nodes.length}개 · ${current.units} 좌표`
-      return { message: lastMessage, saved: false }
+      return {
+        message: lastMessage,
+        saved: false,
+        routeColor: current.drawing?.routeColor,
+        units: current.units,
+        findingCount: options.findings.value.length,
+        findings: options.findings.value.slice(0, 5),
+      }
     }
 
     // 같은 대화에서 방금 만든 초안은 중심선을 다시 추출하지 않고 변경분만 단일 이력으로 반영
     if (trace && sameDrawing) {
+      if (map.drawing?.routeColor !== color)
+        throw new Error('기존 초안과 선택한 경로 색상이 달라 변경하지 않았습니다.')
       const newScale = scale !== map.drawing?.scaleMmPerPixel ? scale : null
       const addPorts = trace.ports && !map.ports.length
-      if (newScale === null && !addPorts) return finish()
+      if (newScale === null && !addPorts)
+        return {
+          status: 'noop',
+          message: `기존 도면 유지 · 노드 ${map.nodes.length}개 · 경로 ${map.edges.length}개 · 포트 ${map.ports.length}개`,
+        }
       const updated = newScale === null ? structuredClone(map) : scaleDrawingMap(map, newScale)
       if (addPorts) addTerminalPorts(updated)
       request.signal.throwIfAborted()
@@ -155,20 +200,6 @@ export const executeDrawingTool = async (
       return finish()
     }
 
-    const requestedColor =
-      plan.drawingColor && plan.drawingColor !== 'auto' ? plan.drawingColor : 'auto'
-
-    const preferredColor = requestedColor !== 'auto' ? requestedColor : drawing.vision?.routeColor
-    const [dominant] = rankedDrawingColors(drawing)
-
-    const color = (
-      preferredColor && preferredColor !== 'unknown'
-        ? preferredColor
-        : !dominant || dominant.pixels < drawing.analysisWidth * drawing.analysisHeight * 0.002
-          ? 'vision'
-          : dominant.color
-    ) as RouteColor | 'vision'
-
     let detected = drawing.detections ?? []
 
     const warnings: string[] = []
@@ -177,7 +208,7 @@ export const executeDrawingTool = async (
       try {
         const result = await recognizeDrawing(
           drawing,
-          analyzeDrawing,
+          inspect,
           request.signal,
           (message) => {
             updateMessage(replyId, message, 'loading')
@@ -203,10 +234,9 @@ export const executeDrawingTool = async (
             updateMessage(replyId, message, 'loading')
           })
 
-    if (request.signal.aborted || editor.document !== map)
+    if (request.signal.aborted || !isCurrent())
       throw new Error('지도 변경으로 작업을 중단했습니다.')
-    if (!graph.edges.length)
-      throw new Error('도면에서 연결된 주행선을 찾지 못했습니다.')
+    if (!graph.edges.length) throw new Error('도면에서 연결된 주행선을 찾지 못했습니다.')
 
     let generated = buildDrawingMap(drawing, graph, scale)
     if (map.layout?.id === drawing.id) generated = alignDrawingToLayout(generated, map.layout)
@@ -248,10 +278,10 @@ export const executeDrawingTool = async (
         const selectedNodes = map.nodes.filter((node) =>
           mapContext.selectedNodeIds.includes(node.id),
         )
-        const left = Math.min(...selectedNodes.map((node) => node.x)),
-          right = Math.max(...selectedNodes.map((node) => node.x))
-        const bottom = Math.min(...selectedNodes.map((node) => node.y)),
-          top = Math.max(...selectedNodes.map((node) => node.y))
+        const left = Math.min(...selectedNodes.map((node) => node.x))
+        const right = Math.max(...selectedNodes.map((node) => node.x))
+        const bottom = Math.min(...selectedNodes.map((node) => node.y))
+        const top = Math.max(...selectedNodes.map((node) => node.y))
         /** 선택 경계와 명명한 구역을 일치시키는 인식 객체 병합 범위 */
         const inside = (object: DrawingObject) => {
           const point = drawingObjectBounds(map, object)
@@ -302,7 +332,7 @@ export const executeDrawingTool = async (
 
       const result = await recognizeDrawing(
         drawing,
-        analyzeDrawing,
+        inspect,
         request.signal,
         (message) => {
           updateMessage(replyId, message, 'loading')
@@ -338,7 +368,7 @@ export const executeDrawingTool = async (
       report = `${plan.objectIds?.join(', ')} 객체 수정 완료`
     }
 
-    if (request.signal.aborted || editor.document !== map)
+    if (request.signal.aborted || !isCurrent())
       throw new Error('지도 변경으로 작업을 중단했습니다.')
 
     if (next !== map) {

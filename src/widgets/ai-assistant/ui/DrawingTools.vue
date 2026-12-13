@@ -1,14 +1,18 @@
 <!--
-  ● 파일명: DrawingTools.vue
-  ● 설명: 도면 분석 설정과 인식 객체 수정 및 경로 검토 결과 패널
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+  파일명: DrawingTools.vue
+  설명: 도면 분석 설정과 인식 객체 수정 및 경로 검토 결과 패널
+  작성자: 이희원
+  작성일자: 2026-11-16
 -->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref, watch } from 'vue'
 import type { DrawingObject, MapDocument } from '@/entities/map/model/map.ts'
-import { drawingObjectBounds, drawingObjectPixelBox, type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
+import {
+  drawingObjectBounds,
+  drawingObjectPixelBox,
+  type DrawingFinding,
+} from '@/features/drawing-import/model/enrichment.ts'
 const props = defineProps<{ map: MapDocument; findings: DrawingFinding[]; disabled: boolean }>()
 const settings = defineModel<{
   recognize: boolean
@@ -37,33 +41,28 @@ const rows = computed(() =>
       .includes(filter.value.toLowerCase()),
   ),
 )
-const draft = ref({
+const draft = ref<
+  Pick<DrawingObject, 'kind' | 'status'> & {
+    label: string
+    portId: string
+    x: number
+    y: number
+    width: number
+    height: number
+    rotation: number
+    heightMm: number
+  }
+>({
   label: '',
   portId: '',
-  kind: 'equipment' as DrawingObject['kind'],
+  kind: 'equipment',
   x: 0,
   y: 0,
   width: 0,
   height: 0,
   rotation: 0,
   heightMm: 1800,
-  status: 'review' as DrawingObject['status'],
-})
-watch(selected, (object) => {
-  if (!object) return
-  const bounds = drawingObjectBounds(props.map, object)
-  draft.value = {
-    label: object.label,
-    portId: object.portId ?? '',
-    kind: object.kind,
-    x: Math.round(bounds.x),
-    y: Math.round(bounds.y),
-    width: Math.round(bounds.width),
-    height: Math.round(bounds.height),
-    rotation: object.rotation,
-    heightMm: object.heightMm ?? (object.kind === 'conveyor' ? 700 : 1800),
-    status: object.status,
-  }
+  status: 'review',
 })
 /** 지도 단위의 수정값을 원본 픽셀 좌표로 환산하는 인식 객체 적용 */
 const apply = () => {
@@ -102,6 +101,23 @@ const exportReport = () => {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+watch(selected, (object) => {
+  if (!object) return
+  const bounds = drawingObjectBounds(props.map, object)
+  draft.value = {
+    label: object.label,
+    portId: object.portId ?? '',
+    kind: object.kind,
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.round(bounds.width),
+    height: Math.round(bounds.height),
+    rotation: object.rotation,
+    heightMm: object.heightMm ?? (object.kind === 'conveyor' ? 700 : 1800),
+    status: object.status,
+  }
+})
 </script>
 <template>
   <details

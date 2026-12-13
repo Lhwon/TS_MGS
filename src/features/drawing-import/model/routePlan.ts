@@ -1,8 +1,8 @@
 /**
-  ● 파일명: routePlan.ts
-  ● 설명: 도면 기준선과 작업 순서로 주행 경로와 랙 포트를 만드는 설계 계산
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: routePlan.ts
+ * 설명: 도면 기준선과 작업 순서로 주행 경로와 랙 포트를 만드는 설계 계산
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import { appendCurve } from '@/entities/map/model/curve.ts'
 import { emptyDocument, MAX_NODES, parseDocument, type MapNode } from '@/entities/map/model/map.ts'
@@ -30,6 +30,7 @@ export const supportedDimensionLine = (
   const cross = Math.round((reference.cross * depth) / 1000)
   if (start < 2 || end > length - 3 || end - start < 12 || cross < 2 || cross > depth - 3)
     return false
+  /** 진행 축 주변의 어두운 픽셀 판정 */
   const dark = (along: number, across: number) => {
     const x = horizontal ? along : across
     const y = horizontal ? across : along
@@ -166,6 +167,7 @@ const validateAccess = (map: ReturnType<typeof emptyDocument>, start: number, en
       backward.get(edge.to)!.push(edge.from)
     }
   }
+  /** 도면의 연결 구간 탐색 */
   const walk = (graph: Map<number, number[]>, origin: number) => {
     const seen = new Set([origin])
     for (const current of seen) for (const next of graph.get(current) ?? []) seen.add(next)
@@ -227,7 +229,9 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
     throw new Error('장애물과 랙 경계 및 접근 노드와 층수를 확인하세요.')
   const sx = (scale.x * drawing.width) / 1000
   const sy = (scale.y * drawing.height) / 1000
+  /** 월드 공간 좌표 환산 */
   const world = (p: MapPoint) => ({ x: Math.round(p.x * sx), y: Math.round((1000 - p.y) * sy) })
+  /** 도면 사각 영역의 지도 좌표 환산 */
   const rectWorld = (r: Rect) => ({
     ...world({ x: r.x, y: r.y + r.height }),
     width: r.width * sx,
@@ -237,6 +241,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   const route = waypoints.map(world)
   if (route.some((p, i) => i > 0 && p.x === route[i - 1].x && p.y === route[i - 1].y))
     throw new Error('연속된 경유점의 좌표가 같습니다.')
+  /** 경로 구성 노드 등록 */
   const addNode = (p: MapPoint) => {
     if (map.nodes.length >= MAX_NODES) throw new Error('노드 수를 줄이도록 간격을 조정하세요.')
     const id = map.nodes.length + 1
@@ -247,6 +252,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   const start = addNode(route[0])
   let cursor: MapNode = start
   const anchors = new Map<number, MapNode>([[0, start]])
+  /** 경로 구간 구성 */
   const segment = (from: MapNode, to: MapNode, direction = 0) =>
     map.edges.push({
       id: `E${to.id}-${from.id}`,
@@ -255,6 +261,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
       drivingType: 1,
       direction,
     })
+  /** 인접 구간까지 경로 연장 */
   const extend = (target: MapPoint) => {
     const from = cursor
     const count = Math.ceil(Math.hypot(target.x - from.x, target.y - from.y) / spacing)
@@ -285,6 +292,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
     }
   }
   const end = cursor
+  /** 경로에 연결할 포트 구성 */
   const port = (id: string, node: MapNode, p: MapPoint, floor = 1, width = 250, height = 450) =>
     map.ports.push({ ...p, id, name: id, nodeId: node.id, floor, width, height })
   port('IN_01', start, start)

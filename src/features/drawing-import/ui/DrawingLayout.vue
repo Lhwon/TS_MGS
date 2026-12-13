@@ -1,10 +1,11 @@
 <!--
-  ● 파일명: DrawingLayout.vue
-  ● 설명: 편집용 도면의 자르기와 표시 및 실제 폭을 선택적으로 조절하는 비모달 패널
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+  파일명: DrawingLayout.vue
+  설명: 편집용 도면의 자르기와 표시 및 실제 폭을 선택적으로 조절하는 비모달 패널
+  작성자: 이희원
+  작성일자: 2026-11-16
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { ref, shallowRef, watch } from 'vue'
 import type { MapDocument, MapLayout } from '@/entities/map/model/map.ts'
 import { createLayout, trimDrawing } from '@/features/drawing-import/model/layout.ts'
@@ -13,15 +14,15 @@ import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts
 const open = defineModel<boolean>({ default: false })
 const props = defineProps<{ map: MapDocument }>()
 const emit = defineEmits<{ apply: [layout: MapLayout]; remove: [] }>()
-const drawing = shallowRef<DrawingAttachment>(),
-  fileInput = ref<HTMLInputElement>()
-const error = ref(''),
-  busy = ref(false),
-  opacity = ref(50),
-  width = ref<number | null>(null),
-  x = ref(0),
-  y = ref(0),
-  rotation = ref(0)
+const drawing = shallowRef<DrawingAttachment>()
+const fileInput = ref<HTMLInputElement>()
+const error = ref('')
+const busy = ref(false)
+const opacity = ref(50)
+const width = ref<number | null>(null)
+const x = ref(0)
+const y = ref(0)
+const rotation = ref(0)
 const crop = ref({ x: 0, y: 0, width: 1, height: 1 })
 let drag: { x: number; y: number } | undefined
 /** 원본 픽셀과 배경 표시 설정을 초기화하는 도면 준비 */
@@ -34,35 +35,15 @@ const load = async (file: File) => {
     crop.value = { x: 0, y: 0, width: value.width, height: value.height }
     width.value = null
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = userMessage(cause, '도면을 불러올 수 없습니다. 파일 형식과 크기를 확인해 주세요.')
   } finally {
     busy.value = false
   }
 }
-/** 기존 배경 설정을 열며 원본 영상과 자르기 범위를 복원하는 수동 도구 초기화 */
-watch(open, async (value) => {
-  if (!value || !props.map.layout) return
-  const layout = props.map.layout,
-    source = layout.sourceImage ?? layout.image
-  const bytes = Uint8Array.from(atob(source.split(',')[1]), (character) => character.charCodeAt(0))
-  await load(new File([bytes], layout.name, { type: source.slice(5, source.indexOf(';')) }))
-  if (drawing.value)
-    Object.assign(drawing.value, {
-      id: layout.id,
-      width: layout.sourceWidth,
-      height: layout.sourceHeight,
-    })
-  crop.value = { ...layout.crop }
-  opacity.value = layout.opacity * 100
-  width.value = layout.calibrated ? layout.width : null
-  x.value = layout.x
-  y.value = layout.y
-  rotation.value = layout.rotation
-})
 /** 파일 선택으로 참조 도면만 읽는 수동 열기 */
 const choose = async (event: Event) => {
-  const input = event.target as HTMLInputElement,
-    file = input.files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
   input.value = ''
   if (!file) return
   if (file.name.endsWith('.json')) {
@@ -70,7 +51,10 @@ const choose = async (event: Event) => {
       const layout = JSON.parse(await file.text())
       emit('apply', layout)
     } catch (cause) {
-      error.value = String(cause)
+      error.value = userMessage(
+        cause,
+        '도면을 불러올 수 없습니다. 파일 형식과 크기를 확인해 주세요.',
+      )
     }
     return
   }
@@ -132,7 +116,7 @@ const apply = () => {
     emit('apply', layout)
     error.value = ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = userMessage(cause, '도면을 불러올 수 없습니다. 파일 형식과 크기를 확인해 주세요.')
   }
 }
 /** 지도와 별도로 배경 설정을 보관하는 파일 저장 */
@@ -147,6 +131,27 @@ const save = () => {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+// 기존 배경 설정을 열며 원본 영상과 자르기 범위를 복원하는 수동 도구 초기화
+watch(open, async (value) => {
+  if (!value || !props.map.layout) return
+  const layout = props.map.layout
+  const source = layout.sourceImage ?? layout.image
+  const bytes = Uint8Array.from(atob(source.split(',')[1]), (character) => character.charCodeAt(0))
+  await load(new File([bytes], layout.name, { type: source.slice(5, source.indexOf(';')) }))
+  if (drawing.value)
+    Object.assign(drawing.value, {
+      id: layout.id,
+      width: layout.sourceWidth,
+      height: layout.sourceHeight,
+    })
+  crop.value = { ...layout.crop }
+  opacity.value = layout.opacity * 100
+  width.value = layout.calibrated ? layout.width : null
+  x.value = layout.x
+  y.value = layout.y
+  rotation.value = layout.rotation
+})
 </script>
 <template>
   <section

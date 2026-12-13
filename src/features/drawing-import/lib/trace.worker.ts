@@ -1,9 +1,10 @@
 /**
-  ● 파일명: trace.worker.ts
-  ● 설명: 색상 마스크와 세선화 및 연결 추적으로 중심선 그래프를 생성하는 도면 워커
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: trace.worker.ts
+ * 설명: 색상 마스크와 세선화 및 연결 추적으로 중심선 그래프를 생성하는 도면 워커
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
+import { traceWalls } from '../model/wallTrace.ts'
 import type { DrawingGraph, RouteColor } from '@/features/drawing-import/model/types.ts'
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null
@@ -29,18 +30,18 @@ const simplify = (path: number[], width: number, tolerance: number) => {
   const stack: [number, number][] = [[0, path.length - 1]]
   while (stack.length) {
     const [first, last] = stack.pop()!
-    const ax = path[first] % width,
-      ay = Math.floor(path[first] / width)
-    const bx = path[last] % width,
-      by = Math.floor(path[last] / width)
-    const dx = bx - ax,
-      dy = by - ay,
-      length = dx * dx + dy * dy
-    let farthest = -1,
-      distance = tolerance ** 2
+    const ax = path[first] % width
+    const ay = Math.floor(path[first] / width)
+    const bx = path[last] % width
+    const by = Math.floor(path[last] / width)
+    const dx = bx - ax
+    const dy = by - ay
+    const length = dx * dx + dy * dy
+    let farthest = -1
+    let distance = tolerance ** 2
     for (let index = first + 1; index < last; index++) {
-      const x = path[index] % width,
-        y = Math.floor(path[index] / width)
+      const x = path[index] % width
+      const y = Math.floor(path[index] / width)
       const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0
       const squared = (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2
       if (squared > distance) {
@@ -74,8 +75,8 @@ const trace = (
   let foreground: number[] = []
   for (let y = 1; y < height - 1; y++)
     for (let x = 1; x < width - 1; x++) {
-      const index = y * width + x,
-        pixel = index * 4
+      const index = y * width + x
+      const pixel = index * 4
       if (rgba[pixel + 3] > 30 && matches(rgba[pixel], rgba[pixel + 1], rgba[pixel + 2], color))
         mask[index] = 1
     }
@@ -121,8 +122,8 @@ const trace = (
   const histogram = new Map<number, number>()
   for (const pixel of foreground)
     histogram.set(thickness[pixel], (histogram.get(thickness[pixel]) ?? 0) + 1)
-  let accumulated = 0,
-    strokeWidth = 2
+  let accumulated = 0
+  let strokeWidth = 2
   for (const [radius, count] of [...histogram].sort((a, b) => a[0] - b[0])) {
     accumulated += count
     if (accumulated >= foreground.length * 0.9) {
@@ -136,15 +137,15 @@ const trace = (
     if (mask[index] || seen[index]) continue
     const queue = [index]
     seen[index] = 1
-    let border = false,
-      minX = width,
-      maxX = 0,
-      minY = height,
-      maxY = 0
+    let border = false
+    let minX = width
+    let maxX = 0
+    let minY = height
+    let maxY = 0
     for (let head = 0; head < queue.length; head++) {
-      const pixel = queue[head],
-        x = pixel % width,
-        y = Math.floor(pixel / width)
+      const pixel = queue[head]
+      const x = pixel % width
+      const y = Math.floor(pixel / width)
       minX = Math.min(minX, x)
       maxX = Math.max(maxX, x)
       minY = Math.min(minY, y)
@@ -196,8 +197,8 @@ const trace = (
     )
   scope.postMessage({ progress: '중심선과 교차점을 추출하고 있습니다.' })
   // Zhang–Suen 세선화의 두 단계 삭제 조건으로 경로 연결 보존
-  let changed = true,
-    iteration = 0
+  let changed = true
+  let iteration = 0
   while (changed && iteration++ < 512) {
     changed = false
     for (let phase = 0; phase < 2; phase++) {
@@ -245,8 +246,8 @@ const trace = (
     for (const first of neighbors(start)) {
       if (visited.has(key(start, first))) continue
       const path = [start]
-      let previous = start,
-        current = first
+      let previous = start
+      let current = first
       visited.add(key(previous, current))
       while (true) {
         path.push(current)
@@ -273,15 +274,15 @@ const trace = (
       junctions.add(pixel)
       walk(pixel)
     }
-  const points: DrawingGraph['points'] = [],
-    edges: DrawingGraph['edges'] = []
-  const ids = new Map<string, number>(),
-    connections = new Set<string>()
+  const points: DrawingGraph['points'] = []
+  const edges: DrawingGraph['edges'] = []
+  const ids = new Map<string, number>()
+  const connections = new Set<string>()
   /** 경로가 공유하는 끝점과 교차점을 같은 그래프 정점으로 묶는 식별자 생성 */
   const pointId = (pixel: number) => {
-    const x = pixel % width,
-      y = Math.floor(pixel / width),
-      id = `${x},${y}`
+    const x = pixel % width
+    const y = Math.floor(pixel / width)
+    const id = `${x},${y}`
     if (!ids.has(id)) {
       ids.set(id, points.length)
       points.push({ x, y })
@@ -290,9 +291,9 @@ const trace = (
   }
   for (const path of paths)
     for (let i = 1; i < path.length; i++) {
-      const a = pointId(path[i - 1]),
-        b = pointId(path[i]),
-        id = key(a, b)
+      const a = pointId(path[i - 1])
+      const b = pointId(path[i])
+      const id = key(a, b)
       if (a !== b && !connections.has(id)) {
         connections.add(id)
         edges.push([a, b])
@@ -329,8 +330,8 @@ const trace = (
     if (!groups.has(id)) groups.set(id, [])
     groups.get(id)!.push(i)
   }
-  const output: DrawingGraph['points'] = [],
-    references = new Map<number, number>()
+  const output: DrawingGraph['points'] = []
+  const references = new Map<number, number>()
   for (const ids of groups.values()) {
     const id = output.length
     output.push({
@@ -339,12 +340,12 @@ const trace = (
     })
     for (const source of ids) references.set(source, id)
   }
-  const links: DrawingGraph['edges'] = [],
-    connected = new Set<string>()
+  const links: DrawingGraph['edges'] = []
+  const connected = new Set<string>()
   for (const [a, b] of edges) {
-    const from = references.get(a)!,
-      to = references.get(b)!,
-      id = key(from, to)
+    const from = references.get(a)!
+    const to = references.get(b)!
+    const id = key(from, to)
     if (from !== to && !connected.has(id)) {
       connected.add(id)
       links.push([from, to])
@@ -368,7 +369,17 @@ const trace = (
 scope.onmessage = (event) => {
   try {
     const { pixels, width, height, color } = event.data
-    scope.postMessage({ result: trace(new Uint8ClampedArray(pixels), width, height, color) })
+    const data = new Uint8ClampedArray(pixels)
+    if (color === 'walls') {
+      const result = traceWalls({ analysisWidth: width, analysisHeight: height, pixels: data })
+      if (!result)
+        throw Error(
+          '직교하는 외곽 네 변을 확인할 수 없습니다. 외벽이 선명한 평면도를 첨부하거나 벽의 두 끝점을 지정해 주세요.',
+        )
+      scope.postMessage({ result })
+      return
+    }
+    scope.postMessage({ result: trace(data, width, height, color) })
   } catch (error) {
     scope.postMessage({ error: error instanceof Error ? error.message : String(error) })
   }

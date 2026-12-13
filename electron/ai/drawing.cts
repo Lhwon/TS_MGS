@@ -10,6 +10,7 @@ import type { DrawingVision } from '../../src/shared/desktop/assistant.d.ts' wit
 import type { IpcRequests } from '../../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
 }
+import { describeModel } from './capabilities.cjs'
 import { requestJson, VISION_MODEL } from './ollama.cjs'
 import { runRequest } from './requests.cjs'
 /**
@@ -26,6 +27,8 @@ export const aiAnalyzeDrawing = async (
     !payload ||
     typeof payload.id !== 'string' ||
     !/^[\w-]{1,80}$/.test(payload.id) ||
+    (payload.model !== undefined &&
+      (typeof payload.model !== 'string' || !payload.model.trim() || payload.model.length > 200)) ||
     (payload.task !== undefined && !['overview', 'objects'].includes(payload.task)) ||
     typeof payload.image !== 'string' ||
     payload.image.length > 2400000 ||
@@ -33,6 +36,21 @@ export const aiAnalyzeDrawing = async (
   )
     throw new Error('도면 분석 이미지 형식을 확인하세요.')
   return runRequest(payload.id, signal, async (requestSignal) => {
+    const model = payload.model ?? VISION_MODEL
+    const capabilities = describeModel(
+      await requestJson('/api/show', {
+        method: 'POST',
+        body: JSON.stringify({ model }),
+        timeout: 8000,
+        signal: requestSignal,
+      }),
+    )
+    if (capabilities.vision !== true)
+      throw Error(
+        capabilities.vision === false
+          ? '선택한 모델은 Vision을 지원하지 않습니다.'
+          : '모델의 Vision 지원 여부를 확인할 수 없습니다.',
+      )
     const format = {
       type: 'object',
       properties: {
@@ -129,8 +147,13 @@ export const aiAnalyzeDrawing = async (
       timeout: 180000,
       signal: requestSignal,
       body: JSON.stringify({
-        model: VISION_MODEL,
+        model,
         stream: false,
+        think: capabilities.thinking
+          ? capabilities.architecture === 'gptoss'
+            ? 'low'
+            : false
+          : undefined,
         format,
         options: {
           temperature: 0,

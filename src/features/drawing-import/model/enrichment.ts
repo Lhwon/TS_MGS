@@ -1,23 +1,34 @@
 /**
-  ● 파일명: enrichment.ts
-  ● 설명: 도면 객체의 포트 연결과 편집 모델 생성 및 경로 곡선과 간섭 검사
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: enrichment.ts
+ * 설명: 도면 객체의 포트 연결과 편집 모델 생성 및 경로 곡선과 간섭 검사
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import { appendCurve } from '@/entities/map/model/curve.ts'
-import { parseDocument, type DrawingObject, type MapDocument, type MapShape } from '@/entities/map/model/map.ts'
-import { designRack, mapGeometryKey, validateFacilityDraft, type FacilityAsset, type FacilityDocument } from '@bem/map3d'
+import {
+  parseDocument,
+  type DrawingObject,
+  type MapDocument,
+  type MapShape,
+} from '@/entities/map/model/map.ts'
+import {
+  designRack,
+  mapGeometryKey,
+  validateFacilityDraft,
+  type FacilityAsset,
+  type FacilityDocument,
+} from '@bem/map3d'
 
 /** 원본 이미지 경계 상자를 현재 지도 좌표로 변환하는 객체 치수 계산 */
 export const drawingObjectBounds = (map: MapDocument, object: DrawingObject) => {
-  const drawing = map.drawing,
-    scale = drawing?.scaleMmPerPixel ?? drawing?.workingScale ?? 1
-  const frame = drawing?.frame,
-    angle = ((frame?.rotation ?? 0) * Math.PI) / 180,
-    cos = Math.cos(angle),
-    sin = Math.sin(angle)
-  const x = (object.x + object.width / 2) * scale,
-    y = ((drawing?.height ?? 0) - object.y - object.height / 2) * scale
+  const drawing = map.drawing
+  const scale = drawing?.scaleMmPerPixel ?? drawing?.workingScale ?? 1
+  const frame = drawing?.frame
+  const angle = ((frame?.rotation ?? 0) * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const x = (object.x + object.width / 2) * scale
+  const y = ((drawing?.height ?? 0) - object.y - object.height / 2) * scale
   return {
     x: (frame?.x ?? 0) + x * cos - y * sin,
     y: (frame?.y ?? 0) + x * sin + y * cos,
@@ -86,14 +97,14 @@ const projection = (
   a: { x: number; y: number },
   b: { x: number; y: number },
 ) => {
-  const dx = b.x - a.x,
-    dy = b.y - a.y
+  const dx = b.x - a.x
+  const dy = b.y - a.y
   const t = Math.max(
     0,
     Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
   )
-  const x = a.x + dx * t,
-    y = a.y + dy * t
+  const x = a.x + dx * t
+  const y = a.y + dy * t
   return { x, y, t, distance: Math.hypot(point.x - x, point.y - y) }
 }
 
@@ -139,8 +150,8 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
           ? node
           : best,
       ).id
-    const a = nodes.get(nearest.edge.from)!,
-      b = nodes.get(nearest.edge.to)!
+    const a = nodes.get(nearest.edge.from)!
+    const b = nodes.get(nearest.edge.to)!
     const tolerance = map.units === 'mm' ? 10 : 1
     if (Math.hypot(a.x - nearest.x, a.y - nearest.y) < tolerance) return a.id
     if (Math.hypot(b.x - nearest.x, b.y - nearest.y) < tolerance) return b.id
@@ -346,10 +357,10 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
     const c = map.nodes.find(
       (node) => node.id === (edges[1].from === id ? edges[1].to : edges[1].from),
     )!
-    const la = Math.hypot(a.x - b.x, a.y - b.y),
-      lc = Math.hypot(c.x - b.x, c.y - b.y)
-    const u = { x: (a.x - b.x) / la, y: (a.y - b.y) / la },
-      v = { x: (c.x - b.x) / lc, y: (c.y - b.y) / lc }
+    const la = Math.hypot(a.x - b.x, a.y - b.y)
+    const lc = Math.hypot(c.x - b.x, c.y - b.y)
+    const u = { x: (a.x - b.x) / la, y: (a.y - b.y) / la }
+    const v = { x: (c.x - b.x) / lc, y: (c.y - b.y) / lc }
     const angle = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)))
     if (!Number.isFinite(angle) || angle < Math.PI / 6 || angle > Math.PI * 0.94) continue
     const desired =
@@ -359,10 +370,10 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
     const radius = Math.floor(Math.min(desired, Math.min(la, lc) * 0.35 * Math.tan(angle / 2)))
     if (radius < (map.units === 'mm' ? 20 : 2)) continue
     const tangent = radius / Math.tan(angle / 2)
-    const px = Math.round(b.x + u.x * tangent),
-      py = Math.round(b.y + u.y * tangent)
-    const qx = Math.round(b.x + v.x * tangent),
-      qy = Math.round(b.y + v.y * tangent)
+    const px = Math.round(b.x + u.x * tangent)
+    const py = Math.round(b.y + u.y * tangent)
+    const qx = Math.round(b.x + v.x * tangent)
+    const qy = Math.round(b.y + v.y * tangent)
     const bisector = Math.hypot(u.x + v.x, u.y + v.y)
     const center = {
       x: b.x + (((u.x + v.x) / bisector) * radius) / Math.sin(angle / 2),
@@ -473,10 +484,10 @@ export const drawingFacility = (
       continue
     const port = map.ports.find((item) => item.id === object.portId)
     if (!port) continue
-    const bounds = drawingObjectBounds(map, object),
-      id = `${prefix}${object.id}`
-    const width = Math.max(50, Math.round(bounds.width)),
-      depth = Math.max(50, Math.round(bounds.height))
+    const bounds = drawingObjectBounds(map, object)
+    const id = `${prefix}${object.id}`
+    const width = Math.max(50, Math.round(bounds.width))
+    const depth = Math.max(50, Math.round(bounds.height))
     const height = object.heightMm ?? (object.kind === 'conveyor' ? 700 : 1800)
     const name = object.label || `${object.kind} ${object.id}`
     let asset: FacilityAsset
@@ -530,8 +541,8 @@ export const drawingFacility = (
     if (oldAsset && oldObject?.kind === object.kind) {
       asset = structuredClone(oldAsset)
       const oldBounds = drawingObjectBounds(prior!, oldObject)
-      const sx = bounds.width / oldBounds.width,
-        sy = bounds.height / oldBounds.height
+      const sx = bounds.width / oldBounds.width
+      const sy = bounds.height / oldBounds.height
       const minZ = Math.min(...asset.parts.map((part) => part.position.z - part.size.z / 2))
       const maxZ = Math.max(...asset.parts.map((part) => part.position.z + part.size.z / 2))
       const sz =
@@ -621,8 +632,8 @@ export const validateDrawingMap = (
     adjacency.get(edge.from)?.push(edge.to)
     adjacency.get(edge.to)?.push(edge.from)
   }
-  const seen = new Set<number>(),
-    components: number[][] = []
+  const seen = new Set<number>()
+  const components: number[][] = []
   for (const node of map.nodes) {
     if (seen.has(node.id)) continue
     const queue = [node.id]
@@ -656,23 +667,23 @@ export const validateDrawingMap = (
   const inside = (x: number, y: number) => {
     if (!drawing) return true
     if (map.drawing?.frame) {
-      const frame = map.drawing.frame,
-        angle = (-frame.rotation * Math.PI) / 180,
-        dx = x - frame.x,
-        dy = y - frame.y
+      const frame = map.drawing.frame
+      const angle = (-frame.rotation * Math.PI) / 180
+      const dx = x - frame.x
+      const dy = y - frame.y
       x = dx * Math.cos(angle) - dy * Math.sin(angle)
       y = dx * Math.sin(angle) + dy * Math.cos(angle)
     }
-    const px = Math.round((x / factor / map.drawing!.width) * drawing.analysisWidth),
-      py = Math.round(
-        ((map.drawing!.height - y / factor) / map.drawing!.height) * drawing.analysisHeight,
-      )
+    const px = Math.round((x / factor / map.drawing!.width) * drawing.analysisWidth)
+    const py = Math.round(
+      ((map.drawing!.height - y / factor) / map.drawing!.height) * drawing.analysisHeight,
+    )
     if (px < 0 || py < 0 || px >= drawing.analysisWidth || py >= drawing.analysisHeight)
       return false
-    const i = (py * drawing.analysisWidth + px) * 4,
-      r = drawing.pixels[i],
-      g = drawing.pixels[i + 1],
-      b = drawing.pixels[i + 2]
+    const i = (py * drawing.analysisWidth + px) * 4
+    const r = drawing.pixels[i]
+    const g = drawing.pixels[i + 1]
+    const b = drawing.pixels[i + 2]
     const color = map.drawing!.routeColor
     return color === 'green'
       ? g > 100 && g > r * 1.45 && g > b * 1.45
@@ -685,22 +696,22 @@ export const validateDrawingMap = (
             : r > 100 && r > g * 1.45 && r > b * 1.45
   }
   for (const edge of map.edges) {
-    const a = nodes.get(edge.from)!,
-      b = nodes.get(edge.to)!
+    const a = nodes.get(edge.from)!
+    const b = nodes.get(edge.to)!
     const length = Math.hypot(b.x - a.x, b.y - a.y)
     if (!length) continue
     let collision = false
     for (const obstacle of obstacles) {
       const angle =
         (-(obstacle.object.rotation + (map.drawing?.frame?.rotation ?? 0)) * Math.PI) / 180
-      const cos = Math.cos(angle),
-        sin = Math.sin(angle)
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
       const ax = (a.x - obstacle.x) * cos - (a.y - obstacle.y) * sin
       const ay = (a.x - obstacle.x) * sin + (a.y - obstacle.y) * cos
       const bx = (b.x - obstacle.x) * cos - (b.y - obstacle.y) * sin
       const by = (b.x - obstacle.x) * sin + (b.y - obstacle.y) * cos
-      let enter = 0,
-        leave = 1
+      let enter = 0
+      let leave = 1
       collision = true
       for (const [start, delta, half] of [
         [ax, bx - ax, obstacle.width / 2 + padding],
@@ -710,8 +721,8 @@ export const validateDrawingMap = (
           if (Math.abs(start) > half) collision = false
           continue
         }
-        const t1 = (-half - start) / delta,
-          t2 = (half - start) / delta
+        const t1 = (-half - start) / delta
+        const t2 = (half - start) / delta
         enter = Math.max(enter, Math.min(t1, t2))
         leave = Math.min(leave, Math.max(t1, t2))
         if (enter > leave) collision = false
@@ -726,8 +737,8 @@ export const validateDrawingMap = (
       }
     }
     if (colored && padding) {
-      const nx = (-(b.y - a.y) / length) * padding,
-        ny = ((b.x - a.x) / length) * padding
+      const nx = (-(b.y - a.y) / length) * padding
+      const ny = ((b.x - a.x) / length) * padding
       if (
         [0.2, 0.5, 0.8].some(
           (t) =>

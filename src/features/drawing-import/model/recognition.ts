@@ -1,8 +1,8 @@
 /**
-  ● 파일명: recognition.ts
-  ● 설명: 고해상도 구역 인식과 중복 제거 및 흑백 도면 통로 그래프 구성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: recognition.ts
+ * 설명: 고해상도 구역 인식과 중복 제거 및 흑백 도면 통로 그래프 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import type { DrawingObject } from '@/entities/map/model/map.ts'
 import type {
@@ -56,12 +56,12 @@ export const recognizeDrawing = async (
       for (let col = 0; col < columns; col++) {
         signal.throwIfAborted()
         progress(`설비·포트·문자 인식 중 · ${row * columns + col + 1}/${columns * rows} 구역`)
-        const left = Math.max(0, (col - 0.08) / columns),
-          top = Math.max(0, (row - 0.08) / rows)
-        const right = Math.min(1, (col + 1.08) / columns),
-          bottom = Math.min(1, (row + 1.08) / rows)
-        const w = (right - left) * image.naturalWidth,
-          h = (bottom - top) * image.naturalHeight
+        const left = Math.max(0, (col - 0.08) / columns)
+        const top = Math.max(0, (row - 0.08) / rows)
+        const right = Math.min(1, (col + 1.08) / columns)
+        const bottom = Math.min(1, (row + 1.08) / rows)
+        const w = (right - left) * image.naturalWidth
+        const h = (bottom - top) * image.naturalHeight
         const ratio = Math.min(1, 1536 / Math.max(w, h))
         const canvas = document.createElement('canvas')
         canvas.width = Math.max(1, Math.round(w * ratio))
@@ -205,34 +205,34 @@ export const visionDrawingGraph = (drawing: DrawingAttachment): DrawingGraph => 
     []
   for (const route of routes)
     for (let i = 1; i < route.points.length; i++) {
-      const a = route.points[i - 1],
-        b = route.points[i]
+      const a = route.points[i - 1]
+      const b = route.points[i]
       if (Math.hypot(a.x - b.x, a.y - b.y) > 0.2) segments.push({ a, b, cuts: [0, 1] })
     }
   if (segments.length > 4000)
     throw new Error('비전 중심선이 너무 많습니다. 도면을 구역별로 나누세요.')
   for (let i = 0; i < segments.length; i++)
     for (let j = i + 1; j < segments.length; j++) {
-      const p = segments[i],
-        q = segments[j]
-      const dx = p.b.x - p.a.x,
-        dy = p.b.y - p.a.y,
-        ex = q.b.x - q.a.x,
-        ey = q.b.y - q.a.y
+      const p = segments[i]
+      const q = segments[j]
+      const dx = p.b.x - p.a.x
+      const dy = p.b.y - p.a.y
+      const ex = q.b.x - q.a.x
+      const ey = q.b.y - q.a.y
       const cross = dx * ey - dy * ex
       if (Math.abs(cross) < 1e-8) continue
-      const x = q.a.x - p.a.x,
-        y = q.a.y - p.a.y
-      const t = (x * ey - y * ex) / cross,
-        u = (x * dy - y * dx) / cross
+      const x = q.a.x - p.a.x
+      const y = q.a.y - p.a.y
+      const t = (x * ey - y * ex) / cross
+      const u = (x * dy - y * dx) / cross
       if (t > 0 && t < 1 && u >= 0 && u <= 1) {
         p.cuts.push(t)
         q.cuts.push(u)
       }
     }
-  const points: DrawingGraph['points'] = [],
-    edges: DrawingGraph['edges'] = [],
-    seen = new Set<string>()
+  const points: DrawingGraph['points'] = []
+  const edges: DrawingGraph['edges'] = []
+  const seen = new Set<string>()
   /** 분석 픽셀 한 개 이내의 같은 교차점을 합치는 그래프 정점 조회 */
   const node = (x: number, y: number) => {
     const point = { x: (x / 1000) * drawing.analysisWidth, y: (y / 1000) * drawing.analysisHeight }

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: layout.ts
-  ● 설명: 원본 MGS의 자르기와 폭 및 투명도를 사용하는 독립 편집용 도면 배경
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: layout.ts
+ * 설명: 원본 MGS의 자르기와 폭 및 투명도를 사용하는 독립 편집용 도면 배경
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import { parseDocument, type MapDocument, type MapLayout } from '@/entities/map/model/map.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'
@@ -17,10 +17,10 @@ export interface LayoutOptions {
 }
 /** 흰 여백을 제외하며 원본 픽셀 좌표를 유지하는 자동 잘라내기 */
 export const trimDrawing = (drawing: DrawingAttachment): MapLayout['crop'] => {
-  let left = drawing.analysisWidth,
-    top = drawing.analysisHeight,
-    right = -1,
-    bottom = -1
+  let left = drawing.analysisWidth
+  let top = drawing.analysisHeight
+  let right = -1
+  let bottom = -1
   for (let y = 0; y < drawing.analysisHeight; y++)
     for (let x = 0; x < drawing.analysisWidth; x++) {
       const i = (y * drawing.analysisWidth + x) * 4
@@ -35,8 +35,8 @@ export const trimDrawing = (drawing: DrawingAttachment): MapLayout['crop'] => {
       }
     }
   if (right < left) return { x: 0, y: 0, width: drawing.width, height: drawing.height }
-  const x = Math.floor((left / drawing.analysisWidth) * drawing.width),
-    y = Math.floor((top / drawing.analysisHeight) * drawing.height)
+  const x = Math.floor((left / drawing.analysisWidth) * drawing.width)
+  const y = Math.floor((top / drawing.analysisHeight) * drawing.height)
   return {
     x,
     y,
@@ -68,8 +68,8 @@ export const createLayout = (
     (options.autoTrim
       ? trimDrawing(drawing)
       : (old?.crop ?? { x: 0, y: 0, width: drawing.width, height: drawing.height }))
-  const xs = map.nodes.map((node) => node.x),
-    ys = map.nodes.map((node) => node.y)
+  const xs = map.nodes.map((node) => node.x)
+  const ys = map.nodes.map((node) => node.y)
   const span = xs.length ? Math.max(...xs) - Math.min(...xs) : 0
   const width = options.widthMm ?? old?.width ?? (span > 0 ? span : drawing.width)
   const layout: MapLayout = {
@@ -100,18 +100,18 @@ export { layoutCorners } from '@/entities/map/model/interaction.ts'
  */
 export const alignDrawingToLayout = (map: MapDocument, layout: MapLayout) => {
   if (!map.drawing || map.drawing.id !== layout.id) return map
-  const scale = layout.width / layout.crop.width,
-    original = map.drawing.scaleMmPerPixel ?? 1
-  const angle = (layout.rotation * Math.PI) / 180,
-    cos = Math.cos(angle),
-    sin = Math.sin(angle)
-  const dx = -layout.crop.x * scale,
-    dy = -(layout.sourceHeight - layout.crop.y - layout.crop.height) * scale
-  const x = layout.x + dx * cos - dy * sin,
-    y = layout.y + dx * sin + dy * cos
+  const scale = layout.width / layout.crop.width
+  const original = map.drawing.scaleMmPerPixel ?? 1
+  const angle = (layout.rotation * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const dx = -layout.crop.x * scale
+  const dy = -(layout.sourceHeight - layout.crop.y - layout.crop.height) * scale
+  const x = layout.x + dx * cos - dy * sin
+  const y = layout.y + dx * sin + dy * cos
   for (const node of map.nodes) {
-    const px = (node.x / original) * scale,
-      py = (node.y / original) * scale
+    const px = (node.x / original) * scale
+    const py = (node.y / original) * scale
     node.x = Math.round(x + px * cos - py * sin)
     node.y = Math.round(y + px * sin + py * cos)
   }

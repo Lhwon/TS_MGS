@@ -1,3 +1,9 @@
+/**
+ * 파일명: test-cad-drawing.cjs
+ * 설명: CAD 도면 분석 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 /** CAD 레코드 경계와 큰 프록시 데이터 처리의 회귀 검증 */
 const assert = require('node:assert/strict')
 const { Readable } = require('node:stream')

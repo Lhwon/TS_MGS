@@ -1,9 +1,10 @@
 /**
-  ● 파일명: drawing.ts
-  ● 설명: 원본 도면의 첨부 준비와 워커 실행 및 편집 가능한 맵과 축척 변환
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: drawing.ts
+ * 설명: 원본 도면의 첨부 준비와 워커 실행 및 편집 가능한 맵과 축척 변환
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
+import type { WallTrace } from './wallTrace.ts'
 import { emptyDocument, parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 import { createMapPort } from '@/entities/map/model/editing.ts'
 import { mapDraftSymbolScale } from '@/entities/map/model/view.ts'
@@ -12,17 +13,6 @@ import type {
   DrawingGraph,
   RouteColor,
 } from '@/features/drawing-import/model/types.ts'
-
-/**
- * 검정 도면선과 문자를 제외한 주행 후보 색상의 빈도순 조회
- * @param drawing 도면 픽셀 분석 결과
- * @returns 색상과 검출 픽셀 수의 내림차순 목록
- */
-export const rankedDrawingColors = ({ colors }: Pick<DrawingAttachment, 'colors'>) =>
-  (Object.keys(colors) as RouteColor[])
-    .filter((color) => color !== 'black')
-    .map((color) => ({ color, pixels: colors[color] }))
-    .sort((left, right) => right.pixels - left.pixels)
 
 /**
  * 원본 해상도와 식별값을 보관하며 분석 영상과 비전 입력을 생성하는 도면 첨부 준비
@@ -40,8 +30,8 @@ export const prepareDrawing = async (file: File): Promise<DrawingAttachment> => 
   try {
     image.src = url
     await image.decode()
-    const width = image.naturalWidth,
-      height = image.naturalHeight
+    const width = image.naturalWidth
+    const height = image.naturalHeight
     if (width * height > 180000000 || Math.max(width, height) > 50000)
       throw new Error('도면 크기가 분석 범위를 초과합니다. 구역별 이미지로 나누어 주세요.')
     const ratio = Math.min(1, 2816 / Math.max(width, height))
@@ -55,9 +45,9 @@ export const prepareDrawing = async (file: File): Promise<DrawingAttachment> => 
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
     const colors = { green: 0, magenta: 0, cyan: 0, blue: 0, red: 0, black: 0 }
     for (let i = 0; i < pixels.length; i += 4) {
-      const r = pixels[i],
-        g = pixels[i + 1],
-        b = pixels[i + 2]
+      const r = pixels[i]
+      const g = pixels[i + 1]
+      const b = pixels[i + 2]
       if (g > 100 && g > r * 1.45 && g > b * 1.45) colors.green++
       if (r > 120 && b > 120 && g < Math.min(r, b) * 0.65) colors.magenta++
       if (g > 120 && b > 120 && r < Math.min(g, b) * 0.65) colors.cyan++
@@ -100,19 +90,19 @@ export const prepareDrawing = async (file: File): Promise<DrawingAttachment> => 
   }
 }
 /**
- * 취소 가능한 전용 워커에서 도면 경로를 추출하는 비동기 작업
+ * 전용 워커에서 경로 또는 외곽선을 추출하는 취소 가능한 작업
  * @param drawing 첨부한 도면
- * @param color 추출할 경로 색상
+ * @param color 추출할 경로 색상 또는 벽체 추출 구분
  * @param signal 작업 취소 신호
  * @param progress 현재 작업을 표시할 콜백
- * @returns 도면 분석 좌표계의 그래프
+ * @returns 도면 분석 좌표계의 추출 결과
  */
-export const extractDrawingGraph = (
+const runTrace = <T extends RouteColor | 'walls'>(
   drawing: DrawingAttachment,
-  color: RouteColor,
+  color: T,
   signal: AbortSignal,
-  progress: (message: string) => void,
-): Promise<DrawingGraph> =>
+  progress?: (message: string) => void,
+): Promise<T extends 'walls' ? WallTrace : DrawingGraph> =>
   new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new Error('도면 분석을 취소했습니다.'))
@@ -137,7 +127,7 @@ export const extractDrawingGraph = (
       reject(new Error('도면 분석 워커를 실행하지 못했습니다.'))
     }
     worker.onmessage = (event) => {
-      if (event.data.progress) progress(event.data.progress)
+      if (event.data.progress) progress?.(event.data.progress)
       else if (event.data.error) {
         finish()
         reject(new Error(event.data.error))
@@ -158,6 +148,57 @@ export const extractDrawingGraph = (
       [pixels.buffer],
     )
   })
+
+/** 도면 경로 색상으로 중심선 그래프 추출 */
+export const extractDrawingGraph = (
+  drawing: DrawingAttachment,
+  color: RouteColor,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+) => runTrace(drawing, color, signal, progress)
+
+/**
+ * 도면 편집 전에 넓은 색띠와 분산된 기호를 구분할 중심선 근거 추출
+ * @param drawing 분석할 도면
+ * @param signal 요청 중단 신호
+ * @param progress 워커 작업 안내
+ * @returns 검출된 색상별 실제 연결 성분과 교차점 수
+ */
+export const inspectRouteCandidates = async (
+  drawing: DrawingAttachment,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+) => {
+  const candidates = []
+  for (const color of Object.keys(drawing.colors) as RouteColor[]) {
+    if (!drawing.colors[color]) continue
+    signal.throwIfAborted()
+    try {
+      const graph = await extractDrawingGraph(drawing, color, signal, progress)
+      const degree = new Uint32Array(graph.points.length)
+      for (const [from, to] of graph.edges) {
+        degree[from]++
+        degree[to]++
+      }
+      candidates.push({
+        color,
+        pixels: graph.maskPixels,
+        maskComponents: graph.components,
+        segments: graph.edges.length,
+        junctions: degree.filter((count) => count >= 3).length,
+      })
+    } catch (error) {
+      signal.throwIfAborted()
+      candidates.push({ color, error: error instanceof Error ? error.message : '중심선 분석 실패' })
+    }
+  }
+  return candidates
+}
+
+/** 경로 색상과 별도로 외벽 및 개방 후보 구간 추출 */
+export const extractDrawingWalls = (drawing: DrawingAttachment, signal: AbortSignal) =>
+  runTrace(drawing, 'walls', signal)
+
 /**
  * 분석 좌표를 원본 이미지 좌표와 실제 치수로 변환하는 편집용 지도 생성
  * @param drawing 원본 도면 정보
@@ -255,7 +296,10 @@ export const calibrateDrawingMap = (
   if (!a || !b) throw new Error('기준 노드를 찾지 못했습니다.')
   const distance = Math.hypot(a.x - b.x, a.y - b.y)
   if (distance <= 0) throw new Error('기준 노드의 좌표가 같습니다.')
-  return scaleDrawingMap(input, (input.drawing.scaleMmPerPixel ?? input.drawing.workingScale ?? 1) * distanceMm / distance)
+  return scaleDrawingMap(
+    input,
+    ((input.drawing.scaleMmPerPixel ?? input.drawing.workingScale ?? 1) * distanceMm) / distance,
+  )
 }
 
 /**
@@ -280,7 +324,7 @@ export const scaleDrawingMap = (input: MapDocument, scale: number): MapDocument 
   }
   for (const port of map.ports)
     for (const key of ['x', 'y', 'width', 'height', 'nameDistance', 'fontSize'] as const)
-      if (port[key] !== undefined) port[key] = Math.round(port[key]! * factor)
+      if (port[key] !== undefined) port[key] = Math.round(port[key] * factor)
   for (const group of map.portGroups ?? [])
     for (const key of [
       'x',
@@ -292,7 +336,7 @@ export const scaleDrawingMap = (input: MapDocument, scale: number): MapDocument 
       'offsetX',
       'offsetY',
     ] as const)
-      if (group[key] !== undefined) group[key] = Math.round(group[key]! * factor)
+      if (group[key] !== undefined) group[key] = Math.round(group[key] * factor)
   for (const shape of map.shapes ?? [])
     for (const key of [
       'x1',
@@ -336,17 +380,17 @@ export const inDrawingRegion = (
   point: { x: number; y: number },
 ) => {
   if (map.drawing?.frame) {
-    const frame = map.drawing.frame,
-      angle = (-frame.rotation * Math.PI) / 180,
-      dx = point.x - frame.x,
-      dy = point.y - frame.y
+    const frame = map.drawing.frame
+    const angle = (-frame.rotation * Math.PI) / 180
+    const dx = point.x - frame.x
+    const dy = point.y - frame.y
     point = {
       x: dx * Math.cos(angle) - dy * Math.sin(angle),
       y: dx * Math.sin(angle) + dy * Math.cos(angle),
     }
   }
-  const xs = map.drawing ? [] : map.nodes.map((node) => node.x),
-    ys = map.drawing ? [] : map.nodes.map((node) => node.y)
+  const xs = map.drawing ? [] : map.nodes.map((node) => node.x)
+  const ys = map.drawing ? [] : map.nodes.map((node) => node.y)
   const middleX = map.drawing
     ? (map.drawing.width * (map.drawing.scaleMmPerPixel ?? map.drawing.workingScale ?? 1)) / 2
     : (Math.min(...xs) + Math.max(...xs)) / 2
@@ -383,10 +427,10 @@ export const mergeDrawingRegion = (
   const selected = original.nodes.filter((node) => selection?.includes(node.id))
   if (region === 'selection' && selected.length < 2)
     throw new Error('재생성할 영역의 노드를 두 개 이상 선택하세요.')
-  const left = Math.min(...selected.map((node) => node.x)),
-    right = Math.max(...selected.map((node) => node.x))
-  const bottom = Math.min(...selected.map((node) => node.y)),
-    top = Math.max(...selected.map((node) => node.y))
+  const left = Math.min(...selected.map((node) => node.x))
+  const right = Math.max(...selected.map((node) => node.x))
+  const bottom = Math.min(...selected.map((node) => node.y))
+  const top = Math.max(...selected.map((node) => node.y))
   /** 선택 경계 또는 도면 절반을 사용하는 재생성 범위 판정 */
   const contains = (map: MapDocument, point: { x: number; y: number }) =>
     region === 'selection'
@@ -425,11 +469,11 @@ export const mergeDrawingRegion = (
     map.edges.map((edge) => [edge.from, edge.to].sort((a, b) => a - b).join('-')),
   )
   for (const edge of generated.edges) {
-    const from = references.get(edge.from),
-      to = references.get(edge.to)
+    const from = references.get(edge.from)
+    const to = references.get(edge.to)
     if (from === undefined || to === undefined || !ids.has(from) || !ids.has(to)) continue
-    const a = generated.nodes.find((node) => node.id === edge.from)!,
-      b = generated.nodes.find((node) => node.id === edge.to)!
+    const a = generated.nodes.find((node) => node.id === edge.from)!
+    const b = generated.nodes.find((node) => node.id === edge.to)!
     if (!contains(generated, a) && !contains(generated, b)) continue
     const key = [from, to].sort((a, b) => a - b).join('-')
     if (connections.has(key)) continue

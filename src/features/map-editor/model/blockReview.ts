@@ -5,7 +5,7 @@
  * 작성일자: 2026-11-23
  */
 export type BlockReviewType = 'fmd' | 'blk'
-const blockingTypes = ['NONE', 'PRE_O', 'OPPOSITE', 'SIGNAL', 'DEPTH', 'AVOID']
+export const blockingTypes = ['NONE', 'PRE_O', 'OPPOSITE', 'SIGNAL', 'DEPTH', 'AVOID']
 
 const blockHeaders = [
   'IDX',
@@ -56,13 +56,16 @@ export const readBlockReview = (content: string, type: BlockReviewType) => {
       return value
     }
     /** 블록 목록 검증 */
-    const readList = (pairs = false) => {
+    const readList = (pairs = false, values?: number[]) => {
       const count = readNumber()
       if (count < 0 || count > 150000 || offset + count * (pairs ? 2 : 1) > fields.length)
         throw malformed()
       return Array.from({ length: count }, () => {
         const id = readNumber()
-        if (pairs) readNumber(false)
+        if (pairs) {
+          const value = readNumber(false)
+          if (values) values.push(value)
+        }
         return id
       })
     }
@@ -90,6 +93,9 @@ export const readBlockReview = (content: string, type: BlockReviewType) => {
           collided ? 'Yes' : 'No',
         ],
         description: `Include Block IDX · ${blocks.join(', ') || '—'}`,
+        entry,
+        nodes,
+        code,
         nodeIds: [...new Set([...entry, ...nodes])],
         nodeUids: uids,
         blockIds: blocks,
@@ -97,8 +103,13 @@ export const readBlockReview = (content: string, type: BlockReviewType) => {
     }
 
     const head = Array.from({ length: 18 }, () => readNumber())
-    const nodes = readList(true)
-    const links = Array.from({ length: 5 }, () => readList(true)).flat()
+    const distances: number[] = []
+    const angles: number[] = []
+    const nodes = readList(true, distances)
+    const groups = Array.from({ length: 5 }, (_, index) =>
+      readList(true, index === 3 ? angles : undefined),
+    )
+    const links = groups.flat()
     const bays = readList()
     return {
       id,
@@ -119,6 +130,22 @@ export const readBlockReview = (content: string, type: BlockReviewType) => {
         head[17],
       ],
       description: `Bay · ${bays.join(', ') || '—'}`,
+      settings: head.slice(9, 14),
+      // 노드 강조용 중복 제거 목록과 원본 경로의 통과 순서 구분
+      traversal: {
+        type: head[2],
+        entry: head[8],
+        start: head[0],
+        end: head[1],
+        nodes,
+        distances,
+        weight: head[13],
+        out: groups[3],
+        angles,
+        bays,
+        degree: head[16] / 1000,
+        exitDegree: head[17] / 1000,
+      },
       nodeIds: [...new Set([head[0], head[1], ...nodes])],
       nodeUids: [],
       blockIds: links,
@@ -126,4 +153,78 @@ export const readBlockReview = (content: string, type: BlockReviewType) => {
   })
 
   return { headers: type === 'fmd' ? blockHeaders : blockingHeaders, rows }
+}
+
+/** Block 설정 또는 Blocking 유형만 교체하고 미해석 원본 열과 끝 탭 보존 */
+export const editBlocks = (
+  content: string,
+  format: BlockReviewType,
+  ids: number[],
+  values: number[],
+  field = 0,
+) => {
+  const start = format === 'blk' ? 0 : 9 + field
+  if (
+    !ids.length ||
+    !values.length ||
+    field < 0 ||
+    field + values.length > (format === 'blk' ? 1 : 5)
+  )
+    throw Error('변경할 Block과 항목을 확인하세요.')
+  if (
+    values.some(
+      (n, i) =>
+        !Number.isInteger(n) ||
+        n < (start + i === 9 ? -1 : 0) ||
+        n > (format === 'blk' ? blockingTypes.length - 1 : 2147483647),
+    )
+  )
+    throw Error('Block 설정 범위를 확인하세요.')
+  const separator = content.includes('\r\n') ? '\r\n' : '\n'
+  const lines = content.split(separator)
+  for (const id of ids) {
+    if (!Number.isSafeInteger(id) || id < 1 || id >= Number(lines[0]) || !lines[id])
+      throw Error('원본 Block 번호가 일치하지 않습니다.')
+    const row = lines[id].split('\t')
+    row.splice(start, values.length, ...values.map(String))
+    lines[id] = row.join('\t')
+  }
+  const result = lines.join(separator)
+  readBlockReview(result, format)
+  return result
+}
+
+/** 정방향 End Block에서 진입 노드와 NEXT 충돌이 해소되는 첫 경로 이후의 선점 제외 노드 반환 */
+export const occupationExceptions = (
+  rows: ReturnType<typeof readBlockReview>['rows'],
+  paths: ReadonlyArray<{ index: number; head: number; target: number; paths: number[][] }>,
+) => {
+  const byIndex = new Map(paths.map((p) => [p.index, p]))
+  const byPair = new Map(paths.map((p) => [p.head + ',' + p.target, p]))
+  const ids = new Set<number>()
+  for (const { traversal: block } of rows) {
+    if (!block || block.type !== 2 || block.entry !== block.start) continue
+    const { nodes, entry } = block
+    if (nodes[0] !== entry || nodes.at(-1) !== block.end)
+      throw Error('지도와 End Block의 시작 및 종료 노드를 확인하세요.')
+    let excluded = false
+    for (let i = 1; i < nodes.length; i++) {
+      const path = byPair.get(nodes[i - 1] + ',' + nodes[i])
+      if (!path) throw Error('현재 지도의 AES 경로와 FMD가 일치하지 않습니다.')
+      if (!excluded) {
+        let incoming = 0
+        let outgoing = 0
+        for (const id of path.paths[1]) {
+          const other = byIndex.get(id)
+          if (!other) throw Error('AES 경로 참조를 확인하세요.')
+          if (other.target === entry) incoming++
+          if (other.head === entry) outgoing++
+          if (incoming >= 2 || outgoing >= 2) break
+        }
+        excluded = incoming < 2 && outgoing < 2
+      }
+      if (excluded) ids.add(nodes[i])
+    }
+  }
+  return [...ids]
 }

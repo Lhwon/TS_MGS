@@ -10,8 +10,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { mdiArrowRight, mdiDeleteOutline, mdiPlus, mdiSkipNext } from '@mdi/js'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import FormField from '@/shared/ui/FormField.vue'
+import { blockPlanner, buildFeatureMap } from '@/features/map-editor/model/blockPath.ts'
 import { shortestMapPath } from '@/features/map-editor/model/operations.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useMapDialogKeys } from '@/features/map-editor/model/useMapDialogKeys.ts'
 
 // 지도 편집 상태 및 경로 시험 기능
 const editor = useEditor()
@@ -21,6 +23,10 @@ const showVirtual = ref(false)
 const showCurve = ref(false)
 
 // 경로 자동 재생 및 단계별 표시 여부
+const useBlocks = ref(!!editor.document.legacy)
+const savedBlocks = ref('')
+const loadingBlocks = ref(false)
+const blockError = ref('')
 const animate = ref(true)
 const stepByStep = ref(false)
 
@@ -34,6 +40,14 @@ const shownNodes = ref(0)
 // 식별자 기준 지도 노드 조회 정보
 const nodesById = computed(() => new Map(editor.document.nodes.map((node) => [node.id, node])))
 
+// 출발 및 도착 노드 변경 시 동일한 구간 자료 재사용
+const planner = computed(() =>
+  blockPlanner(
+    editor.document,
+    savedBlocks.value || buildFeatureMap(editor.document, editor.legacySource),
+  ),
+)
+
 // 출발 및 도착 노드와 차량 Bay를 기준으로 계산한 경로 시험 결과
 const result = computed(() => {
   const [start, goal] = editor.pathPlanTargets
@@ -43,6 +57,11 @@ const result = computed(() => {
   try {
     if (start === goal) throw new Error('출발 노드와 도착 노드가 같습니다.')
 
+    if (useBlocks.value) {
+      if (loadingBlocks.value) return null
+      if (blockError.value) throw Error(blockError.value)
+      return { path: planner.value(start, goal, vehicleBays.value), error: '' }
+    }
     return { path: shortestMapPath(editor.document, start, goal, vehicleBays.value), error: '' }
   } catch (cause) {
     return {
@@ -98,6 +117,53 @@ const addBay = () => {
   vehicleBays.value = [...vehicleBays.value, Number(bay.value)].sort((a, b) => a - b)
 }
 
+// 문서 전환 시 원본 지도에서만 Block PP 기본 활성화
+watch(
+  () => editor.sourceName,
+  () => {
+    useBlocks.value = !!editor.document.legacy
+  },
+)
+
+// 편집 후 오래된 FMD 재사용 방지 및 이전 문서의 지연 응답 무효화
+watch(
+  [
+    () => editor.pathPlanOpen,
+    () => editor.mapRevision,
+    () => editor.projectToken,
+    () => editor.sourceName,
+    useBlocks,
+  ],
+  async ([open, , token, name, enabled], _, cleanup) => {
+    let stale = false
+    cleanup(() => {
+      stale = true
+    })
+    savedBlocks.value = ''
+    blockError.value = ''
+    loadingBlocks.value = false
+    if (
+      !enabled ||
+      !open ||
+      editor.dirty ||
+      !token ||
+      !name.toLowerCase().endsWith('.jmapx') ||
+      !window.desktop?.readProjectBlockData
+    )
+      return
+    loadingBlocks.value = true
+    try {
+      const file = await window.desktop.readProjectBlockData(token, name, 'fmd')
+      if (!stale && file) savedBlocks.value = file.content
+    } catch (cause) {
+      if (!stale) blockError.value = userMessage(cause, '프로젝트 FMD를 확인하세요.')
+    } finally {
+      if (!stale) loadingBlocks.value = false
+    }
+  },
+  { immediate: true },
+)
+
 // 경로 계산 결과와 재생 설정에 따른 지도 표시 범위 및 타이머 갱신
 watch(
   [() => editor.pathPlanOpen, result, animate, stepByStep],
@@ -124,6 +190,12 @@ watch(
 // 현재 재생 단계에 해당하는 경로 노드를 지도 미리보기에 반영
 watch([result, shownNodes, () => editor.pathPlanOpen], ([route, count, open]) => {
   editor.pathPlanPreview = open ? (route?.path?.nodes.slice(0, count) ?? []) : []
+})
+
+useMapDialogKeys('path-plan-test', (key, modifier) => {
+  if (key !== 'p' || modifier || !editor.pathPlanOpen) return false
+  editor.pathPlanOpen = false
+  return true
 })
 
 // 지도 변경 시 이전 경로 시험 결과 초기화
@@ -338,8 +410,9 @@ onBeforeUnmount(() => {
             <v-card-text class="pa-2">
               <v-checkbox
                 label="Use Block PP"
-                title="원본 Block PP 엔진 이관 중"
-                disabled
+                v-model="useBlocks"
+                data-testid="use-block-pp"
+                :disabled="editor.document.units !== 'mm'"
               />
               <v-checkbox
                 v-model="animate"

@@ -10,9 +10,21 @@ import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { MAX_FILE_BYTES } from '@/entities/map/model/map.ts'
-import { readBlockReview, type BlockReviewType } from '@/features/map-editor/model/blockReview.ts'
+import {
+  readBlockReview,
+  occupationExceptions,
+  type BlockReviewType,
+} from '@/features/map-editor/model/blockReview.ts'
+import {
+  makeAesData,
+  readAesVehicle,
+  DEFAULT_AES_VEHICLE,
+} from '@/features/map-editor/model/aes.ts'
+import { buildFeatureMap } from '@/features/map-editor/model/blockPath.ts'
+import BlockSettings from '@/features/map-editor/ui/BlockSettings.vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 
+const props = defineProps<{ exceptions?: boolean }>()
 const type = defineModel<BlockReviewType | null>({ required: true })
 const emit = defineEmits<{ focus: [nodeId: number] }>()
 const editor = useEditor()
@@ -20,11 +32,16 @@ const fileInput = ref<HTMLInputElement>()
 const search = ref('')
 const selectedId = ref<number>()
 const fileName = ref('')
+const content = ref('')
+const version = ref<string>()
+const record = ref(0)
 const error = ref('')
 const loading = ref(false)
 const currentPage = ref(0)
 const pageSize = 60
 const review = shallowRef<ReturnType<typeof readBlockReview>>()
+const vehicleFile = ref<HTMLInputElement>()
+const vehicle = ref(DEFAULT_AES_VEHICLE)
 let request = 0
 
 const open = computed({
@@ -58,12 +75,15 @@ const missingUids = computed(
 
 /** 현재 화면이 요구한 자료에만 읽기 결과 반영 */
 const applyReview = (
-  file: { name: string; content: string },
+  file: { name: string; content: string; version?: string },
   format: BlockReviewType,
   id: number,
 ) => {
   if (request !== id) return
   review.value = readBlockReview(file.content, format)
+  content.value = file.content
+  version.value = file.version
+  record.value++
   fileName.value = file.name
   currentPage.value = 0
   selectedId.value = undefined
@@ -95,12 +115,42 @@ const openReviewFile = async (event: Event) => {
   }
 }
 
-/** 선택한 Block의 유효한 지도 노드를 강조하고 첫 노드로 이동 */
+/** AGV 유형별 치수와 충돌 판정용 거리 불러오기 */
+const importVehicle = async () => {
+  const file = vehicleFile.value?.files?.[0]
+  if (!file) return
+  try {
+    if (file.size > 1024 * 1024) throw Error('AGV 설정은 1MB까지 지원합니다.')
+    vehicle.value = readAesVehicle(await file.text())
+    error.value = ''
+  } catch (cause) {
+    error.value = userMessage(cause, '차량 설정을 읽을 수 없습니다.')
+  }
+}
+
+/** 현재 차량 치수와 End Block으로 선점 제외 표시만 갱신 */
+const calculateExceptions = () => {
+  if (!review.value) return
+  try {
+    const aes = makeAesData(editor.document, vehicle.value, editor.legacySource)
+    editor.exceptionNodes = occupationExceptions(review.value.rows, aes.review)
+    editor.boundaryNodes = []
+    error.value = ''
+  } catch (cause) {
+    error.value = userMessage(cause, '현재 지도와 FMD를 확인하세요.')
+  }
+}
+
+/** 일반 Block만 편집 대상으로 선택하고 선점 제외 검사는 표시 상태 유지 */
 const showOnMap = () => {
+  if (props.exceptions) {
+    type.value = null
+    return
+  }
   const ids = validSelection.value
   if (!ids.length) return
+  editor.clearSelection()
   editor.selectedIds = ids
-  editor.selectedId = ids[0]
   emit('focus', ids[0])
   type.value = null
 }
@@ -109,23 +159,45 @@ watch(search, () => {
   currentPage.value = 0
 })
 
+/** 검토 창의 편집본과 목록 및 강조 대상 동기화 */
+const updateReview = (value: string) => {
+  if (!type.value) return
+  review.value = readBlockReview(value, type.value)
+  content.value = value
+}
+
 watch([type, () => editor.projectToken, () => editor.sourceName], async ([format, token, name]) => {
   const id = ++request
   review.value = undefined
+  vehicle.value = editor.vehicleIni ? readAesVehicle(editor.vehicleIni) : DEFAULT_AES_VEHICLE
   selectedId.value = undefined
   fileName.value = error.value = search.value = ''
   loading.value = false
-  if (
-    !format ||
-    !token ||
-    !name.toLowerCase().endsWith('.jmapx') ||
-    !window.desktop?.readProjectBlockData
-  )
-    return
+  if (!format) return
   loading.value = true
   try {
-    const result = await window.desktop.readProjectBlockData(token, name, format)
+    const project =
+      token && name.toLowerCase().endsWith('.jmapx') && (!props.exceptions || !editor.dirty)
+    const saved =
+      project && window.desktop?.readMapData
+        ? await window.desktop.readMapData(token, name, format)
+        : undefined
+    const result = saved?.version
+      ? {
+          name: name.replace(/\.jmapx$/i, '.' + format),
+          content: saved.content,
+          version: saved.version,
+        }
+      : project && !saved
+        ? await window.desktop?.readProjectBlockData?.(token, name, format)
+        : undefined
     if (result) applyReview(result, format, id)
+    else if (request === id && props.exceptions && format === 'fmd')
+      applyReview(
+        { name: '현재 지도', content: buildFeatureMap(editor.document, editor.legacySource) },
+        format,
+        id,
+      )
   } catch (cause) {
     if (request === id)
       error.value = userMessage(
@@ -141,13 +213,56 @@ watch([type, () => editor.projectToken, () => editor.sourceName], async ([format
 <template>
   <AppDialog
     v-model="open"
-    :title="type === 'blk' ? 'Verify Blocking Data' : 'Verify Block Data'"
+    :title="
+      props.exceptions
+        ? '선점 제외 노드'
+        : type === 'blk'
+          ? 'Verify Blocking Data'
+          : 'Verify Block Data'
+    "
     max-width="990"
     card-test-id="mgs-block-review"
     apply-label="Draw"
-    :apply-disabled="!validSelection.length"
+    :apply-disabled="!props.exceptions && !validSelection.length"
     @apply="showOnMap"
   >
+    <div
+      v-if="props.exceptions"
+      class="d-flex align-center ga-2"
+    >
+      <input
+        type="file"
+        class="d-none"
+        accept=".ini"
+        ref="vehicleFile"
+        @change="importVehicle"
+      />
+      <v-btn @click="vehicleFile?.click()">AGV_TYPE.INI 열기</v-btn>
+      <v-btn
+        :disabled="!review || loading"
+        @click="calculateExceptions"
+      >
+        AES 기준 재계산
+      </v-btn>
+      <v-btn
+        :disabled="!editor.exceptionNodes.length"
+        @click="editor.exceptionNodes = []"
+      >
+        표시 지우기
+      </v-btn>
+      <span>
+        차량 {{ vehicle.width }} × {{ vehicle.height }} mm · 감지 거리
+        {{ vehicle.detectionDistance }} mm
+      </span>
+    </div>
+    <p
+      v-if="props.exceptions"
+      class="text-caption mt-1"
+      role="status"
+    >
+      선점 제외 표시 {{ editor.exceptionNodes.length }}개 · 현재 지도에서 계산한 결과만 표시합니다.
+      FMD에는 제외 표시가 저장되지 않습니다.
+    </p>
     <div class="review-toolbar d-flex align-center flex-wrap ga-2 my-3">
       <v-btn
         size="small"
@@ -179,6 +294,17 @@ watch([type, () => editor.projectToken, () => editor.sourceName], async ([format
         />
       </FormField>
     </div>
+    <BlockSettings
+      v-if="type && review && !props.exceptions"
+      :key="record"
+      :format="type"
+      :row="selected"
+      :name="fileName"
+      :project="version ? editor.projectToken : undefined"
+      :version="version"
+      :model-value="content"
+      @update:model-value="updateReview"
+    />
     <p
       v-if="error"
       class="text-error"

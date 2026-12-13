@@ -9,7 +9,8 @@ import { confirmDelete, userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, reactive, watch } from 'vue'
-import { emptyAreas, validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
+import { areaFields as definitions, patchAreaRow, commitAreas } from '../model/areaEditing.ts'
+import { emptyAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 
 const editor = useEditor()
@@ -31,25 +32,6 @@ const titles = {
   offsets: 'Bay Offset',
   limits: 'Port Limit',
 }
-const definitions: Record<keyof AreaData, Record<string, string>> = {
-  bays: { name: 'Bay 이름', zone: 'Zone 이름' },
-  groups: {
-    name: '그룹 이름',
-    zone: 'Zone 이름',
-    loadLimit: 'Load 차량 제한 수',
-    unloadLimit: 'Unload 차량 제한 수',
-    agvType: 'AGV Type 영부터 아홉',
-    bays: 'Bay 번호 목록 쉼표 구분',
-  },
-  zones: { name: 'Zone 이름', groups: 'Bay Group 번호 목록 쉼표 구분' },
-  offsets: {
-    name: 'Offset 이름',
-    realId: '기준 Real ID',
-    offset: 'Offset 거리 mm',
-    groups: 'Bay Group 번호 목록 쉼표 구분',
-  },
-  limits: { name: '제한 이름', loadLimit: 'Load 차량 제한 수', unloadLimit: 'Unload 차량 제한 수' },
-}
 const columns = computed(() => definitions[category.value])
 const rows = computed(() => data.value[category.value] as unknown as Record<string, unknown>[])
 
@@ -67,7 +49,6 @@ const reset = () => {
 const applyRow = () => {
   const row = rows.value[selected.value]
   if (!row) return
-  const oldName = String(row.name)
   const patch: Record<string, unknown> = {}
   for (const key of Object.keys(columns.value)) {
     if (key === 'name' || key === 'zone') patch[key] = fields[key].trim()
@@ -77,11 +58,7 @@ const applyRow = () => {
         : []
     else patch[key] = Number(fields[key])
   }
-  Object.assign(row, patch)
-  if (category.value === 'zones' && oldName !== row.name) {
-    for (const bay of data.value.bays) if (bay.zone === oldName) bay.zone = String(row.name)
-    for (const group of data.value.groups) if (group.zone === oldName) group.zone = String(row.name)
-  }
+  patchAreaRow(data.value, category.value, row, patch)
 }
 
 /** 이름과 참조를 검증한 전체 설정을 지도와 함께 하나의 실행 취소 단위로 반영하는 적용 */
@@ -90,36 +67,7 @@ const apply = () => {
     if (source !== editor.document)
       throw new Error('지도가 변경되었습니다. 설정창을 다시 열어 주세요.')
     applyRow()
-    const checked = validateAreas(data.value, true)
-    const previousBayCount = editor.document.areas?.bays.length ?? 0
-    const previousLimitCount = editor.document.areas?.limits.length ?? 0
-    const bayRefs = new Map(
-      bayReferences.map((old, index) => [old, index + 1] as const).filter(([old]) => old > 0),
-    )
-    const limitRefs = new Map(
-      limitReferences.map((old, index) => [old, index + 1] as const).filter(([old]) => old > 0),
-    )
-    const changed = editor.commit((map) => {
-      map.areas = checked
-      for (const edge of map.edges)
-        if (edge.bays)
-          edge.bays = edge.bays.flatMap((id) =>
-            bayRefs.has(id) ? [bayRefs.get(id)!] : id > previousBayCount ? [id] : [],
-          )
-      for (const port of map.ports) {
-        if (port.bays)
-          port.bays = port.bays.flatMap((id) =>
-            bayRefs.has(id) ? [bayRefs.get(id)!] : id > previousBayCount ? [id] : [],
-          )
-        if (port.settings?.limit_ports_idx !== undefined)
-          port.settings.limit_ports_idx =
-            limitRefs.get(Number(port.settings.limit_ports_idx)) ??
-            (Number(port.settings.limit_ports_idx) > previousLimitCount ||
-            Number(port.settings.limit_ports_idx) < 1
-              ? port.settings.limit_ports_idx
-              : 0)
-      }
-    })
+    const { changed, checked } = commitAreas(editor, data.value, bayReferences, limitReferences)
     source = editor.document
     bayReferences = checked.bays.map((_, index) => index + 1)
     limitReferences = checked.limits.map((_, index) => index + 1)

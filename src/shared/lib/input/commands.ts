@@ -209,7 +209,10 @@ export const executeAppCommand = async (id: string, args: Record<string, unknown
   const previous = currentCommands()
   const command = previous.find((item) => item.id === id)
   if (!command)
-    throw commandRejected('현재 화면에서 사용할 수 없는 기능입니다. 기능 목록을 다시 조회하세요.')
+    throw Object.assign(
+      commandRejected('현재 화면에서 사용할 수 없는 기능입니다. 기능 목록을 다시 조회하세요.'),
+      { missingCommand: true },
+    )
   let result: unknown
   try {
     if (command.available === false)

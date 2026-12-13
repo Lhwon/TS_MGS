@@ -6,6 +6,8 @@
  */
 
 import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import type { ProjectIni } from '@/shared/desktop/bridge.d.ts'
+import { parseSettings, gridParameters, encodeSettings } from './projectIni.ts'
 import { mgsTheme, type PortDisplayType } from '@/entities/map/model/view.ts'
 import { emptyAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import type { CurveOptions } from '@/entities/map/model/curve.ts'
@@ -27,6 +29,19 @@ export const useMapWorkspace = (
 ) => {
   const tool = ref<Tool>('select')
   const renderPaused = ref(false)
+  // 동일 지도에서 설정 창과 격자 생성 및 AES 검사가 공유하는 프로젝트 자료
+  const emptyGrid = { rows: 3, columns: 3, spacingX: 1000, spacingY: 1000, x: 0, y: 0 }
+  const gridOptions = reactive({ ...emptyGrid })
+  const projectSettings = reactive<Record<ProjectIni, string>>({ agv: '', grid: '', draw: '' })
+  const vehicleIni = computed(() => projectSettings.agv)
+
+  /** 설정 파일 전체를 검증한 다음 해당 도구의 기본값만 변경 */
+  const applyProjectSettings = (kind: ProjectIni, content: string) => {
+    const fields = parseSettings(kind, content)
+    const normalized = encodeSettings(kind, fields)
+    if (kind === 'grid') Object.assign(gridOptions, gridParameters(fields))
+    projectSettings[kind] = normalized
+  }
   const curveOptions = reactive<CurveOptions>({
     force: false,
     autoSelect: false,
@@ -45,6 +60,7 @@ export const useMapWorkspace = (
     checkOverlap: false,
     autoPrevious: true,
     autoConnectDelete: false,
+    forceDeleteCurveStart: false,
     autoReverseOrthogonal: false,
   })
 
@@ -53,6 +69,13 @@ export const useMapWorkspace = (
   const viewTurns = ref(0)
   const showCrosshair = ref(true)
   const vehiclePreviewMode = ref(false)
+  // 저장 전 수동 검사와 지도 패널이 공유하는 일시적인 검토 대상
+  const vehicleInspection = shallowRef<number[]>([])
+  const blockReview = ref<'fmd' | 'blk' | null>(null)
+  const showExceptions = ref(false)
+  // 편집 선택과 독립적인 현재 지도의 선점 제외 검사 결과
+  const exceptionNodes = shallowRef<number[]>([])
+  const boundaryNodes = shallowRef<{ id: number; lines: number }[]>([])
   const pathPlanOpen = ref(false)
   const pathPlanTargets = ref<number[]>([])
   const pathPlanPreview = ref<number[]>([])
@@ -79,7 +102,12 @@ export const useMapWorkspace = (
 
   const colorMode = ref<'light' | 'dark'>(readColorMode())
 
-  const theme = computed(() => mgsTheme(themeSource.value, colorMode.value))
+  const theme = computed(() =>
+    mgsTheme(
+      [themeSource.value, projectSettings.draw, projectSettings.grid].join('\n'),
+      colorMode.value,
+    ),
+  )
 
   /**
    * 화면과 지도에 공통 적용할 밝기 모드를 전환하는 테마 변경
@@ -126,6 +154,8 @@ export const useMapWorkspace = (
     { flush: 'sync' },
   )
   const bayFilter = ref<number[]>([])
+  // F2로 고정한 표시 범위는 저장 대상 및 Bay 설정과 별도 관리
+  const focusBounds = shallowRef<{ x: number; y: number; width: number; height: number }>()
   const availableBays = computed(() =>
     [
       ...new Set([
@@ -135,7 +165,7 @@ export const useMapWorkspace = (
       ]),
     ].sort((a, b) => a - b),
   )
-  const visibleDocument = computed(() => {
+  const bayDocument = computed(() => {
     if (!bayFilter.value.length) return document.value
     const selected = new Set(bayFilter.value)
     const edges = document.value.edges.filter((edge) => edge.bays?.some((bay) => selected.has(bay)))
@@ -151,9 +181,32 @@ export const useMapWorkspace = (
     }
   })
 
+  // 지도 표시에 사용한 범위와 마우스 선택 범위 동기화
+  const visibleDocument = computed(() => {
+    const map = bayDocument.value
+    const bounds = focusBounds.value
+    if (!bounds) return map
+    const inside = ({ x, y }: { x: number; y: number }) =>
+      Math.abs(x - bounds.x) <= bounds.width && Math.abs(y - bounds.y) <= bounds.height
+    const nodes = map.nodes.filter(inside)
+    const ids = new Set(nodes.map((node) => node.id))
+    return {
+      ...map,
+      nodes,
+      edges: map.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)),
+      ports: map.ports.filter(inside),
+      portGroups: map.portGroups?.filter(inside),
+    }
+  })
+
   /** 기존 표시 기본값을 유지하고 문서에 종속된 도구와 작업 대상만 초기화 */
   const resetWorkspace = () => {
+    // 다른 지도를 열었을 때 이전 문서의 강제 삭제 허용 상태 해제
+    drawingOptions.forceDeleteCurveStart = false
+    Object.assign(projectSettings, { agv: '', grid: '', draw: '' })
+    Object.assign(gridOptions, emptyGrid)
     bayFilter.value = []
+    focusBounds.value = undefined
     renderPaused.value = false
     operationsOpen.value = false
     areaEditorOpen.value = false
@@ -164,6 +217,11 @@ export const useMapWorkspace = (
     nodeEditorOpen.value = false
     portMode.value = false
     vehiclePreviewMode.value = false
+    vehicleInspection.value = []
+    blockReview.value = null
+    showExceptions.value = false
+    exceptionNodes.value = []
+    boundaryNodes.value = []
     pathPlanOpen.value = false
     pathPlanTargets.value = []
     pathPlanPreview.value = []
@@ -178,11 +236,20 @@ export const useMapWorkspace = (
       curveOptions,
       curveSettingsOpen,
       drawingOptions,
+      gridOptions,
+      vehicleIni,
+      projectSettings,
+      applyProjectSettings,
       portMode,
       portDisplayType,
       viewTurns,
       showCrosshair,
       vehiclePreviewMode,
+      vehicleInspection,
+      blockReview,
+      showExceptions,
+      exceptionNodes,
+      boundaryNodes,
       pathPlanOpen,
       pathPlanTargets,
       pathPlanPreview,
@@ -203,6 +270,7 @@ export const useMapWorkspace = (
       bayFilter,
       availableBays,
       visibleDocument,
+      focusBounds,
     },
     resetWorkspace,
   }

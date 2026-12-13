@@ -161,7 +161,7 @@ export const viewStep = (distance: number, pixels: number, spacing = 70): number
  * @returns 누락 항목의 기본값을 포함하는 지도 표시 테마
  */
 export const mgsTheme = (content = '', mode?: 'light' | 'dark') => {
-  const sections: Record<string, Record<string, number>> = {}
+  const sections: Record<string, Record<string, number>> = Object.create(null)
   let current = ''
   for (const raw of content.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const line = raw.trim()
@@ -188,7 +188,56 @@ export const mgsTheme = (content = '', mode?: 'light' | 'dark') => {
    * @returns 검증과 기본값 적용을 완료한 색상 값
    */
   const color = (key: string, fallback: number) => legacyColor(Math.trunc(values[key] ?? fallback))
+  const draw = sections.draw
+  const grid = sections.grid
+  // 주행 유형 번호와 원본 Draw 설정의 좌우 구분 유지
+  const strokes = new Map<number, { color: number; width: number; dash: number[] }>()
+  const patterns = [[], [2, 2], [4, 4, 2, 2], [4, 4, 2, 2, 2, 2], [2, 2, 1, 1, 1, 1]]
+  if (draw)
+    for (const [i, key] of [
+      'diagonal_left',
+      'diagonal_right',
+      'orthogonal_left',
+      'orthogonal_right',
+      'orthogonal_left',
+      'orthogonal_right',
+    ].entries()) {
+      if (draw[key + '_color'] === undefined) continue
+      strokes.set(i + 4, {
+        color: legacyColor(draw[key + '_color']),
+        width: Math.max(1, Math.min(100, draw[key + '_width'] ?? 2)) * 10,
+        dash: patterns[draw[key + '_linestyle']] ?? [],
+      })
+    }
+  /** 원본 노드 번호와 속성 표기의 개별 글꼴 및 오프셋 변환 */
+  const fontStyle = (prefix: string) =>
+    draw?.[prefix + 'size']
+      ? {
+          size: Math.min(200, Math.max(1, draw[prefix + 'size'])) * 10,
+          color: legacyColor(draw[prefix + 'color'] ?? 0),
+          background: legacyColor(draw[prefix + 'background'] ?? 65535),
+          x: (draw[prefix + 'x_offset'] ?? 0) * 10,
+          y: (draw[prefix + 'y_offset'] ?? 0) * 10,
+        }
+      : undefined
   return {
+    strokes,
+    idStyle: fontStyle('id_font_'),
+    settingStyle: fontStyle('setting_font_'),
+    projectGrid:
+      grid?.draw_grid_width > 0 &&
+      grid.draw_grid_height > 0 &&
+      grid.draw_grid_row > 0 &&
+      grid.draw_grid_col > 0
+        ? {
+            x: grid.start_x ?? 0,
+            y: grid.start_y ?? 0,
+            width: grid.draw_grid_width,
+            height: grid.draw_grid_height,
+            rows: Math.min(15000, grid.draw_grid_row),
+            columns: Math.min(15000, grid.draw_grid_col),
+          }
+        : undefined,
     name,
     dark,
     pathWidth: Math.max(1, Math.min(100, values.path_width ?? values.path_pen_width ?? 3)) * 10,

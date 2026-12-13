@@ -84,6 +84,7 @@ export const createMapLabels = (
     for (const node of map.nodes) {
       const text = nodeLabel(node, layers)
       if (!text) continue
+      const style = mgs2d && layers.fontStyle ? theme.idStyle : undefined
       labels.push({
         text: [
           text,
@@ -94,18 +95,21 @@ export const createMapLabels = (
             ? [`View : ${node.safetyViewDistance.toLocaleString('en-US')}`]
             : []),
         ].join('\n'),
-        x: node.x + (mgs2d ? 250 * symbolScale : 0),
-        y: node.y - (mgs2d ? 100 : 75) * symbolScale,
+        x: node.x + (style?.x ?? (mgs2d ? 250 : 0)) * symbolScale,
+        y: node.y + (style?.y ?? (mgs2d ? -100 : -75)) * symbolScale,
         size:
-          (layers.fontStyle ? theme.nodeFontSize : node.virtual || node.curve ? 70 : 100) *
-          symbolScale,
+          (layers.fontStyle
+            ? (style?.size ?? theme.nodeFontSize)
+            : node.virtual || node.curve
+              ? 70
+              : 100) * symbolScale,
         color:
           node.safetyDistance || node.safetyViewDistance
             ? 0xff0000
             : !layers.fontStyle && (node.virtual || node.curve)
               ? theme.virtual
-              : theme.font,
-        background: theme.fontBackground,
+              : (style?.color ?? theme.font),
+        background: style?.background ?? theme.fontBackground,
         rotation: 0,
         align: 'center',
       })
@@ -198,11 +202,11 @@ export const createMapLabels = (
       if (text)
         labels.push({
           text,
-          x: (from.x + to.x) / 2,
-          y: (from.y + to.y) / 2,
-          size: 80,
-          color: theme.font,
-          background: theme.fontBackground,
+          x: (from.x + to.x) / 2 + (theme.settingStyle?.x ?? 0),
+          y: (from.y + to.y) / 2 + (theme.settingStyle?.y ?? 0),
+          size: theme.settingStyle?.size ?? 80,
+          color: theme.settingStyle?.color ?? theme.font,
+          background: theme.settingStyle?.background ?? theme.fontBackground,
           rotation: 0,
           align: 'center',
         })

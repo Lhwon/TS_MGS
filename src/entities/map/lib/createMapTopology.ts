@@ -88,9 +88,9 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   borders.count = map.nodes.length
   borders.name = 'node-borders'
   const byId = new Map(map.nodes.map((node) => [node.id, node]))
-  // 유효한 연결당 두 삼각형만 기록하고 제외된 연결의 여분은 표시 범위에서 제거
-  const positions = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
-  const colors = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
+  // 일반 경로는 기존 크기로 할당하고 실제 점선 구간이 추가될 때에만 확장
+  let positions = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
+  let colors = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
   let segmentVertex = 0
   const arrowPositions: number[] = []
   const arrowColors: number[] = []
@@ -104,11 +104,27 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
    * @param y2 선분 끝점의 세로 좌표
    * @param color 렌더링에 사용할 부품 또는 정점 색상
    */
-  const addSegment = (x1: number, y1: number, x2: number, y2: number, color: THREE.Color) => {
+  const addSegment = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    color: THREE.Color,
+    width = pathWidth,
+  ) => {
     const length = Math.hypot(x2 - x1, y2 - y1)
     if (!length) return
-    const dx = ((-(y2 - y1) / length) * pathWidth) / 2
-    const dy = (((x2 - x1) / length) * pathWidth) / 2
+    if (segmentVertex + 6 > positions.count) {
+      const size = positions.array.length * 2
+      const points = new Float32Array(size)
+      const shades = new Float32Array(size)
+      points.set(positions.array)
+      shades.set(colors.array)
+      positions = new THREE.BufferAttribute(points, 3)
+      colors = new THREE.BufferAttribute(shades, 3)
+    }
+    const dx = ((-(y2 - y1) / length) * width) / 2
+    const dy = (((x2 - x1) / length) * width) / 2
     positions.setXYZ(segmentVertex, x1 + dx, y1 + dy, 0)
     positions.setXYZ(segmentVertex + 1, x1 - dx, y1 - dy, 0)
     positions.setXYZ(segmentVertex + 2, x2 + dx, y2 + dy, 0)
@@ -182,13 +198,31 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     const b = byId.get(edge.to)
     if (!a || !b) continue
     const both = edge.direction === 1
-    const color = new THREE.Color(both ? theme.bothWays : theme.oneWay)
-    addSegment(a.x, a.y, b.x, b.y, color)
+    const style = mgs2d ? theme.strokes.get(edge.drivingType ?? 1) : undefined
+    const color = new THREE.Color(style?.color ?? (both ? theme.bothWays : theme.oneWay))
     const dx = b.x - a.x
     const dy = b.y - a.y
     const length = Math.hypot(dx, dy)
     if (!length) continue
     const angle = Math.atan2(dy, dx)
+    if (style?.dash.length) {
+      const width = style.width * symbolScale
+      // 비정상적으로 긴 경로의 점선이 화면 버퍼를 과도하게 늘리지 않도록 간격 제한
+      const unit = Math.max(width, length / 128, (length * map.edges.length) / 300000)
+      for (let offset = 0, i = 0; offset < length; i++) {
+        const next = Math.min(length, offset + style.dash[i % style.dash.length] * unit)
+        if (i % 2 === 0)
+          addSegment(
+            a.x + (dx * offset) / length,
+            a.y + (dy * offset) / length,
+            a.x + (dx * next) / length,
+            a.y + (dy * next) / length,
+            color,
+            width,
+          )
+        offset = next
+      }
+    } else addSegment(a.x, a.y, b.x, b.y, color, style ? style.width * symbolScale : pathWidth)
     /** 기존 MGS와 동일하게 연결 노드 반대쪽을 향하는 노드 중심 표식을 두 화면에 적용 */
     if (theme.arrowSize > 0 && !a.curve) {
       const side =

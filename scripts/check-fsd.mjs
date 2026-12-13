@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-fsd.mjs
-  ● 설명: 프로젝트 레이어 방향과 순환 참조를 확인하는 의존성 검사
-  ● 작성자: 이희원
-  ● 작성일자: 2026-10-20
+ * 파일명: check-fsd.mjs
+ * 설명: 프로젝트 레이어 방향과 순환 참조를 확인하는 의존성 검사
+ * 작성자: 이희원
+ * 작성일자: 2026-10-20
  */
 import { access, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -24,11 +24,11 @@ const normalize = (value) => value.split(path.sep).join('/')
  * @returns 의존성 규칙 위반 사유 또는 위반이 없는 경우의 빈 결과
  */
 const boundaryError = (from, to) => {
-  const source = from.split('/'),
-    target = to.split('/')
+  const source = from.split('/')
+  const target = to.split('/')
   if (source.length === 1) return null // 애플리케이션 진입점과 환경 타입 선언의 경계 검사 제외
-  const sourceLayer = layers.indexOf(source[0]),
-    targetLayer = layers.indexOf(target[0])
+  const sourceLayer = layers.indexOf(source[0])
+  const targetLayer = layers.indexOf(target[0])
   if (sourceLayer < 0 || targetLayer < 0) return '정의되지 않은 레이어'
   const sameLayer = sourceLayer === targetLayer
   const sameSlice = sameLayer && (['app', 'shared'].includes(source[0]) || source[1] === target[1])

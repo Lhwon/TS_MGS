@@ -1,8 +1,8 @@
 /**
-  ● 파일명: playwright.cjs
-  ● 설명: 로컬 테스트와 실행 환경에서 공통으로 사용하는 Playwright 로딩
-  ● 작성자: 이희원
-  ● 작성일자: 2026-12-03
+ * 파일명: playwright.cjs
+ * 설명: 로컬 테스트와 실행 환경에서 공통으로 사용하는 Playwright 로딩
+ * 작성자: 이희원
+ * 작성일자: 2026-12-03
  */
 const { homedir } = require('node:os')
 const path = require('node:path')

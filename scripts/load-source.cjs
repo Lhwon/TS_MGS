@@ -1,3 +1,9 @@
+/**
+ * 파일명: load-source.cjs
+ * 설명: 검증용 소스 모듈 로딩
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')

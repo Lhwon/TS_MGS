@@ -10,3 +10,12 @@
 ## 코드 탐색
 
 - 저장소 루트에 `.codegraph/`가 있으면 코드 구조와 호출 관계는 파일 검색에 앞서 `codegraph_explore` 또는 `codegraph explore`로 확인한다.
+
+## 편집 및 검증 기준
+
+- 기존 작성자와 날짜를 유지하고 누락 시 Git 도입 이력 확인. 신규 작성자는 이희원, 날짜는 실제 작성일 기준 YYYY-MM-DD 표기
+- FSD 계층 방향과 명시적 파일 경로 유지. 새 index.ts 생성 금지. 실행 요소와 타입을 함께 가져올 때 인라인 type 사용
+- Vue는 import, 타입, props 및 emit과 model, Store 및 Composable, 상태, computed, 함수, expose, watch, 생명주기 순서를 기본으로 구성. 즉시 실행 의존성 우선 확인
+- 문서 변경은 기존 편집 트랜잭션과 이력 사용. 리본·단축키·AI 명령의 실행 조건과 결과 일치 검증
+- 공통 검사는 npm run format:check, npm run lint, npm run build 실행. 영향 범위별 추가 회귀 검사는 README 참고
+- 설치본과 현장 자료를 보호하고 테스트 전용 작업 폴더에서 검증. 실제 추론과 고정 응답, 설치 파일 생성과 설치 실행 결과 구분

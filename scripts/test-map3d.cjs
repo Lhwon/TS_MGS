@@ -25,7 +25,7 @@ const load = (filename) => {
 }
 const contract = load('packages/map3d/index.ts')
 const library = contract.parseEquipmentLibrary(
-  fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'),
+  fs.readFileSync('public/models/default-equipment/default-equipment.json', 'utf8'),
 )
 assert.equal(library.assets.length, 23)
 /** 표면 보강 전후 형상과 원본 텍스처 보존 및 반복 변환 무변경 검증 */

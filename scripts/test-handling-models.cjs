@@ -9,7 +9,9 @@ const fs = require('node:fs')
 const THREE = require('three')
 const { loadSource } = require('./load-source.cjs')
 const { decodeEmbeddedGlb } = loadSource('packages/map3d/index.ts')
-const catalog = JSON.parse(fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'))
+const catalog = JSON.parse(
+  fs.readFileSync('public/models/default-equipment/default-equipment.json', 'utf8'),
+)
 /** 생성 모델의 실제 바이너리와 형상 및 재질 계약 조회 */
 const model = (id) => {
   const asset = catalog.assets.find((item) => item.id === `builtin-${id}`)

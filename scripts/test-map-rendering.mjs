@@ -706,7 +706,10 @@ try {
   let glbBounds
   if (!directionsOnly) {
     const catalog = JSON.parse(
-      await fs.readFile(path.join(root, 'src/entities/facility/default-equipment.json'), 'utf8'),
+      await fs.readFile(
+        path.join(root, 'public/models/default-equipment/default-equipment.json'),
+        'utf8',
+      ),
     )
     const glbAsset = catalog.assets.find((asset) => asset.glb)
     assert.ok(glbAsset)

@@ -8,7 +8,9 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { loadSource } = require('./load-source.cjs')
 const contract = loadSource('packages/map3d/index.ts')
-const catalog = JSON.parse(fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'))
+const catalog = JSON.parse(
+  fs.readFileSync('public/models/default-equipment/default-equipment.json', 'utf8'),
+)
 const document = contract.emptyFacilityDocument()
 const other = catalog.assets.find((asset) => asset.id === 'builtin-storage-rack')
 document.assets = [

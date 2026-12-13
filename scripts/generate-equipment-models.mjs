@@ -311,20 +311,17 @@ const library = {
   coordinates: 'mgs-xy-z-up',
   assets,
 }
-for (const file of [
-  'src/entities/facility/default-equipment.json',
-  `${output}/default-equipment.json`,
-]) {
-  const partial = cargoOnly || handlingOnly || rackOnly
-  const target = partial ? JSON.parse(await fs.readFile(file, 'utf8')) : library
-  if (partial) {
-    const replacements = new Map(assets.map((asset) => [asset.id, asset]))
-    target.assets = target.assets.map((asset) => replacements.get(asset.id) ?? asset)
-    for (const asset of assets)
-      if (!target.assets.some((item) => item.id === asset.id)) target.assets.push(asset)
-  }
-  await fs.writeFile(file, JSON.stringify(target))
+// 앱에서 사용하는 공개 설비 목록에 전체 또는 변경 모델 반영
+const file = `${output}/default-equipment.json`
+const partial = cargoOnly || handlingOnly || rackOnly
+const target = partial ? JSON.parse(await fs.readFile(file, 'utf8')) : library
+if (partial) {
+  const replacements = new Map(assets.map((asset) => [asset.id, asset]))
+  target.assets = target.assets.map((asset) => replacements.get(asset.id) ?? asset)
+  for (const asset of assets)
+    if (!target.assets.some((item) => item.id === asset.id)) target.assets.push(asset)
 }
+await fs.writeFile(file, JSON.stringify(target))
 console.log(`Generated ${assets.length} static GLB models`)
 if (!handlingOnly && !rackOnly)
   await fs.writeFile(

@@ -5,7 +5,8 @@
  * 작성일자: 2026-11-19
  */
 export type RouteSettingKey = [type: number, previous: number, current: number, next: number]
-type ScheduleGroups = Map<number, string[][]>[]
+export const scheduleTypes = ['Load Right', 'Unload Opposite', 'Wait', 'Rotate']
+export type ScheduleGroups = Map<number, string[][]>[]
 const scheduleGroupCount = 4
 
 /** 원본 파일의 BOM과 줄 끝을 분리해 행 단위로 읽는 처리 */
@@ -98,6 +99,11 @@ export const patchScheduleGroup = (
   const parsed = commands.map((command) => parseCommand(command.join('\t')))
   if (parsed.length) group.set(uid, parsed)
   else group.delete(uid)
+  return writeScheduleGroups(groups)
+}
+
+/** 전체 포트 그룹의 명령 개수와 필드 계약을 재검증한 원본 자료 반환 */
+export const writeScheduleGroups = (groups: ScheduleGroups) => {
   const rows = groups.flatMap((entries) => [
     String(entries.size),
     ...[...entries].flatMap(([portUid, items]) => [
@@ -105,5 +111,7 @@ export const patchScheduleGroup = (
       ...items.map((item) => item.join('\t')),
     ]),
   ])
-  return `${rows.join('\t\r\n')}\t\r\n`
+  const text = `${rows.join('\t\r\n')}\t\r\n`
+  readScheduleGroups(text)
+  return text
 }

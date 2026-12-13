@@ -7,6 +7,7 @@
  */
 -->
 <script setup lang="ts">
+import ScheduleCommands from './ScheduleCommands.vue'
 import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
@@ -14,6 +15,7 @@ import { computed, ref, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
   nativeInteger,
+  scheduleTypes,
   patchRouteSetting,
   patchScheduleGroup,
   readRouteSetting,
@@ -31,7 +33,6 @@ const previous = ref<number>()
 const next = ref<number>()
 const routeType = ref(1)
 const section = ref(0)
-const commandIndex = ref(0)
 const routeValues = ref<string[]>([])
 const commands = ref<string[][]>([])
 const mode = computed(() => (target.value && 'portId' in target.value ? 'schedule' : 'route'))
@@ -57,19 +58,7 @@ const routeTypes = [
   { title: 'ODS', value: 3 },
   { title: '예비 설정', value: 99 },
 ]
-const scheduleTypes = ['Load Right', 'Unload Opposite', 'Wait', 'Rotate']
-const commandLabels = [
-  '명령 ID',
-  '명령 종류 코드',
-  '각도',
-  '노드 UID',
-  '노드 Real ID',
-  '거리 mm',
-  '높이 인덱스',
-  '캐리어 장착',
-  '역진입 확인',
-  '출발 메시지 전송',
-]
+
 /** 양방향 경로의 반대 방향을 포함해 연결 경로 후보 UID를 구하는 처리 */
 const neighborOptions = (incoming: boolean) => {
   const id = node.value?.id
@@ -101,13 +90,6 @@ const routeLabels = computed(() => {
     (_, index) => `${routeType.value === 3 ? 'ODS' : '예비 설정'} ${index + 1}`,
   )
 })
-const selectedCommand = computed(() => commands.value[commandIndex.value])
-const commandOptions = computed(() =>
-  commands.value.map((row, index) => ({
-    title: `${index + 1} · ID ${row[0]} · 종류 ${row[1]}`,
-    value: index,
-  })),
-)
 
 /** 기존 원본 부가 파일을 불러와 다른 대상의 설정을 편집 세션에 보존 */
 const importFile = async (event: Event) => {
@@ -132,29 +114,7 @@ const importFile = async (event: Event) => {
 const createFile = () => {
   contents.value[mode.value] = mode.value === 'route' ? '' : '0\t\r\n'.repeat(4)
 }
-/** 선택 그룹의 다음 명령 ID로 편집 가능한 원본 명령 행 생성 */
-const addCommand = () => {
-  const id = Math.max(0, ...commands.value.map((row) => Number(row[0]))) + 1
-  commands.value.push([String(id), '0', '0', '-1', '-1', '0', '0', '0', '0', '0', '0'])
-  commandIndex.value = commands.value.length - 1
-}
-/** 선택한 명령을 제거하고 앞선 명령을 선택 */
-const removeCommand = () => {
-  commands.value.splice(commandIndex.value, 1)
-  commandIndex.value = Math.max(0, commandIndex.value - 1)
-}
-/** 기존 상위 메시지를 기능 식별자와 메시지 식별자 및 응답 여부로 편집 */
-const setMessages = (value: string) => {
-  const command = selectedCommand.value
-  if (!command) return
-  const messages = value.split(/\r?\n/).filter((row) => row.trim())
-  command.splice(
-    10,
-    command.length,
-    String(messages.length),
-    ...messages.flatMap((row) => row.split('\t')),
-  )
-}
+
 /** 현재 작업의 대상만 갱신한 원본 부가 파일 사본을 저장 */
 const save = (remove = false) => {
   if (content.value === undefined || editor.readOnly) return
@@ -180,7 +140,9 @@ const save = (remove = false) => {
         commands.value,
       )
     }
-    downloadJson(contents.value[mode.value]!, fileName.value)
+    const result = contents.value[mode.value]
+    if (result === undefined) return
+    downloadJson(result, fileName.value)
     editor.message = `${fileName.value} 내보내기 완료`
     error.value = ''
   } catch (cause) {
@@ -213,7 +175,6 @@ watch([routeKey, content, port, section], () => {
         port.value?.uid === undefined
           ? []
           : (readScheduleGroups(content.value)[section.value]?.get(port.value.uid) ?? [])
-      commandIndex.value = 0
     }
   } catch (cause) {
     error.value = userMessage(
@@ -339,69 +300,10 @@ watch([routeKey, content, port, section], () => {
             hide-details
           />
         </FormField>
-        <div class="d-flex flex-wrap align-center ga-2">
-          <FormField
-            label="명령 순서"
-            v-slot="{ id: fieldId }"
-          >
-            <v-select
-              :id="fieldId"
-              v-model="commandIndex"
-              :items="commandOptions"
-              hide-details
-            />
-          </FormField>
-          <v-btn
-            :disabled="editor.readOnly || content === undefined"
-            @click="addCommand"
-          >
-            명령 추가
-          </v-btn>
-          <v-btn
-            :disabled="editor.readOnly || !selectedCommand"
-            @click="removeCommand"
-          >
-            명령 삭제
-          </v-btn>
-        </div>
-        <template v-if="selectedCommand">
-          <div class="context-data-fields">
-            <FormField
-              v-for="(label, index) in commandLabels"
-              :key="label"
-              :label="label"
-              v-slot="{ id: fieldId }"
-            >
-              <v-text-field
-                :id="fieldId"
-                v-model="selectedCommand[index]"
-                type="number"
-                :readonly="editor.readOnly"
-                hide-details
-              />
-            </FormField>
-          </div>
-          <FormField
-            label="상위 메시지"
-            v-slot="{ id: fieldId }"
-          >
-            <v-textarea
-              :id="fieldId"
-              :model-value="
-                Array.from({ length: Number(selectedCommand[10]) }, (_, index) =>
-                  selectedCommand!.slice(11 + index * 3, 14 + index * 3).join('\t'),
-                ).join('\n')
-              "
-              variant="outlined"
-              density="compact"
-              hint="한 줄에 기능 ID, 메시지 ID, 응답 여부를 탭으로 구분"
-              persistent-hint
-              :readonly="editor.readOnly"
-              rows="2"
-              @change="setMessages($event.target.value)"
-            />
-          </FormField>
-        </template>
+        <ScheduleCommands
+          v-model="commands"
+          :disabled="editor.readOnly || content === undefined"
+        />
       </template>
       <p
         v-if="error"

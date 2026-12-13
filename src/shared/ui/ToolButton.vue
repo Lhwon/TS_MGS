@@ -18,7 +18,6 @@ defineProps<{ label: string; icon: string; active?: boolean }>()
         v-bind="{ ...props, ...$attrs }"
         class="studio-icon"
         :aria-label="label"
-        :title="label"
         :aria-pressed="active"
         :icon="icon"
         :variant="active ? 'tonal' : 'text'"

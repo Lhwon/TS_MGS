@@ -1,44 +1,29 @@
 /**
-  ● 파일명: MapScene.ts
-  ● 설명: 평면 지도 도형과 원본 입력 동작 및 선택 강조를 관리하는 렌더러
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: MapScene.ts
+ * 설명: 평면 지도 도형과 원본 입력 동작 및 선택 강조를 관리하는 렌더러
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
-import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
-import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
+import { createMapLabels } from '@/entities/map/lib/createMapLabels.ts'
 import * as THREE from 'three'
-import type { Layers, PortDisplayType } from '@/entities/map/model/view.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
-import { MIN_MAP_LABEL_PIXELS } from '@/entities/map/lib/createMapLabels.ts'
-import { DEFAULT_LAYERS, mapDraftSymbolScale, mgsTheme, viewStep, PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
-import { mapDrawingBackdrop, mgsFit, layoutCorners, pickMgsNode } from '@/entities/map/model/interaction.ts'
+import {
+  DEFAULT_LAYERS,
+  type Layers,
+  type PortDisplayType,
+  mapDraftSymbolScale,
+  mgsTheme,
+  viewStep,
+  PORT_DISPLAY_STYLES,
+} from '@/entities/map/model/view.ts'
+import { mapDrawingBackdrop, mgsFit, layoutCorners } from '@/entities/map/model/interaction.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
-interface Callbacks {
-  click(id: number | null, x: number, y: number): void
-  context(
-    id: number | null,
-    x: number,
-    y: number,
-    screenX: number,
-    screenY: number,
-    distance: number,
-    unitsPerPixel: number,
-  ): void
-  area(
-    start: {
-      x: number
-      y: number
-    },
-    end: {
-      x: number
-      y: number
-    },
-    adding: boolean,
-  ): void
-  cursor(x: number, y: number): void
-  zoom(value: number): void
-}
+
+import { bindMapInput, type MapEvents } from './mapInput.ts'
+import { toNdc } from './coordinates.ts'
+import { paintOverlay } from './mapOverlay.ts'
+import { releaseTopology } from './mapResources.ts'
 /**
  * 노드와 경로 및 포트를 표시하는 지도 렌더러 생성
  * 화면 좌표 변환과 원본 마우스 조작 및 자원 해제를 캡슐화하는 편집 화면 관리
@@ -47,14 +32,14 @@ interface Callbacks {
  * @param callbacks 선택과 배치 및 좌표 변경을 외부 상태에 전달하는 이벤트 묶음
  * @returns 문서와 시점 및 입력을 제어하고 자원을 해제하는 렌더러 공개 함수 묶음
  */
-export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
+export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   const viewportHost = host
   const events = callbacks
-  let renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
-  let scene = new THREE.Scene()
-  let camera = new THREE.OrthographicCamera(-5000, 5000, 4000, -4000, 0.1, 100000)
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+  const scene = new THREE.Scene()
+  const camera = new THREE.OrthographicCamera(-5000, 5000, 4000, -4000, 0.1, 100000)
   let grid: THREE.LineSegments
-  let topologyGroup = new THREE.Group()
+  const topologyGroup = new THREE.Group()
   let nodeMesh: THREE.InstancedMesh | null = null
   let nodeBorders: THREE.InstancedMesh | null = null
   let updateTopologyNodeSize: ((pixelsPerUnit: number) => void) | undefined
@@ -62,7 +47,6 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   let basePortColors: Float32Array | undefined
   let portDisplayType: PortDisplayType = ''
   let viewTurns = 0
-  let showCrosshair = true
   let selectedPortId: string | null = null
   const portOutline = new THREE.LineLoop(
     new THREE.BufferGeometry().setAttribute(
@@ -71,7 +55,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     ),
     new THREE.LineBasicMaterial({ color: 0xff9900, depthTest: false, depthWrite: false }),
   )
-  let highlightMesh = new THREE.Mesh(
+  const highlightMesh = new THREE.Mesh(
     new THREE.RingGeometry(120, 150, 32),
     new THREE.MeshBasicMaterial({
       color: 0xff0000,
@@ -185,15 +169,27 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   let drawingVisible = true
   let activeDrawing: ReturnType<typeof mapDrawingBackdrop>
   let disposed = false
+  let pendingImage: HTMLImageElement | undefined
+
+  /** 교체한 도면의 비동기 콜백과 기존 GPU 텍스처 해제 */
+  const releaseDrawing = () => {
+    if (pendingImage) {
+      pendingImage.onload = null
+      pendingImage.onerror = null
+      pendingImage = undefined
+    }
+    drawingPlane.material.map?.dispose()
+    drawingPlane.material.map = null
+    drawingPlane.visible = false
+    drawingImageKey = ''
+  }
+
   /** 첨부 도면을 동일한 월드 좌표에 표시하는 배경 갱신 */
   const updateDrawing = () => {
     const drawing = mapDrawingBackdrop(mapDocument ?? undefined)
     activeDrawing = drawing
     if (!drawing) {
-      drawingPlane.visible = false
-      drawingImageKey = ''
-      drawingPlane.material.map?.dispose()
-      drawingPlane.material.map = null
+      releaseDrawing()
       return
     }
     drawingPlane.scale.set(drawing.width, drawing.height, 1)
@@ -208,30 +204,43 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     drawingPlane.material.opacity = drawing.opacity
     const imageKey = `${drawing.id}:${mapTheme.dark}:${JSON.stringify(drawing.crop)}`
     if (drawingImageKey === imageKey) {
-      drawingPlane.visible = drawingVisible && !!activeDrawing?.visible && !!drawingPlane.material.map
+      drawingPlane.visible =
+        drawingVisible && !!activeDrawing?.visible && !!drawingPlane.material.map
       return
     }
+    releaseDrawing()
     drawingImageKey = imageKey
-    drawingPlane.visible = false
     const image = new Image()
+    pendingImage = image
+    image.onerror = () => {
+      if (pendingImage !== image) return
+      releaseDrawing()
+      requestRender()
+      viewportHost.dispatchEvent(
+        new CustomEvent('scene-error', {
+          detail: '배경 도면을 읽지 못했습니다. 원본 이미지를 확인하세요.',
+        }),
+      )
+    }
     image.onload = () => {
-      if (disposed || drawingImageKey !== imageKey) return
-      drawingPlane.material.map?.dispose()
+      if (disposed || pendingImage !== image) return
+      pendingImage = undefined
       const clipped = cropLayoutImage(image, drawing)
       let source: HTMLImageElement | HTMLCanvasElement = clipped
       if (mapTheme.dark) {
         const canvas = document.createElement('canvas')
         canvas.width = clipped.width
         canvas.height = clipped.height
-        const context = canvas.getContext('2d')!
+        const context = canvas.getContext('2d')
+        if (!context) return
         context.drawImage(clipped, 0, 0)
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
         const background = new THREE.Color(mapTheme.background).getHex()
         const channels = [background >> 16, (background >> 8) & 255, background & 255]
         for (let i = 0; i < pixels.data.length; i += 4) {
-          const r = pixels.data[i],
-            g = pixels.data[i + 1],
-            b = pixels.data[i + 2]
+          const r = pixels.data[i]
+          const g = pixels.data[i + 1]
+          const b = pixels.data[i + 2]
           if (Math.max(r, g, b) - Math.min(r, g, b) < 35) {
             const ink = 1 - (r + g + b) / (3 * 255)
             for (let c = 0; c < 3; c++)
@@ -258,38 +267,27 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     drawingPlane.visible = visible && !!activeDrawing?.visible && !!drawingPlane.material.map
     requestRender()
   }
-  let labelCanvas = document.createElement('canvas')
+  const labelCanvas = document.createElement('canvas')
   let observer: ResizeObserver
   let mapDocument: MapDocument | null = null
   let mapTheme = mgsTheme()
   let mapLabels: ReturnType<typeof createMapLabels> = []
-  const projected = new THREE.Vector3()
   let selectedId: number | null = null
+  let selectedNodes: MapDocument['nodes'] = []
   let selectedNodeIds: number[] = []
+  let selectedEdgeId: string | undefined
   let visibleLayers: Layers = { ...DEFAULT_LAYERS }
-  let toolMode: 'select' | 'add' | 'connect' = 'select'
   let animationFrame = 0
+  // 화면 맞춤 직후 패널 재배치에 따른 한 프레임 내 크기 변경 추적
+  let fitFrame = 0
+  let pendingFit: boolean | undefined
+
   let renderPaused = false
   let viewportWidth = 1
   let viewportHeight = 1
-  let drag: {
-    pointerId: number
-    button: number
-    pan: boolean
-    anchor: THREE.Vector3
-    startX: number
-    startY: number
-    moved: boolean
-  } | null = null
-  let selectionBox = document.createElement('div')
-  let plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-  let raycaster = new THREE.Raycaster()
-  /**
-   * 렌더러의 사용자 메뉴와 충돌하는 브라우저 기본 메뉴를 억제하는 우클릭 처리
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const contextMenu = (event: Event) => event.preventDefault()
+  const pointer = new THREE.Vector2()
+  const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
+  const raycaster = new THREE.Raycaster()
   /**
    * 그래픽 컨텍스트 중단을 감지하여 작업 저장 안내를 전달하는 렌더링 오류 처리
    *
@@ -307,6 +305,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    * 컨테이너 크기에 맞게 렌더러와 카메라 투영 범위를 갱신하는 화면 크기 반영
    */
   const resizeViewport = () => {
+    if (disposed) return
     const scale = getScale()
     viewportWidth = Math.max(1, viewportHost.clientWidth)
     viewportHeight = Math.max(1, viewportHost.clientHeight)
@@ -315,12 +314,15 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     camera.right = 4000 * aspect
     camera.top = 4000
     camera.bottom = -4000
-    setScale(scale)
+    if (pendingFit !== undefined) applyFit(pendingFit)
+    else setScale(scale)
     const ratio = Math.min(window.devicePixelRatio || 1, 2)
-    renderer.setPixelRatio(ratio)
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio)
     renderer.setSize(viewportWidth, viewportHeight)
-    labelCanvas.width = Math.round(viewportWidth * ratio)
-    labelCanvas.height = Math.round(viewportHeight * ratio)
+    const width = Math.round(viewportWidth * ratio)
+    const height = Math.round(viewportHeight * ratio)
+    if (labelCanvas.width !== width) labelCanvas.width = width
+    if (labelCanvas.height !== height) labelCanvas.height = height
     labelCanvas.style.width = `${viewportWidth}px`
     labelCanvas.style.height = `${viewportHeight}px`
     requestRender()
@@ -338,7 +340,9 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     if (type) {
       const style = PORT_DISPLAY_STYLES[type]
       const matching = new Set(
-        mapDocument.ports.filter((port) => Number(port.settings?.[style.field]) === 1).map((port) => port.id),
+        mapDocument.ports
+          .filter((port) => Number(port.settings?.[style.field]) === 1)
+          .map((port) => port.id),
       )
       for (const group of mapDocument.portGroups ?? []) {
         if (group.portIds[0] && group.portIds.some((id) => matching.has(id)))
@@ -360,6 +364,33 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   }
 
   /**
+   * 문서나 선택이 바뀐 시점에만 양 끝점 조회
+   * @param id 현재 문서에서 선택한 경로 식별자
+   * @returns 선택 경로의 화면 투영에 필요한 기준점과 방향
+   */
+  const resolveEdge = (id?: string) => {
+    if (!mapDocument || id === undefined) return
+    const edge = mapDocument.edges.find((item) => item.id === id)
+    if (!edge) return
+    const from = mapDocument.nodes.find((node) => node.id === edge.from)
+    const to = mapDocument.nodes.find((node) => node.id === edge.to)
+    if (from && to) return { from, to, direction: edge.direction }
+  }
+
+  // 이동과 확대 중 프레임마다 전체 경로를 재탐색하지 않도록 투영 기준 보관
+  let edgeOverlay: ReturnType<typeof resolveEdge>
+
+  /**
+   * 경로 선택 변경 시 기존 토폴로지를 유지하고 오버레이만 갱신
+   * @param id 선택된 경로 식별자 또는 해제 시 생략
+   */
+  const setSelectedEdge = (id?: string) => {
+    selectedEdgeId = id
+    edgeOverlay = resolveEdge(id)
+    requestRender()
+  }
+
+  /**
    * 현재 문서의 도형을 구성하고 선택 및 표시 상태를 재적용하는 렌더링 문서 교체
    *
    * @param map 기준 노드와 경로 및 포트를 포함하는 지도 문서
@@ -367,7 +398,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   const setDocument = (map: MapDocument, theme = mapTheme) => {
     if (mapDocument === map && mapTheme === theme) return
     mapTheme = theme
-    cancelDrag()
+    cancelInteraction()
     mapDocument = map
     updateDrawing()
     scene.background = new THREE.Color(mapTheme.background)
@@ -386,8 +417,8 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     basePortColors = new Float32Array(portMesh.geometry.getAttribute('color').array)
     if (portDisplayType) setPortDisplayType(portDisplayType)
     setLayers(visibleLayers)
-    setSelected(selectedId)
-    setSelectedPort(selectedPortId)
+    setSelectedEdge(selectedEdgeId)
+    setAreaSelection(selectedNodeIds)
   }
   /**
    * 지도 테마를 교체하고 기존 문서를 다시 구성하는 색상 및 표시 설정 적용
@@ -419,21 +450,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     const headings = topologyGroup.getObjectByName('vehicle-headings')
     if (headings) headings.visible = layers.edges && !!layers.vehicleHeadings
     setSelected(selectedId)
-    requestRender()
-  }
-  /**
-   * 도구 변경 시 이전 드래그를 취소하고 현재 도구에 맞춘 커서 갱신
-   *
-   * @param tool 현재 활성화할 선택 또는 노드 추가나 연결 도구
-   */
-  const setTool = (tool: 'select' | 'add' | 'connect') => {
-    if (tool !== toolMode) cancelDrag()
-    toolMode = tool
-    renderer.domElement.style.cursor = spacePan.active()
-      ? 'grab'
-      : tool === 'add' || tool === 'connect'
-        ? 'crosshair'
-        : 'default'
+    setSelectedPort(selectedPortId)
   }
   /**
    * 현재 선택 대상과 강조 표시 또는 이동 핸들을 갱신하는 렌더러 선택 반영
@@ -469,6 +486,10 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    */
   const setAreaSelection = (ids: number[]) => {
     selectedNodeIds = ids
+    const unique = new Set(ids)
+    selectedNodes = unique.size
+      ? (mapDocument?.nodes.filter((node) => unique.has(node.id)) ?? [])
+      : []
     requestRender()
   }
   /**
@@ -482,11 +503,12 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    */
   const setViewRotation = (turns: number) => {
     viewTurns = turns
-    camera.rotation.set(0, 0, turns * Math.PI / 2)
+    camera.rotation.set(0, 0, (turns * Math.PI) / 2)
     requestRender()
   }
 
-  const fit = (alternate = false) => {
+  /** 회전 및 여백을 반영한 화면 맞춤 계산 */
+  const applyFit = (alternate: boolean) => {
     if (!mapDocument) return
     const view = mgsFit(
       mapDocument,
@@ -502,12 +524,31 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     setScale(view.scale)
     requestRender()
   }
+
+  /** 수동 이동과 확대가 이전 화면 맞춤보다 우선하도록 예약 해제 */
+  const finishFit = () => {
+    if (fitFrame) cancelAnimationFrame(fitFrame)
+    fitFrame = 0
+    pendingFit = undefined
+  }
+
+  /** 같은 프레임의 ResizeObserver 처리까지 맞춤 의도를 유지한 뒤 기존 배율 보존 */
+  const fit = (alternate = false) => {
+    if (disposed || !mapDocument) return
+    finishFit()
+    pendingFit = alternate
+    applyFit(alternate)
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = requestAnimationFrame(finishFit)
+    })
+  }
   /**
    * 지정 노드 위치를 화면 중심으로 옮기는 선택 대상 시점 이동
    *
    * @param id 조회하거나 편집할 대상의 고유 식별자
    */
   const focus = (id: number) => {
+    finishFit()
     const node = mapDocument?.nodes.find((item) => item.id === id)
     if (!node) return
     const middle = screenToWorld(viewportWidth / 2, viewportHeight / 2)
@@ -521,6 +562,7 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    * @param factor 현재 배율에 적용할 확대 또는 축소 배수
    */
   const zoomBy = (factor: number) => {
+    finishFit()
     const before = screenToWorld(viewportWidth / 2, viewportHeight / 2)
     setScale(getScale() * factor)
     const after = screenToWorld(viewportWidth / 2, viewportHeight / 2)
@@ -539,7 +581,9 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   const updateNodeDisplaySize = () => {
     const pixelsPerUnit = getScale() / 10
     updateTopologyNodeSize?.(pixelsPerUnit)
-    highlightMesh.scale.setScalar(Math.max(mapDraftSymbolScale(mapDocument ?? undefined), 8 / (150 * pixelsPerUnit)))
+    highlightMesh.scale.setScalar(
+      Math.max(mapDraftSymbolScale(mapDocument ?? undefined), 8 / (150 * pixelsPerUnit)),
+    )
   }
   /**
    * 원본 지도 배율 범위를 적용하고 카메라 및 확대 표시를 갱신하는 배율 반영
@@ -547,7 +591,8 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    * @param value 현재 처리 단계에서 검증하거나 반영할 입력 값
    */
   const setScale = (value: number) => {
-    camera.zoom = (Math.max(0.01, Math.min(mapDocument?.units === 'px' ? 40 : 5, value)) * 800) / viewportHeight
+    camera.zoom =
+      (Math.max(0.01, Math.min(mapDocument?.units === 'px' ? 40 : 5, value)) * 800) / viewportHeight
     camera.updateProjectionMatrix()
     updateNodeDisplaySize()
     events.zoom(getScale())
@@ -561,207 +606,21 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    */
   const screenToWorld = (x: number, y: number) => {
     camera.updateMatrixWorld()
-    raycaster.setFromCamera(
-      new THREE.Vector2((x / viewportWidth) * 2 - 1, 1 - (y / viewportHeight) * 2),
-      camera,
-    )
+    const ndc = toNdc(x, y, viewportWidth, viewportHeight)
+    raycaster.setFromCamera(pointer.set(ndc.x, ndc.y), camera)
     return raycaster.ray.intersectPlane(plane, new THREE.Vector3()) ?? new THREE.Vector3()
-  }
-  /**
-   * 브라우저 입력 위치에서 캔버스 오프셋을 제거하는 화면 상대 좌표 계산
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   * @returns 캔버스 원점 기준 입력 좌표
-   */
-  const getPointerPosition = (event: MouseEvent) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    return {
-      x: ((event.clientX - rect.left) * viewportWidth) / (rect.width || 1),
-      y: ((event.clientY - rect.top) * viewportHeight) / (rect.height || 1),
-    }
-  }
-  /**
-   * 마우스 버튼과 현재 도구에 맞는 선택 또는 드래그 시작 상태를 기록하는 입력 시작 처리
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const pointerDown = (event: PointerEvent) => {
-    if (drag || ![0, 1, 2].includes(event.button)) return
-    event.preventDefault()
-    const p = getPointerPosition(event),
-      world = screenToWorld(p.x, p.y)
-    renderer.domElement.focus()
-    if (event.button === 2) {
-      const unitsPerPixel = 10 / getScale()
-      const target = pickMgsNode(
-        visibleLayers.nodes ? (mapDocument?.nodes ?? []) : [],
-        world,
-        'right',
-        unitsPerPixel,
-        mapDocument?.units,
-      )
-      events.context(
-        target.node?.id ?? null,
-        world.x,
-        world.y,
-        p.x,
-        p.y,
-        target.distance,
-        unitsPerPixel,
-      )
-      return
-    }
-    const pan = event.button === 1 || spacePan.active()
-    renderer.domElement.setPointerCapture(event.pointerId)
-    // 선택 조작으로 좌표를 변경하지 않고 속성 입력에서만 위치를 편집하는 원본 동작
-    drag = {
-      pointerId: event.pointerId,
-      button: event.button,
-      pan,
-      anchor: world,
-      startX: p.x,
-      startY: p.y,
-      moved: false,
-    }
-  }
-  /**
-   * 클릭한 지도 위치를 중심으로 원본 기본 배율을 적용하는 더블 클릭 확대
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const doubleClick = (event: MouseEvent) => {
-    if (spacePan.active()) return
-    if (event.button !== 0) return
-    event.preventDefault()
-    cancelDrag()
-    const pointer = getPointerPosition(event)
-    const world = screenToWorld(pointer.x, pointer.y)
-    const centre = screenToWorld(viewportWidth / 2, viewportHeight / 2)
-    camera.position.x += world.x - centre.x
-    camera.position.y += world.y - centre.y
-    setScale(0.6)
-    requestRender()
-  }
-  /**
-   * 지도 커서 좌표를 알리고 드래그 미리보기 또는 선택 상자를 갱신하는 포인터 이동 처리
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const pointerMove = (event: PointerEvent) => {
-    const p = getPointerPosition(event),
-      world = screenToWorld(p.x, p.y)
-    events.cursor(world.x, world.y)
-    if (showCrosshair && !drag) {
-      crosshair.style.setProperty('--pointer-x', `${p.x}px`)
-      crosshair.style.setProperty('--pointer-y', `${p.y}px`)
-      crosshair.hidden = false
-    }
-    if (!drag || drag.pointerId !== event.pointerId) return
-    crosshair.hidden = true
-    drag.moved ||= Math.hypot(p.x - drag.startX, p.y - drag.startY) >= (drag.pan ? 1 : 4)
-    if (!drag.moved) return
-    if (drag.pan) {
-      // 포인터 아래 지도 좌표를 고정하여 드래그 중 즉시 화면을 옮기는 이동 처리
-      camera.position.x += drag.anchor.x - world.x
-      camera.position.y += drag.anchor.y - world.y
-      renderer.domElement.style.cursor = 'grabbing'
-    } else if (toolMode === 'select') {
-      Object.assign(selectionBox.style, {
-        left: `${Math.min(p.x, drag.startX)}px`,
-        top: `${Math.min(p.y, drag.startY)}px`,
-        width: `${Math.abs(p.x - drag.startX)}px`,
-        height: `${Math.abs(p.y - drag.startY)}px`,
-      })
-      selectionBox.dataset.operation = p.x > drag.startX ? 'add' : 'remove'
-      selectionBox.hidden = false
-    }
-    requestRender()
-  }
-  /**
-   * 드래그 상태와 이동량을 확인하여 화면 이동 또는 클릭과 영역 선택을 확정하는 입력 종료 처리
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const pointerUp = (event: PointerEvent) => {
-    const previousDrag = drag
-    if (!previousDrag || previousDrag.pointerId !== event.pointerId || previousDrag.button !== event.button) return
-    const p = getPointerPosition(event),
-      world = screenToWorld(p.x, p.y)
-    cancelDrag()
-    if (renderer.domElement.hasPointerCapture(event.pointerId))
-      renderer.domElement.releasePointerCapture(event.pointerId)
-    if (previousDrag.moved && previousDrag.pan) {
-      camera.position.x += previousDrag.anchor.x - world.x
-      camera.position.y += previousDrag.anchor.y - world.y
-      requestRender()
-    }
-    if (previousDrag.pan) return
-    if (
-      previousDrag.moved ||
-      Math.hypot(p.x - previousDrag.startX, p.y - previousDrag.startY) >= 4
-    ) {
-      if (toolMode === 'select') events.area(previousDrag.anchor, world, p.x > previousDrag.startX)
-      return
-    }
-    const target = pickMgsNode(
-      visibleLayers.nodes ? (mapDocument?.nodes ?? []) : [],
-      previousDrag.anchor,
-      'left',
-      10 / getScale(),
-      mapDocument?.units,
-    )
-    events.click(target.node?.id ?? null, previousDrag.anchor.x, previousDrag.anchor.y)
-  }
-  /**
-   * 진행 중인 드래그 상태와 선택 상자를 초기화하는 조작 취소
-   */
-  const cancelDrag = () => {
-    drag = null
-    selectionBox.hidden = true
-    renderer.domElement.style.cursor = spacePan.active()
-      ? 'grab'
-      : toolMode === 'select'
-        ? 'default'
-        : 'crosshair'
-    requestRender()
-  }
-  /**
-   * 입력 취소 또는 포인터 캡처 해제에 맞춰 드래그를 정리하는 입력 중단 처리
-   */
-  const pointerCancel = () => cancelDrag()
-  /**
-   * 외부 편집 명령이 실행되기 전에 현재 드래그를 종료하는 조작 상태 정리
-   */
-  const cancelInteraction = () => {
-    cancelDrag()
-  }
-  /**
-   * 마우스가 가리키는 지도 좌표를 유지하면서 배율을 조절하는 커서 기준 확대
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const wheel = (event: WheelEvent) => {
-    event.preventDefault()
-    if (drag || !event.deltaY) return
-    const p = getPointerPosition(event),
-      before = screenToWorld(p.x, p.y)
-    setScale(getScale() * (event.deltaY < 0 ? 1.2 : 1 / 1.2))
-    const after = screenToWorld(p.x, p.y)
-    camera.position.x += before.x - after.x
-    camera.position.y += before.y - after.y
-    requestRender()
   }
   /**
    * 중복 프레임 예약을 합치고 도형과 라벨을 함께 그리는 화면 갱신 예약
    */
   const requestRender = () => {
-    if (animationFrame || renderPaused) return
+    if (disposed || animationFrame || renderPaused) return
     animationFrame = requestAnimationFrame(() => {
       animationFrame = 0
       if (renderPaused) return
       const centre = screenToWorld(viewportWidth / 2, viewportHeight / 2)
-      const left = screenToWorld(0, viewportHeight / 2),
-        right = screenToWorld(viewportWidth, viewportHeight / 2)
+      const left = screenToWorld(0, viewportHeight / 2)
+      const right = screenToWorld(viewportWidth, viewportHeight / 2)
       const scale = viewStep(left.distanceTo(right), viewportWidth) / 500
       grid.scale.set(scale, scale, 1)
       grid.position.set(
@@ -773,135 +632,29 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
       drawLabels()
     })
   }
-  /**
-   * 현재 카메라 투영과 표시 옵션을 사용하여 화면 라벨을 겹쳐 그리는 텍스트 렌더링
-   */
-  const drawLabels = () => {
-    const ctx = labelCanvas.getContext('2d')!
-    const ratio = labelCanvas.width / viewportWidth
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-    ctx.clearRect(0, 0, viewportWidth, viewportHeight)
-    if (visibleLayers.rulers) drawRulers(ctx)
-    if (mapDocument && visibleLayers.nodes) {
-      const selected = new Set(selectedNodeIds)
-      ctx.strokeStyle = '#ffcc00'
-      ctx.lineWidth = 2
-      for (const node of mapDocument.nodes)
-        if (selected.has(node.id)) {
-          const p = projected.set(node.x, node.y, 5).project(camera)
-          const x = ((p.x + 1) * viewportWidth) / 2,
-            y = ((1 - p.y) * viewportHeight) / 2
-          ctx.strokeRect(x - 7, y - 7, 14, 14)
-        }
-    }
-    if (!visibleLayers.labels || !mapDocument) return
-    const scale = getScale() / 10
-    for (const label of mapLabels) {
-      const size = label.size * scale
-      if (size < MIN_MAP_LABEL_PIXELS) continue
-      const p = projected.set(label.x, label.y, 200).project(camera)
-      const x = ((p.x + 1) * viewportWidth) / 2,
-        y = ((1 - p.y) * viewportHeight) / 2
-      if (
-        p.z < -1 ||
-        p.z > 1 ||
-        x < -300 ||
-        y < -300 ||
-        x > viewportWidth + 300 ||
-        y > viewportHeight + 300
-      )
-        continue
-      paintMapLabel(ctx, label, x, y, size)
-    }
-  }
-  /**
-   * 현재 화면의 지도 좌표 범위에 맞춰 가로와 세로 눈금을 그리는 축척 표시
-   *
-   * @param ctx 라벨과 눈금 표시를 위한 캔버스 드로잉 컨텍스트
-   */
-  const drawRulers = (ctx: CanvasRenderingContext2D) => {
-    ctx.save()
-    ctx.fillStyle = `#${mapTheme.background.toString(16).padStart(6, '0')}`
-    ctx.fillRect(0, 0, viewportWidth, 18)
-    ctx.fillRect(0, 0, 20, viewportHeight)
-    ctx.font = '9px Pretendard, monospace'
-    ctx.strokeStyle = `#${mapTheme.grid.toString(16).padStart(6, '0')}`
-    ctx.fillStyle = `#${mapTheme.font.toString(16).padStart(6, '0')}`
-    ctx.lineWidth = 1
-    /**
-     * 표시 범위 안의 유효한 눈금값을 순회하며 화면 위치를 전달하는 눈금 생성
-     *
-     * @param start 영역 선택 또는 눈금의 시작 위치
-     * @param end 영역 선택 또는 눈금의 종료 위치
-     * @param pixels 눈금 계산에 사용하는 화면 픽셀 길이
-     * @param draw 눈금 위치와 값을 실제 화면에 그리는 콜백
-     */
-    const ticks = (
-      start: number,
-      end: number,
-      pixels: number,
-      draw: (pixel: number, value: number) => void,
-    ) => {
-      const distance = Math.abs(end - start)
-      if (distance < 0.001) return
-      const step = viewStep(distance, pixels, 100)
-      const min = Math.min(start, end),
-        max = Math.max(start, end)
-      for (let value = Math.ceil(min / step) * step; value <= max; value += step)
-        draw(((value - start) / (end - start)) * pixels, value)
-    }
-    const horizontalAxis = viewTurns % 2 ? 'y' : 'x'
-    const verticalAxis = viewTurns % 2 ? 'x' : 'y'
-    ticks(
-      screenToWorld(0, 0)[horizontalAxis],
-      screenToWorld(viewportWidth, 0)[horizontalAxis],
+
+  /** 렌더러의 현재 투영과 선택 표시 캐시 전달 */
+  const drawLabels = () =>
+    paintOverlay({
+      labelCanvas,
+      camera,
       viewportWidth,
-      (pixel, value) => {
-        if (pixel < 40) return
-        ctx.beginPath()
-        ctx.moveTo(pixel, 13)
-        ctx.lineTo(pixel, 18)
-        ctx.stroke()
-        ctx.textAlign = 'center'
-        ctx.fillText(Math.round(value).toLocaleString('en-US'), pixel, 10)
-      },
-    )
-    ticks(
-      screenToWorld(0, 0)[verticalAxis],
-      screenToWorld(0, viewportHeight)[verticalAxis],
       viewportHeight,
-      (pixel, value) => {
-        if (pixel < 35) return
-        ctx.beginPath()
-        ctx.moveTo(15, pixel)
-        ctx.lineTo(20, pixel)
-        ctx.stroke()
-        ctx.save()
-        ctx.translate(9, pixel)
-        ctx.rotate(-Math.PI / 2)
-        ctx.textAlign = 'center'
-        ctx.fillText(Math.round(value).toLocaleString('en-US'), 0, 0)
-        ctx.restore()
-      },
-    )
-    ctx.restore()
-  }
+      viewTurns,
+      mapTheme,
+      visibleLayers,
+      mapLabels,
+      selectedNodes,
+      edgeOverlay,
+      screenToWorld,
+      getScale,
+    })
   /**
    * 기존 노드와 포트 및 경로의 도형과 재질을 해제하는 토폴로지 자원 정리
    */
   const clearTopology = () => {
-    topologyGroup.traverse((object) => {
-      if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
-        object.geometry.dispose()
-        const materials = Array.isArray(object.material) ? object.material : [object.material]
-        materials.forEach((material) => {
-          if (material instanceof THREE.MeshBasicMaterial) material.map?.dispose()
-          material.dispose()
-        })
-        if (object instanceof THREE.InstancedMesh) object.dispose()
-      }
-    })
-    topologyGroup.clear()
+    releaseTopology(topologyGroup)
+    basePortColors = undefined
     nodeMesh = null
     nodeBorders = null
     updateTopologyNodeSize = undefined
@@ -911,9 +664,10 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
    * 이벤트와 관찰자 및 렌더링 버퍼를 해제하고 생성한 화면 요소를 제거하는 렌더러 자원 정리
    */
   const dispose = () => {
+    if (disposed) return
     disposed = true
     drawingPlane.geometry.dispose()
-    drawingPlane.material.map?.dispose()
+    releaseDrawing()
     drawingPlane.material.dispose()
     curvePreview.geometry.dispose()
     curvePreview.material.dispose()
@@ -921,20 +675,13 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     pathPlanPreview.material.dispose()
     clearVehiclePreviews()
     vehicleOutline.dispose()
-    spacePan.dispose()
+
+    finishFit()
+    input.dispose()
     cancelAnimationFrame(animationFrame)
     observer.disconnect()
     window.removeEventListener('resize', resizeViewport)
     const canvas = renderer.domElement
-    canvas.removeEventListener('pointerdown', pointerDown)
-    canvas.removeEventListener('dblclick', doubleClick)
-    canvas.removeEventListener('pointermove', pointerMove)
-    canvas.removeEventListener('pointerleave', hideCrosshair)
-    canvas.removeEventListener('pointerup', pointerUp)
-    canvas.removeEventListener('pointercancel', pointerCancel)
-    canvas.removeEventListener('lostpointercapture', pointerCancel)
-    canvas.removeEventListener('wheel', wheel)
-    canvas.removeEventListener('contextmenu', contextMenu)
     canvas.removeEventListener('webglcontextlost', contextLost)
     clearTopology()
     grid.geometry.dispose()
@@ -943,17 +690,11 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     highlightMesh.material.dispose()
     portOutline.geometry.dispose()
     portOutline.material.dispose()
+    scene.clear()
     renderer.dispose()
     canvas.remove()
     labelCanvas.remove()
-    crosshair.remove()
-    selectionBox.remove()
   }
-  const spacePan = createSpacePan((pressed) => {
-    if (drag?.button === 1) return
-    if (!pressed && drag?.pan) cancelDrag()
-    renderer.domElement.style.cursor = pressed ? 'grab' : 'default'
-  })
   scene.background = new THREE.Color('#0d151e')
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.domElement.setAttribute(
@@ -962,18 +703,8 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
   )
   renderer.domElement.tabIndex = 0
   labelCanvas.className = 'map-labels'
-  selectionBox.className = 'mgs-selection-box'
-  selectionBox.hidden = true
-  const crosshair = document.createElement('div')
-  crosshair.className = 'map-crosshair'
-  crosshair.hidden = true
-  const hideCrosshair = () => { crosshair.hidden = true }
-  /** 조작 중이거나 캔버스를 벗어나면 숨기는 마우스 십자선 표시 설정 */
-  const setCrosshair = (visible: boolean) => {
-    showCrosshair = visible
-    if (!visible) hideCrosshair()
-  }
-  host.append(renderer.domElement, labelCanvas, crosshair, selectionBox)
+
+  host.append(renderer.domElement, labelCanvas)
   camera.position.set(0, 0, 10000)
   camera.lookAt(0, 0, 0)
   const positions: number[] = []
@@ -1005,15 +736,21 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     vehiclePreviews,
   )
   const canvas = renderer.domElement
-  canvas.addEventListener('pointerdown', pointerDown)
-  canvas.addEventListener('dblclick', doubleClick)
-  canvas.addEventListener('pointermove', pointerMove)
-  canvas.addEventListener('pointerleave', hideCrosshair)
-  canvas.addEventListener('pointerup', pointerUp)
-  canvas.addEventListener('pointercancel', pointerCancel)
-  canvas.addEventListener('lostpointercapture', pointerCancel)
-  canvas.addEventListener('wheel', wheel, { passive: false })
-  canvas.addEventListener('contextmenu', contextMenu)
+
+  const input = bindMapInput({
+    host,
+    canvas,
+    camera,
+    events,
+    onNavigate: finishFit,
+    screenToWorld,
+    getScale,
+    setScale,
+    requestRender,
+    bounds: () => ({ viewportWidth, viewportHeight }),
+    documentData: () => (visibleLayers.nodes ? mapDocument : undefined),
+  })
+  const { setTool, setCrosshair, cancelInteraction } = input
   canvas.addEventListener('webglcontextlost', contextLost)
   observer = new ResizeObserver(() => resizeViewport())
   observer.observe(host)
@@ -1029,7 +766,8 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     const output = document.createElement('canvas')
     output.width = renderer.domElement.width
     output.height = renderer.domElement.height
-    const context = output.getContext('2d')!
+    const context = output.getContext('2d')
+    if (!context) throw new Error('지도 캡처 화면을 만들 수 없습니다.')
     context.drawImage(renderer.domElement, 0, 0)
     context.drawImage(labelCanvas, 0, 0, output.width, output.height)
     return output.toDataURL('image/png')
@@ -1049,17 +787,19 @@ export const createMapScene = (host: HTMLElement, callbacks: Callbacks) => {
     setPortDisplayType,
     setViewRotation,
     setDrawingVisible,
-    setDocument: setDocument,
-    setTheme: setTheme,
-    setLayers: setLayers,
-    setTool: setTool,
-    setSelected: setSelected,
+    setDocument,
+    setTheme,
+    setLayers,
+    getScale,
+    setTool,
+    setSelected,
     setSelectedPort,
-    setAreaSelection: setAreaSelection,
-    fit: fit,
-    focus: focus,
-    zoomBy: zoomBy,
-    cancelInteraction: cancelInteraction,
-    dispose: dispose,
+    setSelectedEdge,
+    setAreaSelection,
+    fit,
+    focus,
+    zoomBy,
+    cancelInteraction,
+    dispose,
   }
 }

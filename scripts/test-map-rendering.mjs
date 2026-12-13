@@ -1,8 +1,8 @@
 /**
-  ● 파일명: test-map-rendering.mjs
-  ● 설명: 대량 지도 노드 치수와 평면 레이어 및 라벨 캐시와 고해상도 표시 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: test-map-rendering.mjs
+ * 설명: 대량 지도 노드 치수와 평면 레이어 및 라벨 캐시와 고해상도 표시 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -12,9 +12,7 @@ import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-render-'))
 /** 방향 표식 검증에서 무관한 반응형 화면과 모델 카탈로그 시나리오 제외 */
@@ -37,6 +35,12 @@ const server = await createServer({
             `
   ;(window as any).__mapView = { renderer, scene, camera, labelCanvas, labels: () => mapLabels, setDocument, zoomBy }
   return {\n    capture,`,
+          )
+        // 배치 소유 재질과 공유 GLB 원본을 실제 인스턴스 생성 지점에서 연결
+        if (filename.endsWith('/facility-studio/lib/facilityBatches.ts'))
+          return code.replace(
+            'new THREE.InstancedMesh(part.geometry, material, capacity)',
+            'new THREE.InstancedMesh(part.geometry, material, capacity); mesh.userData.glbSource = part',
           )
         if (filename.endsWith('/facility-studio/lib/FacilityScene.ts'))
           return code.replace(
@@ -109,33 +113,39 @@ try {
   const themeToggle = page.getByTestId('theme-toggle')
   const originalTheme = await page.locator('html').getAttribute('data-theme')
   const tabList = page.getByRole('tablist', { name: 'MGS 작업 메뉴' })
+  await page.getByTestId('app-menu').click()
+  await tabList.waitFor()
   const tabs = await tabList.getByRole('tab').allTextContents()
+  assert.equal(tabs.length, 8)
+  await page.keyboard.press('Escape')
   /** 기존 화면 폭 검증과 지도 형상 회귀 검증의 선택 실행 지원 */
   for (const theme of directionsOnly ? [] : ['light', 'dark']) {
     if ((await page.locator('html').getAttribute('data-theme')) !== theme) await themeToggle.click()
     await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme)
     for (const width of [1120, 800, 520]) {
       await page.setViewportSize({ width, height: 720 })
+      await page.getByTestId('app-menu').click()
       for (const name of tabs) {
         await tabList.getByRole('tab', { name: name.trim(), exact: true }).click()
         const clipped = await page.evaluate(() => {
           const root = document.querySelector('.mgs-workspace')
-          const ribbon = root.querySelector('.ribbon-content')
+          const ribbon = document.querySelector('.menu-commands')
           const bottom = root.querySelector('.mgs-bottom').getBoundingClientRect()
           const status = root.querySelector('.mgs-status').getBoundingClientRect()
           const map = root.querySelector('.mgs-map').getBoundingClientRect()
           const errors = []
           if (map.height < 140 || bottom.bottom > status.top + 1 || status.bottom > innerHeight + 1)
             errors.push('지도 또는 하단 영역 잘림')
-          for (const button of root.querySelectorAll(
-            '.ribbon-group .v-btn, .selected-actions .v-btn',
+          for (const button of document.querySelectorAll(
+            '.menu-commands .v-btn, .mgs-bottom .v-btn',
           )) {
             const text = document.createRange()
             text.selectNodeContents(button.querySelector('.v-btn__content'))
             const box = button.getBoundingClientRect()
-            const area =
-              button.closest('.selected-actions')?.getBoundingClientRect() ??
-              ribbon.getBoundingClientRect()
+            const area = button.closest('.mgs-bottom')?.getBoundingClientRect() ?? {
+              top: ribbon.getBoundingClientRect().top - ribbon.scrollTop,
+              bottom: ribbon.getBoundingClientRect().top - ribbon.scrollTop + ribbon.scrollHeight,
+            }
             for (const fragment of text.getClientRects()) {
               if (
                 fragment.width &&
@@ -159,9 +169,10 @@ try {
           await page.screenshot({ path: path.join(output, `${theme}-${name}.png`), scale: 'css' })
         }
       }
+      await page.keyboard.press('Escape')
+      await tabList.waitFor({ state: 'hidden' })
     }
   }
-  await tabList.getByRole('tab', { name: 'File', exact: true }).click()
   if ((await page.locator('html').getAttribute('data-theme')) !== originalTheme)
     await themeToggle.click()
   await page.setViewportSize({ width: 1560, height: 980 })
@@ -221,6 +232,7 @@ try {
     window.__mapView.zoomBy(0.001)
     window.__mapView.camera.updateMatrixWorld()
   })
+  /** 노드의 화면 위치 계산 */
   const nodePoint = (index) =>
     page.evaluate((index) => {
       const { camera, scene, renderer } = window.__mapView
@@ -236,15 +248,26 @@ try {
         y: rect.top + ((1 - point.y) * rect.height) / 2,
       }
     }, index)
+  /** 현재 선택 항목 확인 */
   const selected = () =>
     page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
       const { selectedId, selectedIds } = useEditor()
       return { id: selectedId, ids: [...selectedIds] }
     })
+  /** 패널 전환에 따른 ResizeObserver와 카메라 갱신 대기 */
+  const waitForViewport = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+  await waitForViewport()
   const firstNode = await nodePoint(0)
   await page.mouse.click(firstNode.x + 3, firstNode.y)
   assert.deepEqual(await selected(), { id: 1, ids: [] })
+  await waitForViewport()
   const secondNode = await nodePoint(1)
   await page.mouse.move(secondNode.x - 2, secondNode.y)
   await page.mouse.down()
@@ -256,7 +279,8 @@ try {
   await page.mouse.click(virtualNode.x, virtualNode.y)
   await page.mouse.click(curveNode.x, curveNode.y)
   assert.deepEqual(await selected(), { id: 3, ids: [] })
-  await page.mouse.move(firstNode.x - 8, firstNode.y - 12)
+  const firstInSelection = await nodePoint(0)
+  await page.mouse.move(firstInSelection.x - 8, firstInSelection.y - 12)
   await page.mouse.down()
   await page.mouse.move(secondNode.x + 8, secondNode.y + 12, { steps: 6 })
   await page.mouse.up()
@@ -271,8 +295,8 @@ try {
     const { emptyDocument } = await import('/src/entities/map/model/map.ts')
     const map = emptyDocument()
     for (let id = 1; id <= 8000; id++) {
-      const x = ((id - 1) % 100) * 1000,
-        y = Math.floor((id - 1) / 100) * 1000
+      const x = ((id - 1) % 100) * 1000
+      const y = Math.floor((id - 1) / 100) * 1000
       map.nodes.push({ id, x, y, name: `N${id}`, direction: id % 3 === 0 ? 1 : 0 })
       if (id % 100 !== 1) map.edges.push({ id: `E${id}`, from: id - 1, to: id, direction: 0 })
       if (id % 10 === 0)
@@ -348,6 +372,7 @@ try {
     }
     const directional = createMapTopology(bidirectional)
     const planar = createMapTopology(bidirectional, undefined, true)
+    /** 중심 표식 표시 여부 검사 */
     const hasCenteredDiamond = (topology, expectedRatio) => {
       const geometry = topology.group.getObjectByName('arrows').geometry
       const corners = geometry.getAttribute('position')
@@ -591,7 +616,9 @@ try {
       view.camera.position.set(0, 0, distance)
       view.controls.update()
       view.requestRender()
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      })
       const border = view.ground.getObjectByName('node-borders')
       const radiusMm = border.geometry.getAttribute('position').getX(1)
       const center = view.camera.position.clone().set(0, 0, 0).project(view.camera)
@@ -691,7 +718,18 @@ try {
       studio.place(52000, 40000)
     }, glbAsset)
     await page.waitForFunction(() =>
-      window.__facilityView.models.children.some((mesh) => mesh.userData.sharedGlb),
+      window.__facilityView.models.children.some((mesh) => {
+        const original = mesh.userData.glbSource
+        return (
+          original &&
+          mesh.geometry === original.geometry &&
+          mesh.count > 0 &&
+          mesh.material !== original.material &&
+          !!mesh.material.envMap &&
+          !original.material.envMap &&
+          mesh.material.name === original.material.name
+        )
+      }),
     )
     await page.getByTestId('selection-focus').click()
     glbBounds = await page.evaluate(() => {
@@ -784,7 +822,10 @@ try {
     assert.ok(sourceMap.directions.maximumErrorMm < 0.01, JSON.stringify(sourceMap.directions))
     await page.getByRole('button', { name: '위에서 보기', exact: true }).click()
     await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
     )
     await page.screenshot({ path: path.join(output, 'source-map-3d.png') })
   }

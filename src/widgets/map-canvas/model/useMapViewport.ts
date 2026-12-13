@@ -1,11 +1,19 @@
+/**
+ * 파일명: useMapViewport.ts
+ * 설명: 지도 뷰포트 표시 및 좌표 연동
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from 'vue'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
 import { createMapScene } from '@/widgets/map-canvas/lib/MapScene.ts'
 
-type Scene = ReturnType<typeof createMapScene>
+export type Scene = ReturnType<typeof createMapScene>
 
 interface MapViewportState {
+  scene?: Ref<Scene | undefined>
   host: Ref<HTMLElement | undefined>
   editor: ReturnType<typeof useEditor>
   layers: () => Layers
@@ -18,6 +26,7 @@ interface MapViewportState {
 
 /** 지도 편집 상태의 렌더러 동기화와 입력 및 GPU 자원 수명 관리 */
 export const useMapViewport = ({
+  scene = shallowRef<Scene>(),
   host,
   editor,
   layers,
@@ -27,8 +36,6 @@ export const useMapViewport = ({
   onDocumentChange,
   reportError,
 }: MapViewportState) => {
-  const scene = shallowRef<Scene>()
-
   onMounted(() => {
     if (!host.value) return
     try {
@@ -40,20 +47,27 @@ export const useMapViewport = ({
       view.setCrosshair(editor.showCrosshair)
       view.setPortDisplayType(editor.portDisplayType)
       view.setViewRotation(editor.viewTurns)
+      view.setSelected(editor.selectedId)
+      view.setAreaSelection(editor.selectedEdge ? [] : editor.selectedIds)
       view.setSelectedPort(editor.selectedPortId)
+      view.setSelectedEdge(editor.selectedEdge?.id)
       view.setTool(editor.tool)
       view.fit()
     } catch (cause) {
       scene.value?.dispose()
       scene.value = undefined
       reportError(
-        'Three.js 초기화 실패: ' + (cause instanceof Error ? cause.message : String(cause)),
+        userMessage(cause, '지도 화면을 시작할 수 없습니다. 그래픽 가속 설정을 확인해 주세요.'),
       )
     }
   })
 
   watch(
-    () => editor.selectedIds,
+    () => editor.selectedEdge?.id,
+    (id) => scene.value?.setSelectedEdge(id),
+  )
+  watch(
+    () => (editor.selectedEdge ? [] : editor.selectedIds),
     (ids) => scene.value?.setAreaSelection(ids),
   )
   watch(
@@ -73,8 +87,8 @@ export const useMapViewport = ({
     (id) => scene.value?.setSelectedPort(id),
   )
   watch(
-    () => [editor.tool, editor.readOnly] as const,
-    ([tool]) => scene.value?.setTool(tool),
+    () => editor.tool,
+    (tool) => scene.value?.setTool(tool),
   )
   watch(layers, (value) => scene.value?.setLayers(value), { deep: true })
   watch(showDrawing, (visible) => scene.value?.setDrawingVisible(visible))
@@ -96,6 +110,7 @@ export const useMapViewport = ({
     (paused) => scene.value?.setRenderPaused(paused),
   )
 
+  /** 현재 영역에 맞게 시점 초기화 */
   const resetViewport = (resetOverlays: () => void) => {
     scene.value?.cancelInteraction()
     scene.value?.setDocument(editor.visibleDocument, editor.theme)

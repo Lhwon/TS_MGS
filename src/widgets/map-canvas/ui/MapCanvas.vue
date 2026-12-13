@@ -1,8 +1,8 @@
 <!--
-   ● 파일명: MapCanvas.vue
-   ● 설명: 지도 도구와 렌더링 화면 및 확대 상태를 조합하는 캔버스 위젯
-   ● 작성자: 이희원
-  ● 작성일자: 2026-10-23
+  파일명: MapCanvas.vue
+  설명: 지도 도구와 렌더링 화면 및 확대 상태를 조합하는 캔버스 위젯
+  작성자: 이희원
+  작성일자: 2026-10-23
 -->
 <script setup lang="ts">
 import { ref } from 'vue'
@@ -26,7 +26,7 @@ const zoom = ref(1)
 
 /**
  * 지도와 표시 객체의 범위를 사용 가능한 화면에 맞추는 카메라 맞춤
- * 
+ *
  * @param alternate 원본의 여백 없는 맞춤 규칙의 적용 여부
  */
 const fit = (alternate = false) => {
@@ -35,7 +35,7 @@ const fit = (alternate = false) => {
 
 /**
  * 렌더러가 알린 실제 배율을 화면의 확대 표시 상태에 반영하는 표시 갱신
- * 
+ *
  * @param value 현재 처리 단계에서 검증하거나 반영할 입력 값
  */
 const onZoom = (value: number) => {
@@ -45,7 +45,7 @@ const onZoom = (value: number) => {
 
 /**
  * 지정 노드의 위치로 하위 지도 화면을 이동하는 포커스 전달
- * 
+ *
  * @param id 화면 중심으로 이동할 노드 식별자
  */
 const focus = (id: number) => viewport.value?.focus(id)
@@ -191,11 +191,20 @@ defineExpose({ fit, focus })
       </div>
 
       <div class="canvas-hint position-absolute d-flex align-center justify-center">
-        <span>휠 <b>확대·축소</b></span>
+        <span>
+          휠
+          <b>확대·축소</b>
+        </span>
         <i />
-        <span>Space + 왼쪽 드래그 / 휠 버튼 드래그 <b>화면 이동</b></span>
+        <span>
+          Space + 왼쪽 드래그 / 휠 버튼 드래그
+          <b>화면 이동</b>
+        </span>
         <i />
-        <span>우클릭 <b>편집 메뉴</b></span>
+        <span>
+          우클릭
+          <b>편집 메뉴</b>
+        </span>
       </div>
     </div>
 
@@ -206,17 +215,17 @@ defineExpose({ fit, focus })
       </span>
       <div>
         <span>
-          <i class="legend-node flex-shrink-0"/>
+          <i class="legend-node flex-shrink-0" />
           노드
           <strong>{{ editor.document.nodes.length }}</strong>
         </span>
         <span>
-          <i class="legend-path flex-shrink-0"/>
+          <i class="legend-path flex-shrink-0" />
           경로
           <strong>{{ editor.document.edges.length }}</strong>
         </span>
         <span>
-          <i class="legend-port flex-shrink-0"/>
+          <i class="legend-port flex-shrink-0" />
           포트
           <strong>{{ editor.document.ports.length }}</strong>
         </span>

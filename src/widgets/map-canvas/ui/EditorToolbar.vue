@@ -1,9 +1,9 @@
 <!--
 /**
-  ● 파일명: EditorToolbar.vue
-  ● 설명: 편집 도구와 실행 이력 및 지도 시점을 선택하는 도구 모음
-  ● 작성자: 이희원
-  ● 작성일자: 2026-10-20
+  파일명: EditorToolbar.vue
+  설명: 편집 도구와 실행 이력 및 지도 시점을 선택하는 도구 모음
+  작성자: 이희원
+  작성일자: 2026-10-20
  */
 -->
 <script setup lang="ts">
@@ -59,7 +59,8 @@ const tools: {
         @click="editor.undo"
         icon="mgs:undo"
         style="--mgs-icon-size: 17px"
-      /><v-btn
+      />
+      <v-btn
         class="icon-button pa-0 flex-shrink-0"
         aria-label="다시 실행"
         title="다시 실행 (Ctrl+Shift+Z)"
@@ -83,8 +84,9 @@ const tools: {
       class="ml-auto"
       data-testid="fit"
       @click="$emit('fit')"
-      >전체 보기</v-btn
     >
+      전체 보기
+    </v-btn>
   </div>
 </template>
 

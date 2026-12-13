@@ -1,4 +1,4 @@
-import type { FacilityAsset } from './index'
+import type { FacilityAsset } from './facilityTypes'
 
 // 모델 생성기로 관리하는 공통 캐리어 원본
 export const cargoModels: readonly FacilityAsset[] = [

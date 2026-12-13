@@ -1,10 +1,14 @@
+/**
+ * 파일명: test-cargo-standard.cjs
+ * 설명: 화물 표준 제원 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { loadSource } = require('./load-source.cjs')
 const contract = loadSource('packages/map3d/index.ts')
-const catalog = JSON.parse(
-  fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'),
-)
+const catalog = JSON.parse(fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'))
 const document = contract.emptyFacilityDocument()
 const other = catalog.assets.find((asset) => asset.id === 'builtin-storage-rack')
 document.assets = [
@@ -84,7 +88,10 @@ legacyDocument.instances[0].assetId = legacyCargo.id
 const upgraded = contract.parseFacilityDocument(JSON.stringify(legacyDocument))
 assert.equal(upgraded.instances[0].assetId, legacyCargo.id)
 assert.deepEqual(upgraded.instances[0].scale, { x: 1, y: 1, z: 1 })
-assert.deepEqual(upgraded.assets[2].glb, contract.standardCargoAsset('builtin-wooden-crate-stack').glb)
+assert.deepEqual(
+  upgraded.assets[2].glb,
+  contract.standardCargoAsset('builtin-wooden-crate-stack').glb,
+)
 
 console.log(
   'Cargo standard: stale-memory save, repeated reload, legacy split-library key validation, canonical GLB bytes and dimensions, preserved placement and independent copies passed',

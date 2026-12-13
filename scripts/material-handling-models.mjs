@@ -1,3 +1,9 @@
+/**
+ * 파일명: material-handling-models.mjs
+ * 설명: 물류 장비 모델 생성
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 

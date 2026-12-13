@@ -1,11 +1,15 @@
+/**
+ * 파일명: test-handling-models.cjs
+ * 설명: 물류 모델 구조 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const THREE = require('three')
 const { loadSource } = require('./load-source.cjs')
 const { decodeEmbeddedGlb } = loadSource('packages/map3d/index.ts')
-const catalog = JSON.parse(
-  fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'),
-)
+const catalog = JSON.parse(fs.readFileSync('src/entities/facility/default-equipment.json', 'utf8'))
 /** 생성 모델의 실제 바이너리와 형상 및 재질 계약 조회 */
 const model = (id) => {
   const asset = catalog.assets.find((item) => item.id === `builtin-${id}`)
@@ -179,9 +183,9 @@ for (const surface of frameSurfaces.filter((surface) => surface.material.name ==
       (view.byteOffset ?? 0) +
       (accessor.byteOffset ?? 0) +
       index * (view.byteStride ?? 12)
-    const x = center.buffer.readFloatLE(offset),
-      y = center.buffer.readFloatLE(offset + 4),
-      z = center.buffer.readFloatLE(offset + 8)
+    const x = center.buffer.readFloatLE(offset)
+    const y = center.buffer.readFloatLE(offset + 4)
+    const z = center.buffer.readFloatLE(offset + 8)
     assert.ok(!(Math.abs(x) < 1 && y > 2.65 && z > 0.65), 'Front upper entry must remain open')
   }
 }
@@ -224,4 +228,3 @@ assert.ok(open.data.meshes.length < 20 && closed.data.meshes.length < 20)
 console.log(
   'Handling models: portable wood texture, two aligned cargo units, independent centering jaws and compact two-level conveyor passed',
 )
-

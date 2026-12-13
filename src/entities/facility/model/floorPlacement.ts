@@ -1,3 +1,9 @@
+/**
+ * 파일명: floorPlacement.ts
+ * 설명: 바닥 배치와 경계 계산
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   MAX_FLOOR_POINTS,
   type FacilityAsset,

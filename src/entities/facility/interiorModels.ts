@@ -1,8 +1,8 @@
 /**
-  ● 파일명: interiorModels.ts
-  ● 설명: 벽체와 문 및 유리 칸막이와 사각 파이프의 편집 가능한 시작 모델
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: interiorModels.ts
+ * 설명: 벽체와 문 및 유리 칸막이와 사각 파이프의 편집 가능한 시작 모델
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import type { FacilityAsset, FacilityPart } from '@bem/map3d'
 
@@ -103,16 +103,26 @@ export const fillLegacyStainlessPipe = (asset: FacilityAsset): FacilityAsset => 
   if (asset.id !== stainlessPipeId || !first || asset.parts.length !== plates.length) return asset
 
   const matches = plates.every(([x, y, width, depth], index) => {
-    const part = asset.parts[index]!
+    const part = asset.parts[index]
     return (
-      part.shape === 'box' && part.position.x === x && part.position.y === y &&
-      part.position.z === pipeHeight / 2 && part.size.x === width && part.size.y === depth &&
-      part.size.z === pipeHeight && !part.rotation && !part.tiltX && !part.tiltY && !part.wall &&
-      part.surface === 'stainlessSteel' && part.color === first.color && part.opacity === first.opacity
+      part.shape === 'box' &&
+      part.position.x === x &&
+      part.position.y === y &&
+      part.position.z === pipeHeight / 2 &&
+      part.size.x === width &&
+      part.size.y === depth &&
+      part.size.z === pipeHeight &&
+      !part.rotation &&
+      !part.tiltX &&
+      !part.tiltY &&
+      !part.wall &&
+      part.surface === 'stainlessSteel' &&
+      part.color === first.color &&
+      part.opacity === first.opacity
     )
   })
   if (!matches) return asset
 
-  const solid = createInteriorModel('stainless-pipe').parts[0]!
+  const solid = createInteriorModel('stainless-pipe').parts[0]
   return { ...asset, parts: [{ ...solid, color: first.color, opacity: first.opacity }] }
 }

@@ -1,3 +1,9 @@
+/**
+ * 파일명: projectFiles.mjs
+ * 설명: 장면 프로젝트 저장 자료 구성
+ * 작성자: hwlee
+ * 작성일자: 2026-12-04
+ */
 const encoder = new TextEncoder()
 
 /**

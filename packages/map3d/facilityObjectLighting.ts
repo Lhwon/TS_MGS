@@ -1,3 +1,9 @@
+/**
+ * 파일명: facilityObjectLighting.ts
+ * 설명: 개별 설비 조명 적용
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
+ */
 import * as THREE from 'three'
 import type { bakeFacilityFloorLightMap } from './facilityFloorLightMap'
 

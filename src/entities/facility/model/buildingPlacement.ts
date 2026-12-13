@@ -1,3 +1,9 @@
+/**
+ * 파일명: buildingPlacement.ts
+ * 설명: 건물 구조물 배치 규칙
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   wallBody,
   wallOpeningPose,
@@ -96,8 +102,8 @@ export const wallMountPlacement = (
 ) => {
   if (!bounds || bounds.isEmpty()) return
   const { min, max } = bounds
-  const width = max.x - min.x,
-    height = max.z - min.z
+  const width = max.x - min.x
+  const height = max.z - min.z
   if (width > frame.width + 0.000001 || height > frame.height + 0.000001) return
   const half = Math.max(0, (frame.width - width) / 2)
   const maxSill = Math.max(0, frame.height - height)

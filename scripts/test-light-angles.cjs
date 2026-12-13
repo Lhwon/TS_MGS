@@ -1,5 +1,8 @@
 /**
- * 편집기와 관제의 개별 조명 계약 및 방향 계산과 조명 캐시 호환성 검증
+ * 파일명: test-light-angles.cjs
+ * 설명: 편집기와 관제의 개별 조명 계약 및 방향 계산과 조명 캐시 호환성 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -142,11 +145,11 @@ const checkLighting = (root, utilities, unit) => {
   const baked = bakeFacilityFloorLightMap([], fixtures.group, unit)
   assert(baked?.volume)
   assert.equal(baked.volume.slices, 8)
-  const pixels = baked.texture.image.data,
-    width = baked.volume.width,
-    rows = baked.volume.rows
-  let energy = 0,
-    center = 0
+  const pixels = baked.texture.image.data
+  const width = baked.volume.width
+  const rows = baked.volume.rows
+  let energy = 0
+  let center = 0
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < width; x++) {
       const weight = pixels[(y * width + x) * 4]
@@ -188,8 +191,8 @@ const checkLighting = (root, utilities, unit) => {
   return { data, milliseconds }
 }
 
-const mgs = process.cwd(),
-  ui = path.resolve(mgs, '../../total_solution/TS_UI')
+const mgs = process.cwd()
+const ui = path.resolve(mgs, '../../total_solution/TS_UI')
 const mgsDocument = checkContract(load('packages/map3d/index.ts'))
 global.document = {}
 const mgsLighting = checkLighting(mgs, false, 0.001)

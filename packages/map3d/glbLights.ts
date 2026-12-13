@@ -1,8 +1,8 @@
 /**
-  ● 파일명: glbLights.ts
-  ● 설명: 조명 모델 기능 정의
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-25
+ * 파일명: glbLights.ts
+ * 설명: 조명 모델 기능 정의
+ * 작성자: 이희원
+ * 작성일자: 2026-11-25
  */
 import * as THREE from 'three'
 import { facilityLight, type FacilityAsset, type FacilityLight } from './index'
@@ -142,6 +142,7 @@ export const createFacilityLights = (localUnitsPerMeter = 1) => {
     }
   }
 
+  /** 선택 항목과 연관 자원 해제 */
   const remove = (id: string) => {
     const light = lights.get(id)
     if (!light) return
@@ -149,6 +150,7 @@ export const createFacilityLights = (localUnitsPerMeter = 1) => {
     lights.delete(id)
   }
 
+  /** 등록된 조명 자원 일괄 해제 */
   const clear = () => {
     group.clear()
     lights.clear()

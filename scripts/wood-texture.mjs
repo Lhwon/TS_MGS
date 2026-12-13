@@ -1,3 +1,9 @@
+/**
+ * 파일명: wood-texture.mjs
+ * 설명: 목재 결 텍스처 생성
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import { deflateSync } from 'node:zlib'
 
 /** 내장 이미지 청크의 무결성 검사값 계산 */

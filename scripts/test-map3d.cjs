@@ -1,3 +1,9 @@
+/**
+ * 파일명: test-map3d.cjs
+ * 설명: 공유 설비 문서 및 모델 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
@@ -28,6 +34,7 @@ for (const asset of library.assets) {
   if (!asset.glb?.data) continue
   const before = Buffer.from(asset.glb.data, 'base64')
   const after = enhanceGlb(before)
+  /** 검증에 필요한 현재 데이터 조회 */
   const read = (bytes) => JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
   const original = read(before)
   const improved = read(after)
@@ -35,21 +42,29 @@ for (const asset of library.assets) {
   assert.deepEqual(improved.scenes, original.scenes)
   const sourceOffset = 28 + before.readUInt32LE(12)
   const targetOffset = 28 + after.readUInt32LE(12)
-  assert.deepEqual(after.subarray(targetOffset, targetOffset + original.buffers[0].byteLength),
-    before.subarray(sourceOffset, sourceOffset + original.buffers[0].byteLength))
-  original.meshes.forEach((mesh, meshIndex) => mesh.primitives.forEach((primitive, index) => {
-    const next = improved.meshes[meshIndex].primitives[index]
-    assert.equal(next.indices, primitive.indices)
-    assert.equal(next.attributes.POSITION, primitive.attributes.POSITION)
-    assert.equal(next.attributes.NORMAL, primitive.attributes.NORMAL)
-    if (improved.materials?.[next.material]?.normalTexture)
-      assert.notEqual(next.attributes.TEXCOORD_0, undefined)
-  }))
+  assert.deepEqual(
+    after.subarray(targetOffset, targetOffset + original.buffers[0].byteLength),
+    before.subarray(sourceOffset, sourceOffset + original.buffers[0].byteLength),
+  )
+  original.meshes.forEach((mesh, meshIndex) =>
+    mesh.primitives.forEach((primitive, index) => {
+      const next = improved.meshes[meshIndex].primitives[index]
+      assert.equal(next.indices, primitive.indices)
+      assert.equal(next.attributes.POSITION, primitive.attributes.POSITION)
+      assert.equal(next.attributes.NORMAL, primitive.attributes.NORMAL)
+      if (improved.materials?.[next.material]?.normalTexture)
+        assert.notEqual(next.attributes.TEXCOORD_0, undefined)
+    }),
+  )
   original.materials?.forEach((material, index) => {
-    assert.deepEqual(improved.materials[index].pbrMetallicRoughness?.baseColorTexture,
-      material.pbrMetallicRoughness?.baseColorTexture)
-    assert.deepEqual(improved.materials[index].pbrMetallicRoughness?.baseColorFactor,
-      material.pbrMetallicRoughness?.baseColorFactor)
+    assert.deepEqual(
+      improved.materials[index].pbrMetallicRoughness?.baseColorTexture,
+      material.pbrMetallicRoughness?.baseColorTexture,
+    )
+    assert.deepEqual(
+      improved.materials[index].pbrMetallicRoughness?.baseColorFactor,
+      material.pbrMetallicRoughness?.baseColorFactor,
+    )
     if (material.normalTexture) assert.deepEqual(improved.materials[index], material)
   })
   assert.deepEqual(enhanceGlb(after), after)
@@ -99,10 +114,16 @@ const roundtrip = contract.importFacilityFiles(
 const independent = JSON.parse(JSON.stringify(document))
 delete independent.mapRef
 assert.equal(contract.parseFacilityDocument(JSON.stringify(independent)).instances.length, 1)
-const anchored = { ...independent.instances[0], portId: 'other-port', portOffset: { x: 10, y: 20, z: 30 } }
+const anchored = {
+  ...independent.instances[0],
+  portId: 'other-port',
+  portOffset: { x: 10, y: 20, z: 30 },
+}
 assert.deepEqual(contract.resolveFacilityInstance(anchored, []).position, anchored.position)
-assert.deepEqual(contract.resolveFacilityInstance(anchored, [{ id: 'other-port', x: 1000, y: 2000 }]).position,
-  { x: 1010, y: 2020, z: 30 })
+assert.deepEqual(
+  contract.resolveFacilityInstance(anchored, [{ id: 'other-port', x: 1000, y: 2000 }]).position,
+  { x: 1010, y: 2020, z: 30 },
+)
 assert.deepEqual(roundtrip.instances, document.instances)
 assert.equal(roundtrip.assets[0].glb.data, library.assets[0].glb.data)
 const ceiling = load('src/entities/facility/interiorModels.ts').createInteriorModel('ceiling')
@@ -130,28 +151,41 @@ const withoutRoof = contract.validateFacilityPlacements(
 )
 assert.equal(withoutRoof.instances[0].attachedTo, undefined)
 assert.equal(withoutRoof.instances[2].attachedTo, 'legacy-wall')
-const lightingAsset = { ...library.assets[0], catalogCategory: 'lighting', light: { kind: 'line', temperature: 5300 } }
+const lightingAsset = {
+  ...library.assets[0],
+  catalogCategory: 'lighting',
+  light: { kind: 'line', temperature: 5300 },
+}
 const lightingDocument = { ...document, assets: [lightingAsset] }
 const lightingFiles = contract.exportFacilityFiles(lightingDocument)
-const lightingRoundtrip = contract.importFacilityFiles(JSON.stringify(lightingFiles.layout), JSON.stringify(lightingFiles.library))
+const lightingRoundtrip = contract.importFacilityFiles(
+  JSON.stringify(lightingFiles.layout),
+  JSON.stringify(lightingFiles.library),
+)
 assert.deepEqual(contract.facilityLight(lightingRoundtrip.assets[0]), lightingAsset.light)
-assert.throws(() => contract.exportFacilityFiles({
-  ...lightingDocument,
-  assets: [{ ...lightingAsset, light: { kind: 'line', temperature: 12001 } }],
-}))
+assert.throws(() =>
+  contract.exportFacilityFiles({
+    ...lightingDocument,
+    assets: [{ ...lightingAsset, light: { kind: 'line', temperature: 12001 } }],
+  }),
+)
 const movedPlacements = contract.validateFacilityPlacements(roundtrip, [
   { ...roundtrip.instances[0], position: { x: 123, y: 456, z: 789 } },
 ])
 assert.equal(movedPlacements.assets, roundtrip.assets)
 assert.deepEqual(movedPlacements.instances[0].position, { x: 123, y: 456, z: 789 })
-assert.throws(() => contract.validateFacilityPlacements(roundtrip, [
-  { ...roundtrip.instances[0], scale: { x: 0, y: 1, z: 1 } },
-]))
+assert.throws(() =>
+  contract.validateFacilityPlacements(roundtrip, [
+    { ...roundtrip.instances[0], scale: { x: 0, y: 1, z: 1 } },
+  ]),
+)
 const tinyGlb = {
   ...library.assets[0],
   glb: { ...library.assets[0].glb, size: { x: 2.5, y: 2500, z: 2.14400005341 } },
 }
-const tinyGlbDocument = contract.parseFacilityDocument(JSON.stringify({ ...document, assets: [tinyGlb] }))
+const tinyGlbDocument = contract.parseFacilityDocument(
+  JSON.stringify({ ...document, assets: [tinyGlb] }),
+)
 const resizedGlb = contract.validateFacilityPlacements(tinyGlbDocument, [
   { ...tinyGlbDocument.instances[0], scale: { x: 1, y: 1 / 2500, z: 2500 / tinyGlb.glb.size.z } },
 ])
@@ -162,10 +196,17 @@ const resizedRoundtrip = contract.importFacilityFiles(
 )
 assert.equal(resizedRoundtrip.instances[0].scale.z * tinyGlb.glb.size.z, 2500)
 assert.equal(resizedRoundtrip.instances[0].scale.y * tinyGlb.glb.size.y, 1)
-assert.throws(() => contract.validateFacilityPlacements(tinyGlbDocument, [
-  { ...resizedGlb.instances[0], scale: { ...resizedGlb.instances[0].scale, z: 100001 / tinyGlb.glb.size.z } },
-]))
-const { createInteriorModel, fillLegacyStainlessPipe } = load('src/entities/facility/interiorModels.ts')
+assert.throws(() =>
+  contract.validateFacilityPlacements(tinyGlbDocument, [
+    {
+      ...resizedGlb.instances[0],
+      scale: { ...resizedGlb.instances[0].scale, z: 100001 / tinyGlb.glb.size.z },
+    },
+  ]),
+)
+const { createInteriorModel, fillLegacyStainlessPipe } = load(
+  'src/entities/facility/interiorModels.ts',
+)
 const interior = contract.emptyFacilityDocument()
 interior.assets = [createInteriorModel('doorway'), createInteriorModel('glass')]
 interior.instances = [
@@ -182,10 +223,12 @@ assert.equal(restoredInterior.assets[0].parts.find((part) => part.name === '문�
 assert.equal(restoredInterior.assets[1].parts.find((part) => part.name === '유리').opacity, 0.32)
 assert.equal(restoredInterior.assets[1].parts.length, 1)
 const pipe = createInteriorModel('stainless-pipe')
-const restoredPipe = contract.parseFacilityDocument(JSON.stringify({
-  ...contract.emptyFacilityDocument(),
-  assets: [pipe],
-})).assets[0]
+const restoredPipe = contract.parseFacilityDocument(
+  JSON.stringify({
+    ...contract.emptyFacilityDocument(),
+    assets: [pipe],
+  }),
+).assets[0]
 assert.equal(restoredPipe.catalogCategory, 'interior')
 assert.equal(restoredPipe.parts.length, 1)
 assert.equal(restoredPipe.parts[0].surface, 'stainlessSteel')
@@ -225,12 +268,17 @@ const attached = contract.exportFacilityFiles({
   assets: [doorWall],
   instances: [withDoor],
 })
-const restoredWall = contract.importFacilityFiles(JSON.stringify(attached.layout), JSON.stringify(attached.library))
+const restoredWall = contract.importFacilityFiles(
+  JSON.stringify(attached.layout),
+  JSON.stringify(attached.library),
+)
 assert.deepEqual(restoredWall.instances[0].wallDoors, withDoor.wallDoors)
 assert.equal(restoredWall.assets[0].parts[0].surface, 'wood')
 const opening = contract.instanceParts(restoredWall.assets[0], restoredWall.instances[0])
 assert.equal(opening.find((part) => part.name === '상부 벽체').size.x * 2, 1040)
-assert.ok(opening.filter((part) => part.wall).every((part) => contract.surfaceForPart(part) === 'wood'))
+assert.ok(
+  opening.filter((part) => part.wall).every((part) => contract.surfaceForPart(part) === 'wood'),
+)
 assert.equal(contract.surfaceForPart(opening.find((part) => part.name === '문틀')), 'paintedSteel')
 assert.equal(contract.surfaceForPart(opening.find((part) => part.name === '문짝')), 'wood')
 // 벽의 축별 배율을 적용한 열린 문짝 치수와 개구부의 보존 및 파일 왕복 검증
@@ -254,10 +302,22 @@ const openLeaf = openParts.find((part) => part.name === '문짝')
 const closedLeaf = opening.find((part) => part.name === '문짝')
 assert.equal(openLeaf.rotation, -90)
 assert.ok(openLeaf.position.y < doorWall.parts[0].position.y)
-assert.ok(Math.abs(openLeaf.size.x * withOpenDoor.scale.y - closedLeaf.size.x * withDoor.scale.x) < 1e-9)
+assert.ok(
+  Math.abs(openLeaf.size.x * withOpenDoor.scale.y - closedLeaf.size.x * withDoor.scale.x) < 1e-9,
+)
 assert.equal(openLeaf.size.y * withOpenDoor.scale.x, 45)
-assert.deepEqual(openParts.filter((part) => part.wall), opening.filter((part) => part.wall))
-const windowOpening = { id: 'window', kind: 'window', offset: -1250, width: 1200, height: 1000, sill: 900 }
+assert.deepEqual(
+  openParts.filter((part) => part.wall),
+  opening.filter((part) => part.wall),
+)
+const windowOpening = {
+  id: 'window',
+  kind: 'window',
+  offset: -1250,
+  width: 1200,
+  height: 1000,
+  sill: 900,
+}
 const mixed = { ...withDoor, wallDoors: [...withDoor.wallDoors, windowOpening] }
 const mixedParts = contract.instanceParts(doorWall, {
   ...mixed,
@@ -268,46 +328,105 @@ assert.equal(mixedParts.find((part) => part.name === '유리').surface, 'glass')
 assert.equal(contract.wallDoorLimits([windowOpening]).height, 1900)
 assert.equal(contract.wallOpeningPartBudget(mixed.wallDoors), 15)
 assert.throws(() => contract.parseWallDoors([{ ...windowOpening, sill: 2000 }], mixed, doorWall))
-assert.throws(() => contract.parseWallDoors([
-  withDoor.wallDoors[0],
-  { ...windowOpening, offset: 500 },
-], mixed, doorWall), /겹칩니다/)
+assert.throws(
+  () =>
+    contract.parseWallDoors(
+      [withDoor.wallDoors[0], { ...windowOpening, offset: 500 }],
+      mixed,
+      doorWall,
+    ),
+  /겹칩니다/,
+)
 assert.equal(opening.find((part) => part.name === '문짝').wall, undefined)
-assert.throws(() => contract.parseWallDoors([
-  ...withDoor.wallDoors,
-  { ...withDoor.wallDoors[0], id: 'duplicate-position' },
-], withDoor, doorWall), /겹칩니다/)
+assert.throws(
+  () =>
+    contract.parseWallDoors(
+      [...withDoor.wallDoors, { ...withDoor.wallDoors[0], id: 'duplicate-position' }],
+      withDoor,
+      doorWall,
+    ),
+  /겹칩니다/,
+)
 const floor = {
   id: 'showroom-tile',
   name: '관람 구역',
-  points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }, { x: 2000, y: 1200 }, { x: 0, y: 1200 }],
+  points: [
+    { x: 0, y: 0 },
+    { x: 2000, y: 0 },
+    { x: 2000, y: 1200 },
+    { x: 0, y: 1200 },
+  ],
   material: 'tile',
   color: '#c7c3b8',
   repeatMm: 600,
   rotation: 30,
 }
 const paint = {
-  id: 'paint-line', name: 'Paint', shape: 'line', color: '#fbcd26', widthMm: 82.5, filled: false,
-  points: [{ x: 30, y: 50 }, { x: 180, y: 50 }, { x: 180, y: 160 }],
+  id: 'paint-line',
+  name: 'Paint',
+  shape: 'line',
+  color: '#fbcd26',
+  widthMm: 82.5,
+  filled: false,
+  points: [
+    { x: 30, y: 50 },
+    { x: 180, y: 50 },
+    { x: 180, y: 160 },
+  ],
 }
-const paintFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floorMarkings: [paint] })
+const paintFiles = contract.exportFacilityFiles({
+  ...contract.emptyFacilityDocument(),
+  floorMarkings: [paint],
+})
 assert.deepEqual(
-  contract.importFacilityFiles(JSON.stringify(paintFiles.layout), JSON.stringify(paintFiles.library)).floorMarkings,
+  contract.importFacilityFiles(
+    JSON.stringify(paintFiles.layout),
+    JSON.stringify(paintFiles.library),
+  ).floorMarkings,
   [paint],
 )
-assert.throws(() => contract.parseFloorMarkings([{ ...paint, points: [paint.points[0], paint.points[0]] }]), /폭과 꼭짓점/)
+assert.throws(
+  () => contract.parseFloorMarkings([{ ...paint, points: [paint.points[0], paint.points[0]] }]),
+  /폭과 꼭짓점/,
+)
 assert.throws(() => contract.parseFloorMarkings([{ ...paint, color: 'yellow' }]), /도형과 색상/)
 assert.throws(() => contract.parseFloorMarkings([paint, paint]), /도형과 색상/)
 
-const floorFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floors: [floor] })
+const floorFiles = contract.exportFacilityFiles({
+  ...contract.emptyFacilityDocument(),
+  floors: [floor],
+})
 /** 광택과 반사 설정의 저장 왕복 및 파일 경계의 잘못된 값 거부 검증 */
-const finish = { roughness: 0.2, specularIntensity: 0.75, clearcoat: 0.6, clearcoatRoughness: 0.3, envMapIntensity: 1.8, reflectionStrength: 0.35, reflectionBlur: 0.7 }
+const finish = {
+  roughness: 0.2,
+  specularIntensity: 0.75,
+  clearcoat: 0.6,
+  clearcoatRoughness: 0.3,
+  envMapIntensity: 1.8,
+  reflectionStrength: 0.35,
+  reflectionBlur: 0.7,
+}
 const finishedFloor = { ...floor, finish }
-const finishedFiles = contract.exportFacilityFiles({ ...contract.emptyFacilityDocument(), floors: [finishedFloor] })
-assert.deepEqual(contract.importFacilityFiles(JSON.stringify(finishedFiles.layout), JSON.stringify(finishedFiles.library)).floors, [finishedFloor])
+const finishedFiles = contract.exportFacilityFiles({
+  ...contract.emptyFacilityDocument(),
+  floors: [finishedFloor],
+})
+assert.deepEqual(
+  contract.importFacilityFiles(
+    JSON.stringify(finishedFiles.layout),
+    JSON.stringify(finishedFiles.library),
+  ).floors,
+  [finishedFloor],
+)
 assert.equal(contract.parseFloorAreas([floor])[0].finish, undefined)
 assert.deepEqual(contract.resolveFloorFinish({ material: 'showroom-epoxy' }), {
-  roughness: 0.34, specularIntensity: 0.8, clearcoat: 0.8, clearcoatRoughness: 0.22, envMapIntensity: 1.6, reflectionStrength: 0.42, reflectionBlur: 0.45,
+  roughness: 0.34,
+  specularIntensity: 0.8,
+  clearcoat: 0.8,
+  clearcoatRoughness: 0.22,
+  envMapIntensity: 1.6,
+  reflectionStrength: 0.42,
+  reflectionBlur: 0.45,
 })
 for (const [key, value] of Object.entries(finish)) {
   assert.equal(contract.parseFloorAreas([{ ...floor, finish: { [key]: 0 } }])[0].finish[key], 0)
@@ -315,16 +434,26 @@ for (const [key, value] of Object.entries(finish)) {
     assert.throws(() => contract.parseFloorAreas([{ ...floor, finish: { [key]: bad } }]), /광택/)
   assert.equal(contract.parseFloorAreas([finishedFloor])[0].finish[key], value)
 }
-for (const bad of [null, [], 'gloss']) assert.throws(() => contract.parseFloorAreas([{ ...floor, finish: bad }]), /광택/)
+for (const bad of [null, [], 'gloss'])
+  assert.throws(() => contract.parseFloorAreas([{ ...floor, finish: bad }]), /광택/)
 assert.deepEqual(floorFiles.layout.floors, [floor])
 assert.deepEqual(
-  contract.importFacilityFiles(JSON.stringify(floorFiles.layout), JSON.stringify(floorFiles.library)).floors,
+  contract.importFacilityFiles(
+    JSON.stringify(floorFiles.layout),
+    JSON.stringify(floorFiles.library),
+  ).floors,
   [floor],
 )
-assert.throws(() => contract.parseFloorAreas([{
-  ...floor,
-  points: [floor.points[0], floor.points[2], floor.points[1], floor.points[3]],
-}]), /교차/)
+assert.throws(
+  () =>
+    contract.parseFloorAreas([
+      {
+        ...floor,
+        points: [floor.points[0], floor.points[2], floor.points[1], floor.points[3]],
+      },
+    ]),
+  /교차/,
+)
 assert.throws(() =>
   contract.exportFacilityFiles({
     ...interior,

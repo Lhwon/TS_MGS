@@ -1,3 +1,9 @@
+/**
+ * 파일명: test-wip-racks.cjs
+ * 설명: 재공 랙 배치 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')

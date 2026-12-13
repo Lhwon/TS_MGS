@@ -1,9 +1,13 @@
 /**
- * 사용자 바닥 이미지 등록과 재사용 및 모델 배치의 화면 회귀 검증
+ * 파일명: check-floor-materials.mjs
+ * 설명: 사용자 바닥 이미지 등록과 재사용 및 모델 배치의 화면 회귀 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
+import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -85,8 +89,8 @@ try {
     await floors.prepareTextures([area], readSceneResource)
     floors.setAreas([area])
     const uv = floors.group.children[0].geometry.getAttribute('uv')
-    const us = [],
-      vs = []
+    const us = []
+    const vs = []
     for (let i = 0; i < uv.count; i++) {
       us.push(uv.getX(i))
       vs.push(uv.getY(i))
@@ -240,8 +244,8 @@ try {
   )
   const model = await page.evaluate(async () => {
     const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
-    const instance = studio.document.instances[0],
-      asset = studio.document.assets[0]
+    const instance = studio.document.instances[0]
+    const asset = studio.document.assets[0]
     const result = {
       x: asset.glb.size.x * instance.scale.x,
       y: asset.glb.size.y * instance.scale.y,
@@ -312,11 +316,46 @@ try {
     buffer: Buffer.alloc(12 * 1024 * 1024 + 1),
   })
   await page.getByRole('alert').filter({ hasText: '12MB 이하' }).waitFor()
+  // 디렉터리를 선택하지 않는 브라우저의 정상 ZIP과 누락된 참조의 저장 거부를 구분
+  const downloads = []
+  page.on('download', (file) => downloads.push(file))
+  const outcome = await page.evaluate(async () => {
+    const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
+    window.showDirectoryPicker = async () => {
+      throw new DOMException('취소', 'AbortError')
+    }
+    const cancelled = await studio.save()
+    window.showDirectoryPicker = undefined
+    return [cancelled.status, (await studio.save()).status, (await studio.exportRuntime([])).status]
+  })
+  assert.deepEqual(outcome, ['cancelled', 'download_requested', 'download_requested'])
+  await assert.doesNotReject(async () => {
+    for (let retry = 0; retry < 60 && downloads.length < 2; retry++) await page.waitForTimeout(50)
+    assert.equal(downloads.length, 2)
+    for (const file of downloads) {
+      const archive = unzipSync(await fs.readFile(await file.path()))
+      const manifest =
+        file.suggestedFilename() === '3D-project.zip' ? 'project.map3d.json' : 'map3d.json'
+      const doc = JSON.parse(new TextDecoder().decode(archive['3D/' + manifest]))
+      assert.ok(doc.floors[0].texture)
+      for (const area of doc.floors.filter((area) => area.texture))
+        assert.ok(archive['3D/' + area.texture.uri]?.length)
+    }
+  })
   const browserSave = await page.evaluate(async () => {
     const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
-    return { save: (await studio.save()).status, export: (await studio.exportRuntime([])).status }
+    const floor = studio.document.floors[0]
+    const original = floor.texture
+    const hash = '0'.repeat(64)
+    floor.texture = { hash, uri: 'textures/' + hash + '.webp' }
+    try {
+      return { save: (await studio.save()).status, export: (await studio.exportRuntime([])).status }
+    } finally {
+      floor.texture = original
+    }
   })
   assert.deepEqual(browserSave, { save: 'error', export: 'error' })
+  assert.equal(downloads.length, 2)
   /** 실제 편집 장면에서 반사 설정과 환경 반사가 연결되는지 검증 */
   await page.waitForFunction(() => window.floorView)
   const actual = await page.evaluate(() => {

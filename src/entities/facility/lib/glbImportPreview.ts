@@ -1,10 +1,11 @@
 /**
-  ● 파일명: glbImportPreview.ts
-  ● 설명: 등록할 GLB 모델을 팝업에서 회전하고 확대하는 미리보기 렌더러
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-24
+ * 파일명: glbImportPreview.ts
+ * 설명: 등록할 GLB 모델을 팝업에서 회전하고 확대하는 미리보기 렌더러
+ * 작성자: 이희원
+ * 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
+import { releaseLookup } from '@/entities/facility/lib/rendererLookup.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { Point3 } from '@bem/map3d'
@@ -49,6 +50,7 @@ export const createGlbImportPreview = (
   controls.minDistance = 0.18
   controls.maxDistance = 20
 
+  /** 미리보기 프레임 출력 */
   const render = () => renderer.render(scene, camera)
   const grid = new THREE.GridHelper(3, 12)
   grid.rotateX(Math.PI / 2)
@@ -76,6 +78,7 @@ export const createGlbImportPreview = (
   }
 
   let measured = false
+  /** 표시 영역 크기에 맞춰 투영과 출력 크기 갱신 */
   const resize = () => {
     if (!host.clientWidth || !host.clientHeight) return
     renderer.setSize(host.clientWidth, host.clientHeight, false)
@@ -95,6 +98,7 @@ export const createGlbImportPreview = (
     observer.disconnect()
     controls.removeEventListener('change', render)
     controls.dispose()
+    releaseLookup(renderer, scene)
     model.removeFromParent()
     environment.dispose()
     grid.dispose()

@@ -1,5 +1,8 @@
 /**
- * 개별 조명 편집과 실행 취소 및 렌더링 캐시의 실제 화면 회귀 검증
+ * 파일명: check-light-angles.mjs
+ * 설명: 개별 조명 편집과 실행 취소 및 렌더링 캐시의 실제 화면 회귀 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -9,9 +12,7 @@ import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const output = await fs.mkdtemp(path.join(os.tmpdir(), 'mgs-light-angles-'))
 const server = await createServer({
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },

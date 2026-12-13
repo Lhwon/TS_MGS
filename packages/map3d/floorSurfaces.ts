@@ -1,8 +1,8 @@
 /**
-  ● 파일명: floorSurfaces.ts
-  ● 설명: 밀리미터 단위 바닥 경계와 반복 재질을 지도 하단에 표시하는 렌더러
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: floorSurfaces.ts
+ * 설명: 밀리미터 단위 바닥 경계와 반복 재질을 지도 하단에 표시하는 렌더러
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import * as THREE from 'three'
 import {
@@ -127,6 +127,7 @@ export const createFloorSurfaces = (
     meshes = []
   }
 
+  /** 바닥 재질의 조명 반영 */
   const applySurfaceLight = ({
     geometry,
     material,
@@ -191,15 +192,15 @@ export const createFloorSurfaces = (
               const url = URL.createObjectURL(new Blob([bytes]))
               try {
                 const texture = await new THREE.TextureLoader().loadAsync(url)
-                if (disposed) texture.dispose()
-                else entry!.texture = texture
+                if (disposed || !entry || externalTextures.get(key) !== entry) texture.dispose()
+                else entry.texture = texture
                 return texture
               } finally {
                 URL.revokeObjectURL(url)
               }
             })
             .catch((error: unknown) => {
-              externalTextures.delete(key)
+              if (externalTextures.get(key) === entry) externalTextures.delete(key)
               throw error
             })
           entry = { pending }
@@ -212,21 +213,23 @@ export const createFloorSurfaces = (
 
   /** 바닥 경계의 길이와 설정한 패턴 간격으로 반복 좌표를 구성 */
   const setAreas = (areas?: FloorArea[]) => {
-    if (areas === current) return
-    current = areas
-    clear()
+    // 문서 복귀 시 완료되지 않은 다른 바닥 요청도 해제
+    if (areas === current && !externalTextures.size) return
     const requested = new Set(
       (areas ?? []).flatMap(({ material, texture }) =>
         texture ? [material + ':' + texture.hash] : [],
       ),
     )
     for (const [key, entry] of externalTextures)
-      if (!requested.has(key) && entry.texture) {
-        entry.texture.dispose()
+      if (!requested.has(key)) {
+        entry.texture?.dispose()
         externalTextures.delete(key)
       }
+    if (areas === current) return
+    current = areas
+    clear()
     for (const [index, area] of (areas ?? []).entries()) {
-      const origin = area.points[0]!
+      const origin = area.points[0]
       const showroomEpoxy = area.material === 'showroom-epoxy'
       const shape = new THREE.Shape(
         area.points.map((point) => new THREE.Vector2(point.x - origin.x, point.y - origin.y)),
@@ -343,6 +346,7 @@ export const createFloorSurfaces = (
     textures.clear()
   }
 
+  /** 환경광 표시 상태 동기화 */
   const setEnvironmentEnabled = (enabled: boolean) => {
     if (!environment) return
     const envMap = enabled ? environment : null

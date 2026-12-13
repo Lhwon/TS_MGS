@@ -1,5 +1,8 @@
 /**
- * 단품 파렛트의 내장 리소스와 모델 로딩 호환성 및 다각도 미리보기 검증
+ * 파일명: check-reference-pallets.mjs
+ * 설명: 단품 파렛트의 내장 리소스와 모델 로딩 호환성 및 다각도 미리보기 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -10,10 +13,10 @@ import { createServer } from 'vite'
 import ts from 'typescript'
 
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const directory = path.resolve('public/models/pallets')
+// 검증 캡처의 제품 자산 덮어쓰기 방지 및 명시적인 대표 이미지 갱신 지원
+const updateHero = process.argv.includes('--update-hero')
 const review = await fs.mkdtemp(path.join(os.tmpdir(), 'mgs-pallet-review-'))
 const validatorSource = await fs.readFile('packages/map3d/glbData.ts', 'utf8')
 const validator = await import(
@@ -137,7 +140,10 @@ try {
     for (const angle of ['hero', 'side', 'top', 'underside']) {
       await page.evaluate((angle) => window.angle(angle), angle)
       await page.screenshot({
-        path: path.join(angle === 'hero' ? directory : review, `${color}-${angle}.png`),
+        path: path.join(
+          updateHero && angle === 'hero' ? directory : review,
+          `${color}-${angle}.png`,
+        ),
       })
     }
     reports.push(report)

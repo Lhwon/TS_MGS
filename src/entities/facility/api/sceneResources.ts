@@ -1,3 +1,9 @@
+/**
+ * 파일명: sceneResources.ts
+ * 설명: 설비 장면 자원 관리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   sceneResourceHash,
   type FacilityDocument,
@@ -8,6 +14,7 @@ import {
 /** 웹 편집에서 등록한 바닥 이미지의 해시별 원본 보관 */
 const registeredTextures = new Map<string, ArrayBuffer>()
 const projectReaders = new Map<string, SceneResourceReader>()
+/** 장면 자원 재사용을 위한 비교 키 반환 */
 const resourceKey = ({ uri, hash }: SceneResource) => uri.toLowerCase() + ':' + hash
 
 /** 열린 웹 프로젝트의 리소스를 배치 및 실행 취소에서 재사용 */
@@ -60,7 +67,7 @@ export const registerFloorTexture = async (file: File): Promise<SceneResource> =
     context.fillStyle = '#ffffff'
     context.fillRect(0, 0, canvas.width, canvas.height)
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob>((resolve, reject) =>
+    const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (value) =>
           value?.type === 'image/webp'
@@ -68,8 +75,8 @@ export const registerFloorTexture = async (file: File): Promise<SceneResource> =
             : reject(new Error('WebP 이미지 변환을 지원하지 않습니다.')),
         'image/webp',
         0.92,
-      ),
-    )
+      )
+    })
     if (blob.size > 12 * 1024 * 1024) throw new Error('변환된 바닥 이미지는 12MB 이하여야 합니다.')
     const bytes = await blob.arrayBuffer()
     if (window.desktop?.stageSceneTexture) return window.desktop.stageSceneTexture(bytes)

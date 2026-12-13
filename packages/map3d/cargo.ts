@@ -1,4 +1,10 @@
-import type { FacilityAsset, FacilityDocument } from './index'
+/**
+ * 파일명: cargo.ts
+ * 설명: 화물 제원과 배치 기준
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
+import type { FacilityAsset, FacilityDocument } from './facilityTypes'
 import { cargoModels } from './cargo-models'
 
 const models = new Map(cargoModels.map((asset) => [asset.id, asset]))

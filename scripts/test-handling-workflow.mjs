@@ -1,11 +1,15 @@
+/**
+ * 파일명: test-handling-workflow.mjs
+ * 설명: 물류 설비 편집 흐름 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const output = path.resolve('artifacts/handling-models')
 await fs.mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
@@ -55,8 +59,11 @@ try {
       (await import('/src/features/facility-editor/model/studio.ts'))
         .useFacilityEditor()
         .document.assets.filter(({ id }) =>
-          /(?:wooden-crate(?:-stack)?|centering-station|double-deck-conveyor|quick-shutter-(?:open|closed))$/.test(id),
-        ).map(({ id }) => id),
+          /(?:wooden-crate(?:-stack)?|centering-station|double-deck-conveyor|quick-shutter-(?:open|closed))$/.test(
+            id,
+          ),
+        )
+        .map(({ id }) => id),
     ),
   )
   const meshes = {}
@@ -88,9 +95,7 @@ try {
       })
       return count
     })
-    await page
-      .locator('.facility-canvas-wrap')
-      .screenshot({ path: path.join(output, `${id}.png`) })
+    await page.locator('.facility-canvas-wrap').screenshot({ path: path.join(output, `${id}.png`) })
     await page.getByTestId('instance-remove').click()
   }
   const stableSave = await page.evaluate(async () => {

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: generate-equipment-models.mjs
-  ● 설명: 기본 설비와 보관 랙의 재현 가능한 GLB 모델 및 라이브러리 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: generate-equipment-models.mjs
+ * 설명: 기본 설비와 보관 랙의 재현 가능한 GLB 모델 및 라이브러리 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
@@ -39,8 +39,8 @@ const handlingIds = new Set(['centering-station', 'double-deck-conveyor'])
 // 기본 설비 파일 출력 경로
 const output = 'public/models/default-equipment'
 await fs.mkdir(output, { recursive: true })
-const unitBox = new THREE.BoxGeometry(1, 1, 1),
-  unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 16)
+const unitBox = new THREE.BoxGeometry(1, 1, 1)
+const unitCylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, 16)
 const materials = Object.fromEntries(
   Object.entries({
     steel: '#71838c',
@@ -212,7 +212,8 @@ const storageRack = (levels) => {
       box(rack, 'rackFoot', x, y, 6, 100, 100, 12).name = `rack-foot-${x}-${y}`
       box(rack, 'rackFrame', x, y, 20, 94, 94, 16).name = 'rack-base-riser'
       for (const offset of [-33, 33])
-        cylinder(rack, 'fastener', x + offset, y - Math.sign(offset) * 46, 15, 7, 6).name = 'rack-anchor-bolt'
+        cylinder(rack, 'fastener', x + offset, y - Math.sign(offset) * 46, 15, 7, 6).name =
+          'rack-anchor-bolt'
     }
     for (let floor = 0; floor < levels; floor++) {
       const base = floor * pitch
@@ -328,7 +329,7 @@ console.log(`Generated ${assets.length} static GLB models`)
 if (!handlingOnly && !rackOnly)
   await fs.writeFile(
     'packages/map3d/cargo-models.ts',
-    `import type { FacilityAsset } from './index'\n\n// 모델 생성기로 관리하는 공통 캐리어 원본\nexport const cargoModels: readonly FacilityAsset[] = ${JSON.stringify(assets.filter((asset) => cargoIds.has(asset.id.replace('builtin-', ''))))}\n`,
+    `import type { FacilityAsset } from './facilityTypes'\n\n// 모델 생성기로 관리하는 공통 캐리어 원본\nexport const cargoModels: readonly FacilityAsset[] = ${JSON.stringify(assets.filter((asset) => cargoIds.has(asset.id.replace('builtin-', ''))))}\n`,
   )
 unitBox.dispose()
 unitCylinder.dispose()

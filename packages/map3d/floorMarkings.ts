@@ -1,3 +1,9 @@
+/**
+ * 파일명: floorMarkings.ts
+ * 설명: 바닥 표식 모델과 좌표 처리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import type { FloorPoint } from './floorAreas'
 
 export const floorMarkingLabels = {
@@ -34,12 +40,12 @@ export const canDrawFloorMarking = ({ shape, points, widthMm }: FloorMarkingDraf
   if (!Number.isFinite(widthMm) || widthMm < 1 || widthMm > 10000) return false
   if (shape === 'line' ? points.length < required : points.length !== required) return false
   const [a, b, c] = points
-  const dx = b!.x - a!.x
-  const dy = b!.y - a!.y
+  const dx = b.x - a.x
+  const dy = b.y - a.y
   if (shape === 'rectangle') return dx !== 0 && dy !== 0
   if (shape === 'circle') return dx !== 0 || dy !== 0
-  if (shape === 'triangle') return Math.abs(dx * (c!.y - a!.y) - dy * (c!.x - a!.x)) >= 2
-  return points.every((p, i) => i === 0 || p.x !== points[i - 1]!.x || p.y !== points[i - 1]!.y)
+  if (shape === 'triangle') return Math.abs(dx * (c.y - a.y) - dy * (c.x - a.x)) >= 2
+  return points.every((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y)
 }
 
 /** 도료 표식을 기존 설계 버전에서 선택적으로 읽고 좌표와 외관 검증 */

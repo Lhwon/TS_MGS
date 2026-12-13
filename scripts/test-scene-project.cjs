@@ -1,3 +1,9 @@
+/**
+ * 파일명: test-scene-project.cjs
+ * 설명: 장면 프로젝트 저장 및 복원 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -43,7 +49,10 @@ const main = async () => {
       loadURL = async () => {}
       on = () => {}
     },
-    ipcMain: { handle: (name, callback) => handlers.set(name, callback), on: (name, callback) => events.set(name, callback) },
+    ipcMain: {
+      handle: (name, callback) => handlers.set(name, callback),
+      on: (name, callback) => events.set(name, callback),
+    },
     Menu: { setApplicationMenu: () => {} },
     shell: {},
     dialog: {
@@ -81,24 +90,61 @@ const main = async () => {
   model.writeUInt32LE(0x4e4f534a, 16)
   geometry.copy(model, 20)
   const hash = createHash('sha256').update(model).digest('hex')
+  /** 장면 테스트용 자산 구성 */
   const makeAsset = (id) => ({
-    id, name: id, kind: 'equipment', parts: [],
+    id,
+    name: id,
+    kind: 'equipment',
+    parts: [],
     glb: { data: model.toString('base64'), size: { x: 1, y: 1, z: 1 }, sourceName: 'same.glb' },
   })
-  const placed = (id, assetId, x) => ({ id, assetId, name: id, position: { x, y: 10, z: 2 }, rotation: 45 })
+  /** 배치된 모델 상태 조회 */
+  const placed = (id, assetId, x) => ({
+    id,
+    assetId,
+    name: id,
+    position: { x, y: 10, z: 2 },
+    rotation: 45,
+  })
   const document = {
-    format: 'bem-map3d', version: 1, units: 'mm', coordinates: 'mgs-xy-z-up',
+    format: 'bem-map3d',
+    version: 1,
+    units: 'mm',
+    coordinates: 'mgs-xy-z-up',
     mapRef: { name: '20261027_120000.jmapx', geometryKey: 'test' },
     assets: ['rack-A', 'rack-B', 'Unplaced'].map(makeAsset),
     instances: [placed('a', 'rack-A', 0), placed('b', 'rack-B', 3), placed('c', 'rack-A', 5)],
-    floorMarkings: [{
-      id: 'paint', name: 'Yellow triangle', shape: 'triangle', color: '#ffcc00', widthMm: 100, filled: true,
-      points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 10 }],
-    }],
-    floors: [{
-      id: 'floor', name: 'Showroom', material: 'showroom-epoxy', color: '#cccccc', repeatMm: 4800, rotation: 0,
-      points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
-    }],
+    floorMarkings: [
+      {
+        id: 'paint',
+        name: 'Yellow triangle',
+        shape: 'triangle',
+        color: '#ffcc00',
+        widthMm: 100,
+        filled: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+          { x: 0, y: 10 },
+        ],
+      },
+    ],
+    floors: [
+      {
+        id: 'floor',
+        name: 'Showroom',
+        material: 'showroom-epoxy',
+        color: '#cccccc',
+        repeatMm: 4800,
+        rotation: 0,
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 },
+          { x: 10, y: 10 },
+          { x: 0, y: 10 },
+        ],
+      },
+    ],
   }
   const legacyContent = JSON.stringify(document)
   const operator = createSceneAccess()
@@ -115,10 +161,23 @@ const main = async () => {
       await fs.writeFile(nextMap, 'Ver.25\\n')
       dialogs.push({ canceled: false, filePaths: [nextMap] })
       assert.equal((await handlers.get('map:open')(event)).token, opened.token)
-      const projectState = await fs.readFile(path.join(temporary, 'user-data', 'map-project.json'), 'utf8')
+      const projectState = await fs.readFile(
+        path.join(temporary, 'user-data', 'map-project.json'),
+        'utf8',
+      )
       assert.equal(JSON.parse(projectState).folder, folder)
+      /** 검증에 필요한 현재 데이터 조회 */
       const read = () => handlers.get('scene:read-project')(event, opened.token)
-      const save = (content) => handlers.get('scene:save')(event, content, 'Untitled.map3d.json', opened.token)
+      /** 저장 후 파일 상태 검증 */
+      const prepare = () => handlers.get('scene:prepare-write')(event, opened.token, false)
+      const save = async (content, approval = undefined) =>
+        handlers.get('scene:save')(
+          event,
+          content,
+          'Untitled.map3d.json',
+          opened.token,
+          approval ?? (await prepare()).id,
+        )
       assert.equal(await read(), null)
       const root = path.join(folder, '3D')
       await fs.mkdir(root)
@@ -127,6 +186,14 @@ const main = async () => {
       assert.equal((await read()).content, legacyContent)
       assert.deepEqual(await fs.readdir(root), ['project.map3d.json'])
 
+      const approval = await prepare()
+      assert.equal(approval.exists, true)
+      await fs.writeFile(manifest, legacyContent + ' ')
+      await assert.rejects(() => save(legacyContent, approval.id), /대상 파일이 변경/)
+      await assert.rejects(() => save(legacyContent, approval.id), /저장 위치/)
+      assert.equal(await fs.readFile(manifest, 'utf8'), legacyContent + ' ')
+      // 백업 회귀 검증용 원본 데이터 복원
+      await fs.writeFile(manifest, legacyContent)
       const saved = await save(legacyContent)
       const v2 = parseFacilityDocument(saved.content)
       assert.equal(v2.version, 2)
@@ -134,11 +201,20 @@ const main = async () => {
       assert.equal(saved.name, 'project.map3d.json')
       assert.deepEqual(v2.instances, document.instances)
       assert.deepEqual(parseFacilitySceneFile(await read()).floorMarkings, document.floorMarkings)
-      assert.deepEqual(v2.assets.map(({ id }) => id), ['rack-A', 'rack-B'])
-      assert.deepEqual(v2.assets.map(({ glb }) => glb.hash), [hash, hash])
+      assert.deepEqual(
+        v2.assets.map(({ id }) => id),
+        ['rack-A', 'rack-B'],
+      )
+      assert.deepEqual(
+        v2.assets.map(({ glb }) => glb.hash),
+        [hash, hash],
+      )
       assert.equal(v2.assets[0].glb.uri, v2.assets[1].glb.uri)
       assert.ok(v2.assets.every(({ glb }) => !('data' in glb)))
-      assert.deepEqual(parseFacilitySceneFile(await read()).assets.map(({ id }) => id), ['rack-A', 'rack-B', 'Unplaced'])
+      assert.deepEqual(
+        parseFacilitySceneFile(await read()).assets.map(({ id }) => id),
+        ['rack-A', 'rack-B', 'Unplaced'],
+      )
       const backup = (await fs.readdir(root)).find((name) => name.endsWith('.bak'))
       assert.equal(await fs.readFile(path.join(root, backup), 'utf8'), legacyContent)
       const texture = v2.floors[0].texture
@@ -154,9 +230,18 @@ const main = async () => {
       assert.deepEqual(await fs.readFile(modelPath), model)
 
       /** 고객사와 공정 이름이 달라진 배포본의 운영 리소스 조회 */
-      const copiedRoot = path.join(temporary, 'deployment', company + '-copy', 'RCS', 'Line B', 'MAP')
+      const copiedRoot = path.join(
+        temporary,
+        'deployment',
+        company + '-copy',
+        'RCS',
+        'Line B',
+        'MAP',
+      )
       await fs.cp(folder, copiedRoot, { recursive: true })
-      const copied = operator.register(await openNamedMapScene(temporary, company + '-copy', 'Line B'))
+      const copied = operator.register(
+        await openNamedMapScene(temporary, company + '-copy', 'Line B'),
+      )
       assert(!copied.catalog)
       const configured = operator.register(
         await openNamedMapScene(path.join(temporary, 'deployment'), company + '-copy', 'Line B'),
@@ -165,7 +250,12 @@ const main = async () => {
       const ref = v2.assets[0].glb
       assert.deepEqual(await operator.read(ref, copied.grant), model)
       assert.ok((await operator.read(texture, copied.grant, true)).length > 12)
-      for (const uri of ['../outside.glb', 'C:/outside.glb', 'https://outside.test/a.glb', 'models/CON.glb'])
+      for (const uri of [
+        '../outside.glb',
+        'C:/outside.glb',
+        'https://outside.test/a.glb',
+        'models/CON.glb',
+      ])
         assert.throws(() => operator.read({ uri, hash }, copied.grant), /상대경로/)
       const copiedModel = path.join(copiedRoot, '3D', ref.uri)
       await fs.writeFile(copiedModel, Buffer.alloc(model.length))
@@ -174,7 +264,11 @@ const main = async () => {
       await assert.rejects(() => operator.read(ref, copied.grant), /찾을 수/)
       const copiedModels = path.dirname(copiedModel)
       await fs.rmdir(copiedModels)
-      await fs.symlink(path.dirname(modelPath), copiedModels, process.platform === 'win32' ? 'junction' : 'dir')
+      await fs.symlink(
+        path.dirname(modelPath),
+        copiedModels,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      )
       await assert.rejects(() => operator.read(ref, copied.grant), /링크|정션/)
 
       const damaged = parseFacilitySceneFile(changedResult)
@@ -194,31 +288,66 @@ const main = async () => {
       assert.equal(await fs.readFile(map, 'utf8'), 'Ver.25\\n')
 
       /** 사용자 이미지의 임시 등록과 중복 저장 방지 및 파일명 복원 검증 */
-      const imageBytes = await fs.readFile(path.resolve(__dirname, '../packages/map3d/showroom-epoxy.webp'))
-      const imageBuffer = imageBytes.buffer.slice(imageBytes.byteOffset, imageBytes.byteOffset + imageBytes.byteLength)
+      const imageBytes = await fs.readFile(
+        path.resolve(__dirname, '../packages/map3d/showroom-epoxy.webp'),
+      )
+      const imageBuffer = imageBytes.buffer.slice(
+        imageBytes.byteOffset,
+        imageBytes.byteOffset + imageBytes.byteLength,
+      )
       const imageRef = await handlers.get('scene:stage-texture')(event, imageBuffer)
       assert.deepEqual(await handlers.get('scene:stage-texture')(event, imageBuffer), imageRef)
       const readImage = await handlers.get('scene:read-resource')(event, imageRef)
       assert.deepEqual(Buffer.from(readImage), imageBytes)
-      await assert.rejects(() => handlers.get('scene:stage-texture')(event, new ArrayBuffer(12)), /이미지/)
-      assert.throws(() => handlers.get('scene:stage-texture')({ ...event, sender: {} }, imageBuffer), /허용/)
+      await assert.rejects(
+        () => handlers.get('scene:stage-texture')(event, new ArrayBuffer(12)),
+        /이미지/,
+      )
+      assert.throws(
+        () => handlers.get('scene:stage-texture')({ ...event, sender: {} }, imageBuffer),
+        /허용/,
+      )
       const custom = parseFacilitySceneFile(changedResult)
-      custom.floors[0] = { ...custom.floors[0], material: 'epoxy', texture: imageRef, textureName: '사용자 바닥.webp' }
-      custom.floors[0].finish = { roughness: 0.15, reflectionStrength: 0.8, reflectionBlur: 0.2, clearcoat: 0.9 }
+      custom.floors[0] = {
+        ...custom.floors[0],
+        material: 'epoxy',
+        texture: imageRef,
+        textureName: '사용자 바닥.webp',
+      }
+      custom.floors[0].finish = {
+        roughness: 0.15,
+        reflectionStrength: 0.8,
+        reflectionBlur: 0.2,
+        clearcoat: 0.9,
+      }
       const customSaved = await save(JSON.stringify(custom))
       assert.equal(parseFacilitySceneFile(customSaved).floors[0].textureName, '사용자 바닥.webp')
-      assert.deepEqual(parseFacilitySceneFile(customSaved).floors[0].finish, custom.floors[0].finish)
+      assert.deepEqual(
+        parseFacilitySceneFile(customSaved).floors[0].finish,
+        custom.floors[0].finish,
+      )
       const texturePath = path.join(root, imageRef.uri)
       const textureStat = await fs.stat(texturePath)
       custom.floors[0].rotation = 30
       await save(JSON.stringify(custom))
       assert.equal((await fs.stat(texturePath)).mtimeMs, textureStat.mtimeMs)
-      assert.equal((await fs.readdir(path.dirname(texturePath))).filter((name) => name === path.basename(texturePath)).length, 1)
+      assert.equal(
+        (await fs.readdir(path.dirname(texturePath))).filter(
+          (name) => name === path.basename(texturePath),
+        ).length,
+        1,
+      )
       const badName = structuredClone(custom)
       badName.floors[0].textureName = 1
-      assert.throws(() => parseFacilityDocument(JSON.stringify({ ...badName, version: 2 })), /이미지 이름/)
+      assert.throws(
+        () => parseFacilityDocument(JSON.stringify({ ...badName, version: 2 })),
+        /이미지 이름/,
+      )
 
-      assert.equal(await handlers.get('scene:export')(event, JSON.stringify(custom), opened.token), root)
+      assert.equal(
+        await handlers.get('scene:export')(event, JSON.stringify(custom), opened.token),
+        root,
+      )
       const output = await fs.readFile(path.join(root, 'map3d.json'), 'utf8')
       assert.equal(parseFacilityDocument(output).version, 2)
       assert.equal(JSON.parse(output).editorCatalog, undefined)
@@ -240,7 +369,9 @@ const main = async () => {
       recursive: true,
     })
     await assert.rejects(() => openNamedMapScene(temporary, 'site-a', 'Line A'), /여러 개/)
-    console.log('Scene project storage: Version 1 backup, Version 2, dedup, textures, renamed deployment, integrity, junction, rollback and tokens passed')
+    console.log(
+      'Scene project storage: Version 1 backup, Version 2, dedup, textures, renamed deployment, integrity, junction, rollback and tokens passed',
+    )
   } finally {
     await fs.rm(temporary, { recursive: true, force: true })
   }

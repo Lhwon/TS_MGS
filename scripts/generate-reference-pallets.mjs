@@ -1,5 +1,8 @@
 /**
- * 현장 사진을 참고한 단품 플라스틱 파렛트의 형상과 내장 재질 생성
+ * 파일명: generate-reference-pallets.mjs
+ * 설명: 현장 사진을 참고한 단품 플라스틱 파렛트의 형상과 내장 재질 생성
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
@@ -47,12 +50,12 @@ const rubber = new THREE.MeshStandardMaterial({
 
 /** 사출 금형의 부드러운 모서리를 재현하는 둥근 윤곽 구성 */
 const rounded = (x, y, width, height, radius, Constructor = THREE.Path) => {
-  const p = new Constructor(),
-    l = x - width / 2,
-    r = x + width / 2,
-    b = y - height / 2,
-    t = y + height / 2,
-    a = Math.min(radius, width / 2, height / 2)
+  const p = new Constructor()
+  const l = x - width / 2
+  const r = x + width / 2
+  const b = y - height / 2
+  const t = y + height / 2
+  const a = Math.min(radius, width / 2, height / 2)
   if (a >= 0.008) {
     for (const [cx, cy, start] of [
       [r - a, b + a, -Math.PI / 2],
@@ -61,9 +64,9 @@ const rounded = (x, y, width, height, radius, Constructor = THREE.Path) => {
       [l + a, b + a, Math.PI],
     ]) {
       for (let step = 0; step <= 8; step++) {
-        const angle = start + (step * Math.PI) / 16,
-          px = cx + Math.cos(angle) * a,
-          py = cy + Math.sin(angle) * a
+        const angle = start + (step * Math.PI) / 16
+        const px = cx + Math.cos(angle) * a
+        const py = cy + Math.sin(angle) * a
         if (!p.curves.length && step === 0 && start === -Math.PI / 2) p.moveTo(px, py)
         else p.lineTo(px, py)
       }
@@ -117,14 +120,14 @@ const block = (x, y, z, w, d, h, radius = 0.003) => {
 /** 배수 구멍과 미끄럼 방지 패드를 포함한 격자 데크 구성 */
 const deck = (bottom, underside = false) => {
   const shape = rounded(0, 0, 1.097, 1.097, 0.039, THREE.Shape)
-  const pitch = 0.033,
-    rows = underside ? 32 : 44,
-    pitchY = 1.056 / rows,
-    pad = [-0.462, 0, 0.462]
+  const pitch = 0.033
+  const rows = underside ? 32 : 44
+  const pitchY = 1.056 / rows
+  const pad = [-0.462, 0, 0.462]
   for (let row = 0; row < rows; row++)
     for (let column = 0; column < 32; column++) {
-      const x = (column - 15.5) * pitch,
-        y = (row - (rows - 1) / 2) * pitchY
+      const x = (column - 15.5) * pitch
+      const y = (row - (rows - 1) / 2) * pitchY
       if (pad.some((px) => Math.abs(x - px) < 0.059) && pad.some((py) => Math.abs(y - py) < 0.059))
         continue
       if (Math.abs(x) > 0.49 && Math.abs(y) > 0.49) continue
@@ -134,9 +137,9 @@ const deck = (bottom, underside = false) => {
     for (const y of pad) {
       const hole = new THREE.Path()
       for (let i = 0; i <= 32; i++) {
-        const angle = (i * Math.PI) / 16,
-          px = x + Math.cos(angle) * 0.0186,
-          py = y + Math.sin(angle) * 0.0186
+        const angle = (i * Math.PI) / 16
+        const px = x + Math.cos(angle) * 0.0186
+        const py = y + Math.sin(angle) * 0.0186
         if (i === 0) hole.moveTo(px, py)
         else hole.lineTo(px, py)
       }
@@ -202,10 +205,10 @@ for (let side = 0; side < 4; side++) {
   sideMatrix.premultiply(new THREE.Matrix4().makeRotationZ((side * Math.PI) / 2))
   add(extrude(face, 0.006, 0.0015), blue, sideMatrix)
   for (const center of [-0.256, 0.256]) {
-    const positions = [],
-      indices = [],
-      uv = [],
-      rings = []
+    const positions = []
+    const indices = []
+    const uv = []
+    const rings = []
     for (const [depth, width, height, radius] of [
       [0.004, 0.335, 0.096, 0.023],
       [-0.003, 0.328, 0.089, 0.021],
@@ -221,8 +224,8 @@ for (let side = 0; side < 4; side++) {
     const count = rings[0].length
     for (let row = 0; row < rings.length - 1; row++)
       for (let i = 0; i < count - 1; i++) {
-        const a = row * count + i,
-          b = a + count
+        const a = row * count + i
+        const b = a + count
         indices.push(a, a + 1, b, b, a + 1, b + 1)
       }
     const mouth = new THREE.BufferGeometry()
@@ -260,13 +263,13 @@ const compact = () => {
   for (const [material, geometries] of parts) {
     const merged = mergeGeometries(geometries)
     geometries.forEach((geometry) => geometry.dispose())
-    const p = merged.attributes.position,
-      n = merged.attributes.normal,
-      uv = merged.attributes.uv
+    const p = merged.attributes.position
+    const n = merged.attributes.normal
+    const uv = merged.attributes.uv
     for (let i = 0; i < p.count; i++) {
-      const nx = Math.abs(n.getX(i)),
-        ny = Math.abs(n.getY(i)),
-        nz = Math.abs(n.getZ(i))
+      const nx = Math.abs(n.getX(i))
+      const ny = Math.abs(n.getY(i))
+      const nz = Math.abs(n.getZ(i))
       uv.setXY(
         i,
         (nz > nx && nz > ny ? p.getX(i) : ny > nx ? p.getX(i) : p.getY(i)) * 12,
@@ -282,8 +285,8 @@ const compact = () => {
     mesh.name = material.name
     root.add(mesh)
   }
-  const bounds = new THREE.Box3().setFromObject(root),
-    size = bounds.getSize(new THREE.Vector3())
+  const bounds = new THREE.Box3().setFromObject(root)
+  const size = bounds.getSize(new THREE.Vector3())
   for (const mesh of root.children) {
     mesh.geometry.translate(
       -(bounds.min.x + bounds.max.x) / 2,
@@ -307,9 +310,10 @@ const crc = (bytes) => {
 
 /** 외부 파일 참조 없이 사용할 수 있는 표면 이미지 생성 */
 const png = (width, pixel) => {
+  /** GLB 데이터 청크 구성 */
   const chunk = (type, data) => {
-    const content = Buffer.concat([Buffer.from(type), data]),
-      result = Buffer.alloc(data.length + 12)
+    const content = Buffer.concat([Buffer.from(type), data])
+    const result = Buffer.alloc(data.length + 12)
     result.writeUInt32BE(data.length)
     content.copy(result, 4)
     result.writeUInt32BE(crc(content), result.length - 4)
@@ -337,15 +341,17 @@ const png = (width, pixel) => {
 
 /** 사출 플라스틱의 미세한 거칠기와 마모를 재현하는 내장 재질 구성 */
 const textures = (buffer) => {
-  const length = buffer.readUInt32LE(12),
-    json = JSON.parse(buffer.subarray(20, 20 + length))
+  const length = buffer.readUInt32LE(12)
+  const json = JSON.parse(buffer.subarray(20, 20 + length))
   const raw = buffer.subarray(28 + length, 28 + length + json.buffers[0].byteLength)
   const segments = [raw]
   let offset = raw.length
+  /** 표면 결의 변화량 계산 */
   const noise = (x, y) => {
     const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123
     return h - Math.floor(h)
   }
+  /** 텍스처의 높이값 계산 */
   const height = (x, y) =>
     noise((x + 512) % 512, (y + 512) % 512) * 0.6 + Math.sin(x * 0.11 + Math.sin(y * 0.07)) * 0.13
   const maps = [
@@ -361,10 +367,10 @@ const textures = (buffer) => {
       return [255, 230 + noise(x, y) * 15 + scratch, 0]
     }),
     png(512, (x, y) => {
-      const grain = noise(x, y) * 4,
-        scuff =
-          Math.pow(Math.max(0, Math.sin(x * 0.011 + y * 0.23)), 48) *
-          (noise(x >> 4, y >> 4) > 0.85 ? 4 : 0)
+      const grain = noise(x, y) * 4
+      const scuff =
+        Math.pow(Math.max(0, Math.sin(x * 0.011 + y * 0.23)), 48) *
+        (noise(x >> 4, y >> 4) > 0.85 ? 4 : 0)
       return [249 + grain + scuff, 249 + grain + scuff, 249 + grain + scuff]
     }),
   ]
@@ -393,8 +399,8 @@ const textures = (buffer) => {
     description:
       'Single reference HDPE pallet, estimated 1100 x 1100 x 150 mm, Y up, bottom centre origin',
   }
-  const source = Buffer.from(JSON.stringify(json)),
-    text = Buffer.concat([source, Buffer.alloc((4 - (source.length % 4)) % 4, 32)])
+  const source = Buffer.from(JSON.stringify(json))
+  const text = Buffer.concat([source, Buffer.alloc((4 - (source.length % 4)) % 4, 32)])
   const result = Buffer.alloc(28 + text.length + binary.length)
   result.writeUInt32LE(0x46546c67)
   result.writeUInt32LE(2, 4)
@@ -408,8 +414,8 @@ const textures = (buffer) => {
   return result
 }
 
-const root = compact(),
-  reports = []
+const root = compact()
+const reports = []
 for (const [name, color] of [
   ['blue', '#172d70'],
   ['yellow', '#f2bf00'],

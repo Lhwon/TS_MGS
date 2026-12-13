@@ -1,24 +1,17 @@
 /**
-  ● 파일명: wallDoors.ts
-  ● 설명: 벽에 부착되는 문과 창문의 치수 검증 및 개구부 형상 구성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-20
+ * 파일명: wallDoors.ts
+ * 설명: 벽에 부착되는 문과 창문의 치수 검증 및 개구부 형상 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-20
  */
-import type { FacilityAsset, FacilityInstance, FacilityPart, Point3 } from './index'
-
-export interface WallDoor {
-  id: string
-  offset: number
-  width: number
-  height: number
-  kind?: 'door' | 'window'
-  sill?: number
-  /** 내장 여닫이문의 문짝을 90도 열린 위치에 표시할지 여부 */
-  open?: boolean
-  /** 벽을 비우고 기존 채움 형상 대신 표시할 배치 식별자 */
-  modelId?: string
-}
-
+import type {
+  FacilityAsset,
+  FacilityInstance,
+  FacilityPart,
+  Point3,
+  WallDoor,
+} from './facilityTypes'
+export type { WallDoor } from './facilityTypes'
 /** 문과 창문의 치수와 위치를 보존할 수 있는 벽의 최소 가로와 높이 */
 export const wallDoorLimits = (doors: WallDoor[]) => ({
   width: Math.max(0, ...doors.map((door) => 2 * Math.abs(door.offset) + door.width)),
@@ -162,8 +155,8 @@ export const parseWallDoors = (
     })
     .sort((a, b) => a.offset - a.width / 2 - (b.offset - b.width / 2))
   for (let i = 1; i < doors.length; i++) {
-    const a = doors[i - 1]!,
-      b = doors[i]!
+    const a = doors[i - 1]
+    const b = doors[i]
     if (a.offset + a.width / 2 > b.offset - b.width / 2)
       throw new Error('같은 벽에서 문과 창문의 가로 위치가 겹칩니다.')
   }
@@ -174,9 +167,9 @@ export const parseWallDoors = (
 export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance): FacilityPart[] => {
   const body = wallBody(asset)
   if (!body || !instance.wallDoors?.length) return asset.parts
-  const sx = instance.scale?.x ?? 1,
-    sy = instance.scale?.y ?? 1,
-    sz = instance.scale?.z ?? 1
+  const sx = instance.scale?.x ?? 1
+  const sy = instance.scale?.y ?? 1
+  const sz = instance.scale?.z ?? 1
   const left = body.position.x - body.size.x / 2
   const bottom = body.position.z - body.size.z / 2
   const top = bottom + body.size.z

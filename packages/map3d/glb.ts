@@ -1,3 +1,9 @@
+/**
+ * 파일명: glb.ts
+ * 설명: GLB 모델 로딩 및 장면 구성
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -159,7 +165,10 @@ const findDoorHinge = (part: THREE.Mesh): DoorHinge | undefined => {
   while (node) {
     const value: unknown = node.userData.doorSwingDegrees ?? node.userData.bemDoorSwingDegrees
     if (value !== undefined)
-      return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) > 0 && Math.abs(value) <= 180
+      return typeof value === 'number' &&
+        Number.isFinite(value) &&
+        Math.abs(value) > 0 &&
+        Math.abs(value) <= 180
         ? { node, x: 0, z: 0, angle: THREE.MathUtils.degToRad(value) }
         : undefined
     node = node.parent
@@ -180,21 +189,26 @@ const findDoorHinge = (part: THREE.Mesh): DoorHinge | undefined => {
   if (!leaf) return
 
   const pushBarDoor = /^(?:Left|Right)_hinge_painted_fire_door_leaf/i.test(leaf.name)
-  if (!pushBarDoor && !/^(?:Flush_walnut_door_leaf|(?:Left|Right)_hinge_glazed_leaf)/i.test(leaf.name))
+  if (
+    !pushBarDoor &&
+    !/^(?:Flush_walnut_door_leaf|(?:Left|Right)_hinge_glazed_leaf)/i.test(leaf.name)
+  )
     return
 
-  if (/^(Jamb_hinge_plate|Heavy-duty_steel_hinge_knuckle|Hinge_pin_cap)/i.test(part.name))
-    return
+  if (/^(Jamb_hinge_plate|Heavy-duty_steel_hinge_knuckle|Hinge_pin_cap)/i.test(part.name)) return
   const pin = leaf.children.find(({ name }) => /^Heavy-duty_steel_hinge_knuckle/i.test(name))
   if (!pin) return
 
   // 경첩 반대편 철판에 체결된 고정 나사는 문틀에 유지
   const side = Math.sign(pin.position.x)
-  if (/^(Countersunk_fixing|Fastener_drive_recess)/i.test(part.name) &&
-      (part.position.x - pin.position.x) * side > 0) return
+  if (
+    /^(Countersunk_fixing|Fastener_drive_recess)/i.test(part.name) &&
+    (part.position.x - pin.position.x) * side > 0
+  )
+    return
 
   const { x, z } = pin.position
-  return { node: leaf, x, z, angle: (pushBarDoor ? -side : side) * Math.PI / 2 }
+  return { node: leaf, x, z, angle: ((pushBarDoor ? -side : side) * Math.PI) / 2 }
 }
 
 /**
@@ -209,7 +223,8 @@ export const glbDoorOpenMatrix = (part: THREE.Mesh): THREE.Matrix4 => {
 
   // 경첩 아래에 중간 그룹이 있어도 기존 상대 변환을 유지
   const { node, x, z, angle } = hinge
-  return node.matrixWorld.clone()
+  return node.matrixWorld
+    .clone()
     .multiply(new THREE.Matrix4().makeTranslation(x, 0, z))
     .multiply(new THREE.Matrix4().makeRotationY(angle))
     .multiply(new THREE.Matrix4().makeTranslation(-x, 0, -z))
@@ -226,7 +241,10 @@ export class GlbModelCache {
 
   /** 동시 바이너리 해석 수를 제한하고 종료된 요청의 작업 방지 */
   private parse = async (read: () => Promise<ArrayBuffer> | ArrayBuffer) => {
-    if (this.active >= 4) await new Promise<void>((resolve) => this.waiting.push(resolve))
+    if (this.active >= 4)
+      await new Promise<void>((resolve) => {
+        this.waiting.push(resolve)
+      })
     else this.active++
     try {
       if (this.closed) throw new Error('종료된 모델 캐시입니다.')
@@ -255,7 +273,7 @@ export class GlbModelCache {
     if (this.closed) throw new Error('종료된 모델 캐시입니다.')
     const input =
       typeof data === 'string' || data instanceof ArrayBuffer ? data : (data.data ?? data)
-    const key = typeof input === 'string' || input instanceof ArrayBuffer ? input : input.hash!
+    const key = typeof input === 'string' || input instanceof ArrayBuffer ? input : input.hash
     let source = this.sources.get(key)
     if (!source) {
       const pending = this.parse(() => {

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: floorAreas.ts
-  ● 설명: 작업자가 제작한 바닥 영역과 표면 패턴의 파일 계약
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: floorAreas.ts
+ * 설명: 작업자가 제작한 바닥 영역과 표면 패턴의 파일 계약
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import { parseSceneResource, type SceneResource } from './sceneResources'
 
@@ -45,8 +45,8 @@ export const resolveFloorFinish = (area: Pick<FloorArea, 'material' | 'finish'>)
 export const parseFloorFinish = (value: unknown): Partial<FloorFinish> => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('바닥 광택 설정을 확인하세요.')
-  const input = value as Record<string, unknown>,
-    result: Partial<FloorFinish> = {}
+  const input = value as Record<string, unknown>
+  const result: Partial<FloorFinish> = {}
   for (const key of [
     'roughness',
     'specularIntensity',
@@ -143,13 +143,13 @@ export const parseFloorAreas = (
     })
     let doubledArea = 0
     for (let i = 0; i < points.length; i++) {
-      const a = points[i]!
-      const b = points[(i + 1) % points.length]!
+      const a = points[i]
+      const b = points[(i + 1) % points.length]
       if (a.x === b.x && a.y === b.y) throw new Error('바닥 꼭짓점이 중복되었습니다.')
-      doubledArea += turn(points[0]!, a, b)
+      doubledArea += turn(points[0], a, b)
       for (let j = i + 2; j < points.length; j++) {
         if (i === 0 && j === points.length - 1) continue
-        if (intersects(a, b, points[j]!, points[(j + 1) % points.length]!))
+        if (intersects(a, b, points[j], points[(j + 1) % points.length]))
           throw new Error('바닥 영역의 경계가 서로 교차합니다.')
       }
     }

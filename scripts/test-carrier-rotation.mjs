@@ -1,11 +1,15 @@
+/**
+ * 파일명: test-carrier-rotation.mjs
+ * 설명: 운반체 회전 동작 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import fs from 'node:fs/promises'
 
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 try {
   const page = await browser.newPage({ viewport: { width: 1720, height: 1080 } })
@@ -34,6 +38,7 @@ try {
     .getByRole('button', { name: /나무 박스 적재물 · 단품/ })
     .click()
   await page.getByTestId('place-center').click()
+  await page.getByTestId('instance-links').click()
   const input = page.getByTestId('instance-carrier-rotation').locator('input')
   await assert.equal(await input.isDisabled(), true)
   await page.evaluate(async () => {

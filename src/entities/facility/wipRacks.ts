@@ -1,3 +1,9 @@
+/**
+ * 파일명: wipRacks.ts
+ * 설명: 재공 랙 모델 구성
+ * 작성자: hwlee
+ * 작성일자: 2026-11-18
+ */
 import type { FacilityAsset, FacilityInstance } from '@bem/map3d'
 
 export interface WipRackPort {
@@ -57,7 +63,7 @@ export const buildWipRacks = (ports: WipRackPort[], asset: FacilityAsset): Facil
         if (dy > Math.min(rack.depth, other.depth) / 2 && dx < (rack.width + other.width) / 2)
           depth = Math.min(depth, dy * 0.94)
       }
-      const anchor = [...rack.group].sort((a, b) => a.id.localeCompare(b.id))[0]!
+      const anchor = [...rack.group].sort((a, b) => a.id.localeCompare(b.id))[0]
       return {
         id: `wip-rack-${rack.key}`,
         assetId: asset.id,

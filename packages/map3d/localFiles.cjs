@@ -1,5 +1,8 @@
 /**
- * 편집기와 관제의 삼차원 설계 파일 및 외부 리소스 접근 관리
+ * 파일명: localFiles.cjs
+ * 설명: 편집기와 관제의 삼차원 설계 파일 및 외부 리소스 접근 관리
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
  */
 const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
@@ -9,8 +12,11 @@ const { randomUUID, createHash } = require('node:crypto')
 const jsonLimit = 32 * 1024 * 1024
 const resourceLimit = 12 * 1024 * 1024
 const projectName = 'project.map3d.json'
+/** 백업 파일 비교용 해시 계산 */
 const backupHash = (data) => createHash('sha256').update(data).digest('hex')
+/** 파일 본문 해석 */
 const parse = (content) => JSON.parse(content.replace(/^\uFEFF/, ''))
+/** 누락된 자원 판정 */
 const missing = (cause) => cause?.code === 'ENOENT'
 
 /** 비교에 사용하는 운영체제별 실제 경로 정규화 */
@@ -104,6 +110,7 @@ const checkBytes = (bytes, uri) => {
       if (offset > bytes.length) throw new Error('GLB 청크 길이가 손상되었습니다.')
     }
     const model = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
+    /** 장면 파일 참조 및 위치 검사 */
     const inspect = (value) => {
       if (!value || typeof value !== 'object') return
       for (const [key, entry] of Object.entries(value)) {
@@ -186,6 +193,7 @@ const openSceneFile = async (selected, editor = false) => {
   const content = (await readRegular(path.join(root, name), jsonLimit)).toString('utf8')
   const doc = parse(content)
   const refs = new Map()
+  /** 장면의 파일 참조 누적 */
   const addRefs = (assets, allowCatalog) => {
     if (!Array.isArray(assets) || assets.length > 500)
       throw new Error('모델 정의 형식을 확인하세요.')
@@ -272,6 +280,7 @@ const openMapScene = async (mapDirectory, editor = false) => {
 const createSceneAccess = () => {
   const files = new Map()
   let staging
+  /** 참조 대상 등록 */
   const register = (scene) => {
     if (!scene) return null
     if (!scene.refs.size) return scene.payload
@@ -453,6 +462,7 @@ const saveMapScene = async (mapDirectory, name, content, resolve, options = {}) 
   const mapRoot = await directoryAt(path.resolve(mapDirectory))
   const root = await directoryAt(path.join(mapRoot, '3D'), true)
   const { prepareProjectFiles } = await import('./projectFiles.mjs')
+  /** 검증에 필요한 현재 데이터 조회 */
   const read = (reference, image) => resolve(reference, image)
   const manifest = await prepareProjectFiles(
     doc,
@@ -523,6 +533,7 @@ const saveMapScene = async (mapDirectory, name, content, resolve, options = {}) 
  * @throws 경로 요소가 유효하지 않거나 같은 프로젝트가 여러 곳에 있는 경우
  */
 const openNamedMapScene = async (projectsRoot, project, processName) => {
+  /** 대상 데이터의 유효성 검증 */
   const check = (name) =>
     typeof name === 'string' &&
     name.length <= 120 &&
@@ -568,8 +579,7 @@ const openNamedMapScene = async (projectsRoot, project, processName) => {
     const match = await findMap(await directoryAt(path.join(root, entry.name)))
     if (match) matches.push(match)
   }
-  if (matches.length > 1)
-    throw new Error('같은 프로젝트 및 공정의 지도 폴더가 여러 개 있습니다.')
+  if (matches.length > 1) throw new Error('같은 프로젝트 및 공정의 지도 폴더가 여러 개 있습니다.')
   return matches.length ? openMapScene(matches[0]) : null
 }
 

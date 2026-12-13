@@ -9,11 +9,7 @@
       "meshes": 2,
       "vertices": 217796,
       "triangles": 253520,
-      "dimensionsMm": [
-        1100,
-        150,
-        1100
-      ],
+      "dimensionsMm": [1100, 150, 1100],
       "quantity": 1
     },
     {
@@ -22,11 +18,7 @@
       "meshes": 2,
       "vertices": 217796,
       "triangles": 253520,
-      "dimensionsMm": [
-        1100,
-        150,
-        1100
-      ],
+      "dimensionsMm": [1100, 150, 1100],
       "quantity": 1
     }
   ]

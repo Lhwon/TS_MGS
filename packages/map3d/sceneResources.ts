@@ -1,5 +1,8 @@
 /**
- * 삼차원 설계의 외부 바이너리 참조와 파일 데이터 검증 정의
+ * 파일명: sceneResources.ts
+ * 설명: 삼차원 설계의 외부 바이너리 참조와 파일 데이터 검증 정의
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
  */
 import type { SceneResource, SceneResourceReader } from './sceneTypes.d.ts'
 export type { SceneResource, SceneResourceReader, SceneFile } from './sceneTypes.d.ts'

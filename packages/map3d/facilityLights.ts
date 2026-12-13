@@ -1,3 +1,9 @@
+/**
+ * 파일명: facilityLights.ts
+ * 설명: 설비 광원 설정과 갱신
+ * 작성자: hwlee
+ * 작성일자: 2026-11-25
+ */
 /** 모델 기본값과 배치별 재정의에 사용하는 조명 각도 정의 */
 export interface FacilityLightAngles {
   direction?: number
@@ -38,8 +44,8 @@ export const resolveFacilityLightAngles = (
 export const parseFacilityLightAngles = (value: unknown): FacilityLightAngles => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('조명 각도 설정을 확인하세요.')
-  const input = value as Record<string, unknown>,
-    result: FacilityLightAngles = {}
+  const input = value as Record<string, unknown>
+  const result: FacilityLightAngles = {}
   for (const [key, min, max] of [
     ['direction', 0, 360],
     ['tilt', 0, 90],
@@ -69,6 +75,7 @@ export const legacyFacilityLight = (sourceName: string) => {
 /** 색온도를 화면에 사용할 sRGB 색으로 근사 */
 export const facilityLightColor = (temperature: number) => {
   const t = temperature / 100
+  /** 색상 성분 변환 */
   const channel = (value: number) => Math.round(Math.min(255, Math.max(0, value)))
   const red = t <= 66 ? 255 : channel(329.6987 * (t - 60) ** -0.133205)
   const green = channel(

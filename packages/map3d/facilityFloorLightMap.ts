@@ -1,3 +1,9 @@
+/**
+ * 파일명: facilityFloorLightMap.ts
+ * 설명: 바닥 조명 텍스처 계산
+ * 작성자: hwlee
+ * 작성일자: 2026-11-25
+ */
 import * as THREE from 'three'
 import type { FloorArea } from './floorAreas'
 
@@ -23,8 +29,8 @@ const bakeDirectionalLighting = (
   fixtures: THREE.Group,
   unit: number,
 ): FacilityBakedLighting | undefined => {
-  const bounds = new THREE.Box2(),
-    point = new THREE.Vector2()
+  const bounds = new THREE.Box2()
+  const point = new THREE.Vector2()
   for (const area of areas)
     for (const vertex of area.points) bounds.expandByPoint(point.set(vertex.x, vertex.y))
   const lights = fixtures.children.flatMap((light) => {
@@ -58,28 +64,28 @@ const bakeDirectionalLighting = (
     ]
   })
   if (!lights.length) return
-  const size = bounds.getSize(new THREE.Vector2()),
-    longest = Math.max(size.x, size.y)
-  const width = Math.max(2, Math.ceil((128 * size.x) / longest)),
-    rows = Math.max(2, Math.ceil((128 * size.y) / longest)),
-    slices = 8
+  const size = bounds.getSize(new THREE.Vector2())
+  const longest = Math.max(size.x, size.y)
+  const width = Math.max(2, Math.ceil((128 * size.x) / longest))
+  const rows = Math.max(2, Math.ceil((128 * size.y) / longest))
+  const slices = 8
   const height = Math.max(3000, ...lights.map(({ position }) => position.z + 1000))
   const cellRadius = Math.hypot(size.x / width, size.y / rows) / 2
-  const count = width * rows * slices,
-    colors = new Float32Array(count * 3),
-    directions = new Float32Array(count * 3)
+  const count = width * rows * slices
+  const colors = new Float32Array(count * 3)
+  const directions = new Float32Array(count * 3)
   for (const light of lights) {
     for (let layer = 0; layer < slices; layer++) {
-      const z = (layer * height) / (slices - 1),
-        dz = z - light.position.z
+      const z = (layer * height) / (slices - 1)
+      const dz = z - light.position.z
       if (Math.abs(dz) > 10000) continue
       for (let row = 0; row < rows; row++) {
         const y = bounds.min.y + ((row + 0.5) * size.y) / rows
         for (let column = 0; column < width; column++) {
           const x = bounds.min.x + ((column + 0.5) * size.x) / width
-          let dx = x - light.position.x,
-            dy = y - light.position.y,
-            adjustedZ = dz
+          let dx = x - light.position.x
+          let dy = y - light.position.y
+          let adjustedZ = dz
           if (light.line) {
             const along = THREE.MathUtils.clamp(
               dx * light.axis.x + dy * light.axis.y + dz * light.axis.z,
@@ -109,25 +115,25 @@ const bakeDirectionalLighting = (
           const strength =
             Math.min(0.42, (light.line ? 2700000 : 3300000) / Math.max(250000, distanceSq)) * edge
           const at = ((layer * rows + row) * width + column) * 3
-          colors[at]! += light.color.r * strength
-          colors[at + 1]! += light.color.g * strength
-          colors[at + 2]! += light.color.b * strength
-          directions[at]! -= dx * inverse * strength
-          directions[at + 1]! -= dy * inverse * strength
-          directions[at + 2]! -= adjustedZ * inverse * strength
+          colors[at] += light.color.r * strength
+          colors[at + 1] += light.color.g * strength
+          colors[at + 2] += light.color.b * strength
+          directions[at] -= dx * inverse * strength
+          directions[at + 1] -= dy * inverse * strength
+          directions[at + 2] -= adjustedZ * inverse * strength
         }
       }
     }
   }
-  const colorBytes = new Uint8Array(count * 4),
-    directionBytes = new Uint8Array(count * 4)
+  const colorBytes = new Uint8Array(count * 4)
+  const directionBytes = new Uint8Array(count * 4)
   for (let i = 0; i < count; i++) {
-    const p = i * 3,
-      q = i * 4,
-      length = Math.hypot(directions[p]!, directions[p + 1]!, directions[p + 2]!) || 1
+    const p = i * 3
+    const q = i * 4
+    const length = Math.hypot(directions[p], directions[p + 1], directions[p + 2]) || 1
     for (let c = 0; c < 3; c++) {
-      colorBytes[q + c] = Math.round(255 * Math.min(1, colors[p + c]!))
-      directionBytes[q + c] = Math.round(127.5 + (127.5 * directions[p + c]!) / length)
+      colorBytes[q + c] = Math.round(255 * Math.min(1, colors[p + c]))
+      directionBytes[q + c] = Math.round(127.5 + (127.5 * directions[p + c]) / length)
     }
     colorBytes[q + 3] = directionBytes[q + 3] = 255
   }
@@ -140,8 +146,8 @@ const bakeDirectionalLighting = (
   }
   const floor = texture(colorBytes.slice(0, width * rows * 4), rows)
   floor.channel = 1
-  const color = texture(colorBytes, rows * slices),
-    direction = texture(directionBytes, rows * slices)
+  const color = texture(colorBytes, rows * slices)
+  const direction = texture(directionBytes, rows * slices)
   return {
     texture: floor,
     bounds,
@@ -202,8 +208,10 @@ export const bakeFacilityFloorLightMap = (
   context.globalCompositeOperation = 'lighter'
   context.scale(canvas.width / size.x, canvas.height / size.y)
   context.translate(-bounds.min.x, -bounds.min.y)
+  /** 광원 범위의 픽셀 단위 환산 */
   const pixels = (v: number) => Math.round(255 * THREE.MathUtils.clamp(v, 0, 1))
   for (const { x, y, angle, length, spread, strength, color: tint } of emitters) {
+    /** 조명 색상값 계산 */
     const color = (alpha: number) =>
       `rgba(${pixels(tint.r)},${pixels(tint.g)},${pixels(tint.b)},${alpha})`
     context.save()

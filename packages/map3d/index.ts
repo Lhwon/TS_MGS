@@ -1,8 +1,8 @@
 /**
-  ● 파일명: index.ts
-  ● 설명: 편집기와 사용자 화면이 공유하는 설비 모델 계약과 파일 검증 및 형상 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-10-20
+ * 파일명: index.ts
+ * 설명: 편집기와 사용자 화면이 공유하는 설비 모델 계약과 파일 검증 및 형상 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-10-20
  */
 import { decodeEmbeddedGlb, embeddedGlbPartCount } from './glbData'
 import { normalizeCargoDocument } from './cargo'
@@ -13,12 +13,9 @@ import {
   minLightTemperature,
   maxLightTemperature,
   parseFacilityLightAngles,
-  type FacilityLightAngles,
-  type FacilityLight,
 } from './facilityLights'
-import { parseWallDoors, wallOpeningPartBudget, type WallDoor } from './wallDoors'
+import { parseWallDoors, wallOpeningPartBudget } from './wallDoors'
 import { parseSceneResource } from './sceneResources'
-import type { SceneResource } from './sceneResources'
 export * from './sceneResources'
 export * from './wallDoors'
 export * from './floorAreas'
@@ -28,99 +25,28 @@ export { normalizeCargoDocument, standardCargoAsset } from './cargo'
 export { decodeEmbeddedGlb, embeddedGlbPartCount, MAX_GLB_BYTES, validateGlbBytes } from './glbData'
 export * from './surfaceMaterials'
 
-// 편집기와 사용자 화면이 공유하는 평면 좌표 및 높이와 밀리미터 단위 계약
-import { surfaceMaterials, type SurfaceMaterial } from './surfaceMaterials'
-
-export interface Point3 {
-  x: number
-  y: number
-  z: number
-}
-export interface FacilityPart {
-  id: string
-  name: string
-  shape: 'box' | 'cylinder'
-  position: Point3
-  size: Point3
-  rotation: number
-  tiltX?: number
-  tiltY?: number
-  color: string
-  surface?: SurfaceMaterial
-  opacity?: number
-  wall?: true
-}
-/** 내장 바이너리와 외부 리소스 참조를 공통 치수로 표현 */
-export type FacilityGlb = { size: Point3; sourceName: string } & (
-  { data: string; uri?: never; hash?: never } | (SceneResource & { data?: never })
-)
-
-export interface FacilityAsset {
-  id: string
-  name: string
-  kind: 'rack' | 'shelf' | 'equipment' | 'conveyor'
-  parts: FacilityPart[]
-  catalogCategory?: 'equipment' | 'interior' | 'lighting'
-  light?: FacilityLight
-  glb?: FacilityGlb
-  design?: {
-    width: number
-    depth: number
-    height: number
-    bays: number
-    levels: number
-    frame: number
-    color: string
-  }
-}
-export type FacilityCutawayRole = 'wall' | 'ceiling' | 'independent'
+import { surfaceMaterials } from './surfaceMaterials'
+import type {
+  FacilityDocument,
+  FacilityInstance,
+  FacilityAsset,
+  FacilityPart,
+  Point3,
+} from './facilityTypes'
+export type * from './facilityTypes'
 export const facilityCeilingAssetId = 'interior-ceiling'
 
-export interface FacilityInstance {
-  id: string
-  assetId: string
-  name: string
-  position: Point3
-  rotation: number
-  /** 모델 기본값을 유지하면서 적용하는 배치별 조명 각도 정의 */
-  light?: FacilityLightAngles
-  scale?: Point3
-  cutawayRole?: FacilityCutawayRole
-  attachedTo?: string
-  wallOpacity?: number
-  wallDoors?: WallDoor[]
-  doorOpen?: boolean
-  carrierRotation?: number
-  portId?: string
-  // 실제 포트 연결을 위한 상대 위치이며 구버전 포트 식별자만 있는 경우에는 메타데이터로 유지하는 정보
-  portOffset?: Point3
-  nodeId?: number
-}
-
+/** 설비 광원의 유효 설정 반환 */
 export const facilityLight = (asset: FacilityAsset) =>
   asset.glb ? (asset.light ?? legacyFacilityLight(asset.glb.sourceName)) : undefined
 
+/** 가림 처리에 사용할 설비 역할 판정 */
 export const facilityCutawayRole = (instance: FacilityInstance, asset?: FacilityAsset) => {
   if (instance.cutawayRole === 'independent') return undefined
   if (instance.cutawayRole) return instance.cutawayRole
   if (asset?.id === facilityCeilingAssetId) return 'ceiling'
   if (asset?.parts.some((part) => part.wall)) return 'wall'
   return undefined
-}
-
-export interface FacilityDocument {
-  format: 'bem-map3d'
-  version: 1 | 2
-  units: 'mm'
-  coordinates: 'mgs-xy-z-up'
-  mapRef: {
-    name: string
-    geometryKey: string
-  }
-  assets: FacilityAsset[]
-  instances: FacilityInstance[]
-  floors?: FloorArea[]
-  floorMarkings?: FloorMarking[]
 }
 
 export const MAX_SCENE_BYTES = 32 * 1024 * 1024
@@ -143,7 +69,9 @@ const defaultScaleLimits = {
 export const facilityScaleLimits = (glbSize?: Point3) => {
   if (!glbSize) return defaultScaleLimits
 
+  /** 최소 치수에 따른 배율 하한 계산 */
   const min = (size: number) => Math.min(minPlacementScale, minModelSizeMm / size)
+  /** 최대 치수에 따른 배율 상한 계산 */
   const max = (size: number) => Math.max(maxPlacementScale, maxModelSizeMm / size)
   return {
     minimum: { x: min(glbSize.x), y: min(glbSize.y), z: min(glbSize.z) },
@@ -262,10 +190,10 @@ const validateFacilityDocument = (
    * @param v 외부 파일에서 읽어 검증할 원본 값
    * @returns 객체 형태 검증을 통과한 데이터 레코드
    */
-  const record = (v: unknown): Record<string, any> => {
+  const record = (v: unknown): Record<string, unknown> => {
     if (!v || typeof v !== 'object' || Array.isArray(v))
       throw new Error('3D 지도 객체가 잘못되었습니다.')
-    return v as Record<string, any>
+    return v as Record<string, unknown>
   }
 
   /**
@@ -368,6 +296,10 @@ const validateFacilityDocument = (
   const unique = (ids: string[]) => {
     if (new Set(ids).size !== ids.length) throw new Error('3D ID가 중복되었습니다.')
   }
+  /** 현재 재질 테이블에 등록된 표면 키만 허용 */
+  const isSurface = (value: unknown): value is keyof typeof surfaceMaterials =>
+    typeof value === 'string' && Object.hasOwn(surfaceMaterials, value)
+
   const data = record(input)
   if (
     data.format !== 'bem-map3d' ||
@@ -394,18 +326,20 @@ const validateFacilityDocument = (
     validated?.assets ??
     list(data.assets, 500).map((value) => {
       const a = record(value)
-      if (!['rack', 'shelf', 'equipment', 'conveyor'].includes(a.kind))
+      if (
+        a.kind !== 'rack' &&
+        a.kind !== 'shelf' &&
+        a.kind !== 'equipment' &&
+        a.kind !== 'conveyor'
+      )
         throw new Error('지원하지 않는 모델 종류입니다.')
-      const parts = list(a.parts ?? [], 10000).map((value) => {
+      const parts = list(a.parts ?? [], 10000).map((value): FacilityPart => {
         const p = record(value)
-        if (!['box', 'cylinder'].includes(p.shape))
+        if (p.shape !== 'box' && p.shape !== 'cylinder')
           throw new Error('지원하지 않는 설비 부품 도형입니다.')
         if (p.wall !== undefined && p.wall !== true)
           throw new Error('벽체 부품 표시가 잘못되었습니다.')
-        if (
-          p.surface !== undefined &&
-          (typeof p.surface !== 'string' || !Object.hasOwn(surfaceMaterials, p.surface))
-        )
+        if (p.surface !== undefined && !isSurface(p.surface))
           throw new Error('지원하지 않는 부품 재질입니다.')
         return {
           id: identifier(p.id),
@@ -420,7 +354,7 @@ const validateFacilityDocument = (
           ...(p.tiltY === undefined ? {} : { tiltY: num(p.tiltY) }),
           ...(p.opacity === undefined ? {} : { opacity: num(p.opacity, 0, 1) }),
           ...(p.wall === true ? { wall: true } : {}),
-        } as FacilityPart
+        }
       })
       if (!parts.length && a.glb === undefined) throw new Error('부품 또는 GLB 모델이 필요합니다.')
       if (parts.length && a.glb !== undefined)
@@ -627,7 +561,7 @@ export const designRack = (
       ],
     },
   ]
-  const d = parseFacilityDocument(JSON.stringify(shell)).assets[0]!.design!
+  const d = parseFacilityDocument(JSON.stringify(shell)).assets[0].design!
   if (d.width / d.bays < d.frame * 3 || d.depth < d.frame * 3 || d.height / d.levels < d.frame * 3)
     throw new Error('기둥 두께보다 칸 폭·선반 간격·깊이가 충분히 커야 합니다.')
   const parts: FacilityPart[] = []
@@ -894,13 +828,16 @@ export const exportFacilityFiles = (
  * @param content 파일에서 읽은 원본 문자열
  * @returns 크기와 버전 및 좌표계 검증을 통과한 파일 객체
  */
-const readRuntimeJson = (content: string): Record<string, any> => {
+const readRuntimeJson = (content: string): Record<string, unknown> => {
   if (new TextEncoder().encode(content).length > MAX_SCENE_BYTES)
     throw new Error('3D JSON은 32MB 이하여야 합니다.')
-  const data = JSON.parse(content.replace(/^\uFEFF/, ''))
+  const data: unknown = JSON.parse(content.replace(/^\uFEFF/, ''))
   if (
     !data ||
     typeof data !== 'object' ||
+    !('version' in data) ||
+    !('units' in data) ||
+    !('coordinates' in data) ||
     data.version !== 1 ||
     data.units !== 'mm' ||
     data.coordinates !== 'mgs-xy-z-up'
@@ -942,11 +879,15 @@ export const importFacilityFiles = (
   layoutContent: string,
   libraryContent: string,
 ): FacilityDocument => {
-  const layout = readRuntimeJson(layoutContent),
-    library = parseEquipmentLibrary(libraryContent, false)
+  const layout = readRuntimeJson(layoutContent)
+  const library = parseEquipmentLibrary(libraryContent, false)
   if (
     layout.format !== 'bem-map3d-layout' ||
-    typeof layout.libraryRef?.fileName !== 'string' ||
+    !layout.libraryRef ||
+    typeof layout.libraryRef !== 'object' ||
+    !('fileName' in layout.libraryRef) ||
+    typeof layout.libraryRef.fileName !== 'string' ||
+    !('key' in layout.libraryRef) ||
     layout.libraryRef.key !== equipmentLibraryKey(library.assets)
   )
     throw new Error('3D 맵 배치와 설비 라이브러리의 연결 정보가 다릅니다.')

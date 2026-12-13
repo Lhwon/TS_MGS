@@ -158,6 +158,11 @@ export const validateTurn = (payload: GlbTurn, jobs: ReadonlyMap<string, AbortCo
     (payload.regenerate !== undefined && typeof payload.regenerate !== 'boolean')
   )
     throw Error('모델 생성 요청 형식을 확인하세요.')
+  if (payload.plan !== undefined) {
+    if (payload.regenerate || !payload.plan || !['create', 'revise'].includes(payload.plan.action))
+      throw Error('독립 모델 작업 종류를 확인하세요.')
+    verify(routeSchema, { ...payload.plan, request: payload.prompt }, '모델 작업')
+  }
   const submittedImages = getReferenceImages(payload)
   return submittedImages
 }
@@ -185,44 +190,46 @@ export const resolveIntent = async (
           request: prompt,
           form: previous.metrics.engine === 'curved' ? 'formedSurface' : 'planarAssembly',
         }
-      : await structured<Route>(
-          modelRequest,
-          model,
-          routeSchema,
-          [
-            {
-              role: 'system',
-              content:
-                'Classify the latest user message. create creates a standalone 3D asset. revise changes a previously generated asset. Delegate map or floor-plan creation, edits to map nodes, ports, routes, drawing import, placement of existing assets, and ordinary questions. A photo or a previous draft alone does not turn a map request into an asset request. ' +
-                'Use the actual user request for request and a short object name for name. Keep explicit measurements. ' +
-                'Set complexity to complex only if curved parts, folds, variable sections or recesses are required. Simple rectangular assemblies and repeated straight parts are regular. ' +
-                'Set form from the main geometry: planarAssembly for straight panels and repetition; formedSurface for meaningful face curvature; changingProfile for swept or varying sections; bentProfile for folds; surfaceRelief for a physical recess or ridge; roundedEnvelope for intentional rounded outer proportions. Classify features, not the subject name. Small edge bevels and straight round stock do not change a planar assembly. ' +
-                'For revise set edit: appearance for explicitly cosmetic changes, geometry for a named local shape change, redesign for broad requests. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Omit draftId for the current model only.',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify({
-                prompt: payload.prompt,
-                hasImage: submittedImages.length > 0,
-                imageCount: submittedImages.length,
-                currentDraft: previous?.info.id,
-                drafts: drafts.map(({ info }) => ({ id: info.id, name: info.name })),
-                ...(payload.context ? { recentConversation: payload.context } : {}),
-              }),
-            },
-          ],
-          signal,
-          1024,
-        )
-          .then((value) => {
-            verify(routeSchema, value)
-            return value
-          })
-          .catch((cause) => {
-            signal.throwIfAborted()
-            console.warn('GLB 요청 분기 실패:', cause.message)
-            return { action: 'delegate' } as const
-          })
+      : payload.plan
+        ? { ...payload.plan, request: prompt }
+        : await structured<Route>(
+            modelRequest,
+            model,
+            routeSchema,
+            [
+              {
+                role: 'system',
+                content:
+                  'Classify the latest user message. create creates a standalone 3D asset. revise changes a previously generated asset. Delegate map or floor-plan creation, edits to map nodes, ports, routes, drawing import, placement of existing assets, and ordinary questions. A photo or a previous draft alone does not turn a map request into an asset request. ' +
+                  'Use the actual user request for request and a short object name for name. Keep explicit measurements. ' +
+                  'Set complexity to complex only if curved parts, folds, variable sections or recesses are required. Simple rectangular assemblies and repeated straight parts are regular. ' +
+                  'Set form from the main geometry: planarAssembly for straight panels and repetition; formedSurface for meaningful face curvature; changingProfile for swept or varying sections; bentProfile for folds; surfaceRelief for a physical recess or ridge; roundedEnvelope for intentional rounded outer proportions. Classify features, not the subject name. Small edge bevels and straight round stock do not change a planar assembly. ' +
+                  'For revise set edit: appearance for explicitly cosmetic changes, geometry for a named local shape change, redesign for broad requests. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Omit draftId for the current model only.',
+              },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  prompt: payload.prompt,
+                  hasImage: submittedImages.length > 0,
+                  imageCount: submittedImages.length,
+                  currentDraft: previous?.info.id,
+                  drafts: drafts.map(({ info }) => ({ id: info.id, name: info.name })),
+                  ...(payload.context ? { recentConversation: payload.context } : {}),
+                }),
+              },
+            ],
+            signal,
+            1024,
+          )
+            .then((value) => {
+              verify(routeSchema, value)
+              return value
+            })
+            .catch((cause) => {
+              signal.throwIfAborted()
+              console.warn('GLB 요청 분기 실패:', cause.message)
+              return { action: 'delegate' } as const
+            })
   const route = geometryIntent(routed, prompt)
   if (route.action === 'delegate') return null
 

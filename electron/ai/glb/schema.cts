@@ -635,6 +635,7 @@ const planSchema = object({
 
 /** 명세와 구조화 응답에서 사용하는 제한된 JSON Schema 규칙 검증 */
 const verify = (schema: Schema, value: unknown, field = '명세'): void => {
+  /** 명세 검증 실패 전달 */
   const fail = () => {
     throw Object.assign(new Error(field + '의 형식 또는 범위를 확인하세요.'), {
       code: 'GLB_SCHEMA',

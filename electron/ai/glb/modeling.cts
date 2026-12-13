@@ -47,6 +47,7 @@ const explicitRelief = (prompt: string) => {
       : reliefTerms.ridge.test(clause)
         ? 'ridge'
         : undefined
+  /** 치수 항목에서 크기 추출 */
   const size = (label: string) => {
     const measure = new RegExp(
       `(?:${label})\\s*(?:는|은|:)?\\s*(\\d+(?:\\.\\d+)?)\\s*(mm|cm|m)(?![a-z])`,

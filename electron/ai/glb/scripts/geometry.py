@@ -1,4 +1,8 @@
-"""검증된 모델링 명세에서 Blender 기본 형상과 메시 구성."""
+"""파일명: geometry.py
+설명: 검증된 모델링 명세에서 Blender 기본 형상과 메시 구성
+작성자: hwlee
+작성일자: 2026-12-07
+"""
 from math import atan2, cos, pi, sin
 
 import bpy

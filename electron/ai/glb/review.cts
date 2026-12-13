@@ -77,6 +77,7 @@ const reviewDesign = async (
     failedResult,
   } = designPlan
   let { spec } = designPlan
+  /** 생성 결과의 검토 자료 평가 */
   const evaluate = async (
     design: Design,
     tag: string,
@@ -280,8 +281,10 @@ const reviewDesign = async (
   const geometryIssue =
     failure?.log?.split(/\r?\n/).findLast((line) => /(?:ValueError|RuntimeError):/.test(line)) ??
     failure?.message
+  /** 검토 결과의 비교 기준 반환 */
   const score = (candidate: Candidate) =>
     (candidate.visual?.shapeScore ?? 0) - candidate.measured.warnings.length * 0.15
+  /** 목표 치수와 실제 크기 차이 계산 */
   const dimensionGap = (candidate: Candidate) =>
     Math.max(
       0,

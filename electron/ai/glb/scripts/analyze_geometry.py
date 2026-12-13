@@ -1,4 +1,8 @@
-"""참조 이미지 전경과 투영 단서 추출."""
+"""파일명: analyze_geometry.py
+설명: 참조 이미지 전경과 투영 단서 추출
+작성자: hwlee
+작성일자: 2026-12-08
+"""
 import json
 from pathlib import Path
 import sys

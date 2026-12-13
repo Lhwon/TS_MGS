@@ -1,4 +1,8 @@
-"""완성 GLB의 사시도와 정면 및 측면과 상단 이미지 생성."""
+"""파일명: preview.py
+설명: 완성 GLB의 사시도와 정면 및 측면과 상단 이미지 생성
+작성자: hwlee
+작성일자: 2026-12-07
+"""
 from pathlib import Path
 import sys
 

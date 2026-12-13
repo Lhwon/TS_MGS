@@ -1,3 +1,9 @@
+/**
+ * 파일명: test-glb-geometry.cjs
+ * 설명: 형상 연산과 내보낸 GLB 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-12-08
+ */
 /** 범용 연산 명세가 Blender 메시와 Three.js GLB에 적용되는지 검증 */
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -18,6 +24,7 @@ const {
   verifyGlb,
 } = require('../dist-electron/ai/glb/validation.cjs')
 
+/** 절곡 검증용 연산 구성 */
 const bend = (amount, range) => ({
   type: 'deform',
   method: 'bend',
@@ -26,7 +33,9 @@ const bend = (amount, range) => ({
   amount,
   range,
 })
+/** 가공 기준 부재 구성 */
 const bar = (id, modifiers) => ({ id, type: 'box', dimensions: [1.5, 0.18, 0.04], modifiers })
+/** 단면의 직사각형 윤곽 구성 */
 const rectangle = (x, y) => [
   [-x, -y],
   [x, -y],
@@ -34,6 +43,7 @@ const rectangle = (x, y) => [
   [-x, y],
 ]
 const circularSection = { kind: 'circle', size: [0.075, 0.075] }
+/** 경로 가공용 명세 구성 */
 const sweep = (id, path, crossSection = circularSection) => ({
   id,
   type: 'sweep',
@@ -58,6 +68,7 @@ const grid = [
     [0.55, 0.35, 0.1],
   ],
 ]
+/** 기준값 대비 편차 계산 */
 const relative = (a, b) => Math.abs(a - b)
 const localEdge = {
   type: 'edgeBevel',
@@ -78,6 +89,7 @@ const sPath = [
   [0.28, 0.79],
   [0.84, 0.76],
 ]
+/** 곡면 가공 기준 형상 구성 */
 const surfaceForm = (id, line, kind = 'ridge') => ({
   type: 'surfaceForm',
   id,
@@ -519,6 +531,7 @@ const run = async () => {
   }
   const normalized = validateSpecification(specification)
   const script = path.resolve(__dirname, '../electron/ai/glb/scripts/generate_glb.py')
+  /** 형상 검증용 생성 실행 */
   const generate = (...flags) =>
     runBlender(blender, [
       '--background',
@@ -542,6 +555,7 @@ const run = async () => {
     const { operations, parts } = JSON.parse(
       await fs.readFile(path.join(folder, 'model.json'), 'utf8'),
     )
+    /** 검증할 결과 검색 */
     const find = (name, operation) =>
       operations.find((trace) => trace.object === name && trace.operation === operation)
     const formed = find('FormedSheet', 'surface')
@@ -552,8 +566,10 @@ const run = async () => {
     assert.ok(find('UprightSheet', 'surface').after.extent[2] > 0.54)
     assert.ok(find('FoldedSheet', 'surface').after.extent[2] > 0.059)
     assert.ok(find('TracedLoft', 'loft').after.vertices > 18)
+    /** 형상 연산 결과 검증 */
     const testGeometry = (name, operation) =>
       assert.ok(find(name, operation)?.after.vertices > 16, name)
+    /** 절곡 부위의 변형 검증 */
     const checkFold = (name, count) => {
       const folds = operations.filter(
         ({ object, operation }) => object === name && operation === 'bend',
@@ -570,6 +586,7 @@ const run = async () => {
     testGeometry('Duct', 'loft')
     testGeometry('ProfileTransition', 'loft')
     testGeometry('Turned', 'revolve')
+    /** 가공 대상 형상 구성 */
     const shape = (name) => find(name, 'surface').after
     assert.ok(Math.abs(find('Narrow', 'surface').relief[0] - 0.025) < 0.0005)
     assert.ok(parts.find(({ id }) => id === 'ThroughCut').throughTopology)
@@ -589,6 +606,7 @@ const run = async () => {
       ),
       [],
     )
+    /** 표면 가공 조건 구성 */
     const feature = (id, kind, value) => ({ id, kind, value, unit: 'meter', source: 'observed' })
     assert.deepEqual(
       partGeometryIssues(
@@ -619,6 +637,7 @@ const run = async () => {
         0.005,
     )
     assert.ok(find('Beveled', 'bevel').after.faces > 6)
+    /** 곡면 영역 계산 */
     const curvedArea = (id) => parts.find((part) => part.id === id).curvedArea
     assert.ok(
       curvedArea('Concave') > curvedArea('Beveled'),
@@ -663,6 +682,7 @@ const run = async () => {
     await generate()
     assert.equal((await verifyGlb(output, localSpec)).objects, surfaceFixtures.length)
     const surfaceRun = JSON.parse(await fs.readFile(path.join(folder, 'model.json'), 'utf8'))
+    /** 검사 대상 표면 탐색 */
     const findSurface = (name, operation) =>
       surfaceRun.operations.find((trace) => trace.object === name && trace.operation === operation)
     const edge = findSurface('LocalEdge', 'edgeBevel')

@@ -45,6 +45,7 @@ export const structured = async <T = unknown,>(
   tokens: number,
   context = 8192,
 ): Promise<T> => {
+  /** 모델 추론 요청 전달 */
   const send = (think: boolean | undefined, contextTokens: number) =>
     request('/api/chat', {
       method: 'POST',

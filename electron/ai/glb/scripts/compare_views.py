@@ -1,4 +1,8 @@
-"""시점이 정합된 사진과 렌더링의 외곽, 비율과 내부 경계 비교."""
+"""파일명: compare_views.py
+설명: 시점이 정합된 사진과 렌더링의 외곽, 비율과 내부 경계 비교
+작성자: hwlee
+작성일자: 2026-12-08
+"""
 import json
 from pathlib import Path
 import sys

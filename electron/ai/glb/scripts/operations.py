@@ -1,4 +1,8 @@
-"""형상 연산의 실행과 평가 메시 검사."""
+"""파일명: operations.py
+설명: 형상 연산의 실행과 평가 메시 검사
+작성자: hwlee
+작성일자: 2026-12-08
+"""
 from math import ceil, cos, radians, sin
 
 import bmesh

@@ -128,6 +128,7 @@ const prepareReliefPath = <T extends PathInput>(feature: T, prompt = '') => {
   ) {
     const [start, ...points] = line
     const end = points[2]
+    /** 평면 방향 판정용 외적 계산 */
     const cross = ([u, v]: number[]) =>
       (end[0] - start[0]) * (v - start[1]) - (end[1] - start[1]) * (u - start[0])
     if (cross(points[0]) * cross(points[1]) < -1e-4) return { ...rest, interpolation: 'bezier' }
@@ -326,8 +327,10 @@ const replaceById = <T extends { id: string }>(
 
 /** 평면 단면의 퇴화 및 교차 여부와 감김 방향 계산 */
 const profileWinding = (profile: number[][]) => {
+  /** 평면 방향 판정용 외적 계산 */
   const cross = (a: number[], b: number[], c: number[]) =>
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+  /** 선분 범위에 포함되는 점 판정 */
   const onSegment = (a: number[], b: number[], point: number[]) =>
     Math.abs(cross(a, b, point)) < 1e-10 &&
     point.every(
@@ -405,6 +408,7 @@ const validatePath = (path?: Curve) => {
 const validateSkin = (item: Skin & { id: string }) => {
   const count = item.points.length
   const joints = item.points.map((_, index) => index)
+  /** 연결된 구속 조건의 대표 인덱스 탐색 */
   const root = (joint: number) => {
     while (joint !== joints[joint]) joint = joints[joint]
     return joint
@@ -433,6 +437,7 @@ const dependencyOrder = (objects: CheckedShape[]) => {
   const ordered: CheckedShape[] = []
   const visited = new Set()
   const visiting = new Set()
+  /** 참조 관계 순회 */
   const visit = (item: CheckedShape) => {
     if (visited.has(item.id)) return
     if (visiting.has(item.id)) throw Error('객체 참조가 순환합니다: ' + item.id)
@@ -667,7 +672,7 @@ const revise = (base: Design, input: unknown) => {
     ...fields,
     expectedDimensions: { ...base.expectedDimensions, ...expectedDimensions },
     materials: replaceById(base.materials, materials, removeMaterials),
-    objects: replaceById(base.objects, objects, removeObjects).map((item) => {
+    objects: replaceById(base.objects, objects, removeObjects).map<Partial<Shape>>((item) => {
       const previous = base.objects.find(({ id }) => id === item.id)
       if (!previous || previous.type === item.type) return item
       const explicit = new Set(Object.keys(objects?.find(({ id }) => id === item.id) ?? {}))
@@ -677,7 +682,7 @@ const revise = (base: Design, input: unknown) => {
         Object.entries(item).filter(
           ([key]) => explicit.has(key) || !oldFields.has(key) || currentFields.has(key),
         ),
-      ) as Partial<Shape>
+      )
     }),
   }
   // 삭제 전 식별자를 기준으로 검증하여 별칭 정규화로 다른 부품에 연결되는 상황 방지
@@ -725,6 +730,7 @@ const recoverSpecification = (value: Partial<Design>, warnings: string[]) => {
     materials: [],
   }
   delete clean.alignments
+  /** 잘못된 입력에 대한 오류 구성 */
   const invalid = (label: string, error: unknown) =>
     warnings.push(label + ' · ' + modelingError(error).message)
   for (const item of value.materials.slice(0, 32)) {
@@ -738,6 +744,7 @@ const recoverSpecification = (value: Partial<Design>, warnings: string[]) => {
   }
   const available = new Map<string, Shape>()
   // 중간 명세의 그룹·보조 메시를 실체가 있는 최종 명세와 별도로 검증
+  /** 대상 데이터의 유효성 검증 */
   const check = (objects: Shape[]) =>
     validateSpecification({ ...clean, objects }, { requireVisible: false })
   let pending = value.objects.slice(0, 96)

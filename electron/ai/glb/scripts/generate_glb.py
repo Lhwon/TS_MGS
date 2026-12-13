@@ -1,4 +1,8 @@
-"""검증된 명세의 Blender 실행 및 내장 바이너리 GLB 추출."""
+"""파일명: generate_glb.py
+설명: 검증된 명세의 Blender 실행 및 내장 바이너리 GLB 추출
+작성자: hwlee
+작성일자: 2026-12-07
+"""
 import json
 from math import isfinite, radians
 from pathlib import Path

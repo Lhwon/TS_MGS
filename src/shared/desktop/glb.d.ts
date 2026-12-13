@@ -60,6 +60,15 @@ export interface GlbTurn {
   drafts?: readonly string[]
   context?: string
   regenerate?: boolean
+  // 공통 에이전트가 선택한 독립 모델링 작업과 제한된 형상 단서
+  plan?: {
+    action: 'create' | 'revise'
+    name?: string
+    draftId?: string
+    form?: string
+    edit?: string
+    complexity?: string
+  }
 }
 
 export interface GlbResult {

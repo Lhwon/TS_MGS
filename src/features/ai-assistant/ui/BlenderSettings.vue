@@ -1,8 +1,8 @@
 <!--
-  ● 파일명: BlenderSettings.vue
-  ● 설명: Blender 탐색 결과와 실행 경로 설정 및 연결 확인
-  ● 작성자: 이희원
-  ● 작성일자: 2026-12-07
+  파일명: BlenderSettings.vue
+  설명: Blender 탐색 결과와 실행 경로 설정 및 연결 확인
+  작성자: 이희원
+  작성일자: 2026-12-07
 -->
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
@@ -41,11 +41,13 @@ onMounted(() => void perform('status'))
 <template>
   <div class="d-flex flex-column ga-3">
     <FormField
+      layout="auto"
       v-slot="{ id }"
       label="실행 파일"
     >
       <v-text-field
         :id="id"
+        :title="status?.path"
         :model-value="status?.path ?? ''"
         placeholder="설치 경로를 찾지 못했습니다"
         density="compact"
@@ -54,6 +56,7 @@ onMounted(() => void perform('status'))
       />
     </FormField>
     <FormField
+      layout="auto"
       v-slot="{ id }"
       label="버전"
     >

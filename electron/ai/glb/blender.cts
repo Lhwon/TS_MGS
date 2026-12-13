@@ -25,7 +25,10 @@ const runBlender = (
   } = {},
 ) =>
   new Promise<string>((resolve, reject) => {
-    if (signal?.aborted) return reject(Error('Blender 작업을 취소했습니다.'))
+    if (signal?.aborted) {
+      reject(Error('Blender 작업을 취소했습니다.'))
+      return
+    }
     const windows = process.platform === 'win32'
     const child = spawn(executable, args, {
       cwd,
@@ -39,6 +42,7 @@ const runBlender = (
     let pending = ''
     let failure: Error | undefined
     let timer: NodeJS.Timeout
+    /** 외부 프로세스 종료 처리 */
     const stop = (reason: string) => {
       if (failure) return
       failure = new Error(reason)
@@ -61,7 +65,9 @@ const runBlender = (
         }
       }
     }
+    /** 진행 중인 요청 취소 */
     const cancel = () => stop('Blender 작업을 취소했습니다.')
+    /** 진단 출력의 허용 분량만 누적 */
     const append = (chunk: string) => {
       log = (log + chunk).slice(-18000)
     }

@@ -12,7 +12,11 @@ const { randomUUID } = require('node:crypto')
 const { runBlender } = require('../dist-electron/ai/glb/blender.cjs')
 const { createGlbService } = require('../dist-electron/ai/glb/service.cjs')
 const { revise, validateSpecification } = require('../dist-electron/ai/glb/specification.cjs')
-const { partGeometryIssues, planPartId, verifyGlb } = require('../dist-electron/ai/glb/validation.cjs')
+const {
+  partGeometryIssues,
+  planPartId,
+  verifyGlb,
+} = require('../dist-electron/ai/glb/validation.cjs')
 
 const wood = {
   id: 'wood',
@@ -30,6 +34,7 @@ const metal = {
   opacity: 1,
   finish: 'brushed_metal',
 }
+/** 검증용 직육면체 명세 구성 */
 const box = (id, dimensions, position, materialId = 'steel', modifiers) => ({
   id,
   type: 'box',
@@ -38,12 +43,15 @@ const box = (id, dimensions, position, materialId = 'steel', modifiers) => ({
   materialId,
   ...(modifiers ? { modifiers } : {}),
 })
+/** 반복 형상 명세 구성 */
 const array = (count, offset) => ({ type: 'array', count, offset })
+/** 원통 명세 구성 */
 const cylinder = (id, dimensions, position, rotation = [0, 0, 0], modifiers) => ({
   ...box(id, dimensions, position, 'steel', modifiers),
   type: 'cylinder',
   rotation,
 })
+/** 생성 검증용 설계 구성 */
 const spec = (name, [width, depth, height], objects, materials = [metal]) => ({
   schemaVersion: 1,
   name,
@@ -242,8 +250,10 @@ const run = async () => {
       return { done: true, message: { content: JSON.stringify(answer) } }
     },
   })
+  /** 모델 응답 차례 구성 */
   const turn = (options = {}, callback = () => {}) =>
     service.turn({ id: randomUUID(), prompt: '검증', ...options }, callback)
+  /** 오류의 예상 원인 확인 */
   const causedBy = (pattern) => (error) => pattern.test(error.cause?.message ?? error.message)
   try {
     assert.throws(() => validateSpecification({ ...fixtures[0], script: 'deny' }), /형식/)
@@ -294,6 +304,11 @@ const run = async () => {
     await assert.rejects(runBlender(installed.path, ['--background'], { timeout: 10 }), /시간/)
     action = 'delegate'
     assert.equal(await turn(), null)
+    // 공통 계획이 결정한 모델 작업의 중복 분류 방지와 명세 검증
+    await assert.rejects(turn({ plan: { action: 'delegate' } }), /작업 종류/)
+    const planned = await turn({ plan: { action: 'create' } })
+    assert.ok(planned?.id && planned.polygons > 0)
+    await assert.rejects(turn({ plan: { action: 'create', script: 'deny' } }), /형식/)
     const single = { name: '정면.png', data: 'data:image/png;base64,YWJj' }
     const multi = [single, { name: '후면.png', data: 'data:image/png;base64,ZGVm' }]
     await assert.rejects(turn({ images: Array(9).fill(single) }), /최대 8장/)

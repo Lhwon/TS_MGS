@@ -5,6 +5,7 @@
  * 작성일자: 2026-12-11
  */
 
+import { describeModel } from '../capabilities.cjs'
 import type { GlbStep, GlbReferenceImage } from '../../../src/shared/desktop/glb.d.ts' with {
   'resolution-mode': 'import',
 }
@@ -163,6 +164,7 @@ const planDesign = async ({
   let photos = referenceViews(references, reference)
   let supportsVision = false
   const modelingPhotos = new Set<number>()
+  /** 모델링 계획의 참조 자료 구성 */
   const attachment = (parts: { evidence?: Evidence[] }[], limit = 3) => {
     if (!supportsVision) return { images: [], selected: [] }
     const selection = selectPhotoEvidence(photos, imageData, parts, limit)
@@ -191,12 +193,15 @@ const planDesign = async ({
       signal,
       body: JSON.stringify({ model }),
     })
-    supportsVision = !!info?.capabilities?.includes('vision')
+    const capabilities = describeModel(info)
+    supportsVision = capabilities.vision === true
     if (!supportsVision && submittedImages.length)
-      throw Error('선택한 Ollama 모델이 이미지를 지원하지 않습니다. Vision 모델을 선택하세요.')
-    const contextLimit = Object.entries(info.model_info ?? {}).find(([key]) =>
-      key.endsWith('.context_length'),
-    )?.[1]
+      throw Error(
+        capabilities.vision === false
+          ? '선택한 Ollama 모델이 이미지를 지원하지 않습니다. Vision 모델을 선택하세요.'
+          : '모델의 Vision 지원 여부를 확인할 수 없습니다.',
+      )
+    const contextLimit = capabilities.context
     if (typeof contextLimit === 'number' && Number.isFinite(contextLimit) && contextLimit >= 2048) {
       contextSize = Math.min(contextSize, limitContext(contextLimit))
     }
@@ -385,9 +390,11 @@ const planDesign = async ({
         : {}),
     },
   ]
+  /** 설계 검증에 필요한 기대값 반환 */
   const expected = (previousDesign: { expectedDimensions?: Dimensions }) =>
     base ? { ...previousDesign.expectedDimensions, ...dimensions } : dimensions
   const fallback: { valid?: { design: Design; warning: string } } = {}
+  /** 부품 설계 조건 검증 */
   const validateDesign = (input: Partial<Design>) => {
     const design: Design = validateSpecification({ ...input, expectedDimensions: expected(input) })
     try {

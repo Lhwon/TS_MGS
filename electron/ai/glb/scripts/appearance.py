@@ -1,4 +1,8 @@
-"""PBR 표면과 허용된 Blender 메시 수정자 구성."""
+"""파일명: appearance.py
+설명: PBR 표면과 허용된 Blender 메시 수정자 구성
+작성자: hwlee
+작성일자: 2026-12-07
+"""
 import bpy
 from textures import material_maps
 

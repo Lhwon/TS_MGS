@@ -4,13 +4,14 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { userMessage } from '@/shared/lib/userMessage.ts'
 import type { GlbStep, GlbTurn } from '@/features/ai-assistant/model/glbTypes.ts'
 
 /** 한 요청의 상태 알림과 취소 구독을 실행 종료 시점까지 연결 */
 export const requestGlbTurn = async (
   input: Omit<GlbTurn, 'id'>,
   signal: AbortSignal,
-  progress: (step: GlbStep) => void
+  progress: (step: GlbStep) => void,
 ) => {
   const desktop = window.desktop
 
@@ -18,6 +19,7 @@ export const requestGlbTurn = async (
   signal.throwIfAborted()
 
   const id = crypto.randomUUID()
+  /** 진행 중인 요청 취소 */
   const cancel = () => desktop.cancelAi?.(id)
 
   const unsubscribe = desktop.onGlbProgress?.((event) => {
@@ -25,10 +27,31 @@ export const requestGlbTurn = async (
   })
 
   signal.addEventListener('abort', cancel, { once: true })
-  
+
   try {
-    return await desktop.glbTurn({ ...input, id })
+    const result = await desktop.glbTurn({ ...input, id })
+    signal.throwIfAborted()
+    if (result) {
+      const { width, depth, height } = result.dimensions
+      if (
+        !result.id ||
+        !/^[^/\\]+\.glb$/i.test(result.fileName) ||
+        !Array.isArray(result.warnings) ||
+        ![
+          width,
+          depth,
+          height,
+          result.bytes,
+          result.objects,
+          result.vertices,
+          result.polygons,
+        ].every((value) => Number.isFinite(value) && value > 0)
+      )
+        throw new Error('모델의 치수 또는 메시 정보를 확인할 수 없습니다.')
+    }
+    return result
   } catch (cause) {
+    signal.throwIfAborted()
     throw new Error(glbError(cause))
   } finally {
     unsubscribe?.()
@@ -36,9 +59,6 @@ export const requestGlbTurn = async (
   }
 }
 
-/** IPC 예외의 접두어를 제거해 실제 원인 표시 */
+/** 모델 처리 오류의 사용자 안내 반환 */
 export const glbError = (cause: unknown) =>
-  (cause instanceof Error ? cause.message : String(cause)).replace(
-    /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
-    '',
-  )
+  userMessage(cause, '모델을 처리할 수 없습니다. Blender 설정과 모델 파일을 확인해 주세요.')

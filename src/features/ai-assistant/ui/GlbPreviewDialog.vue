@@ -33,7 +33,7 @@ const views = {
 } as const
 let preview: ReturnType<typeof createGlbImportPreview> | undefined
 
-/** 팝업이 열린 동안에만 모델을 파싱하고 미리보기 종료 시 GPU 리소스 해제 */
+// 팝업이 열린 동안에만 모델을 파싱하고 미리보기 종료 시 GPU 리소스 해제
 watchEffect(
   (cleanup) => {
     const mount = host.value

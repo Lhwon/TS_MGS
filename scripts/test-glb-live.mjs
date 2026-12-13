@@ -47,7 +47,6 @@ try {
   })
   await app.evaluate(({ dialog }, file) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
-    dialog.showMessageBoxSync = () => 1
   }, output)
   const page = await app.firstWindow({ timeout: 25000 })
   page.setDefaultTimeout(25000)
@@ -114,7 +113,9 @@ try {
   for (let attempt = 0; attempt < 20; attempt++) {
     bytes = await readFile(output).catch(() => undefined)
     if (bytes?.length) break
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    await new Promise((resolve) => {
+      setTimeout(resolve, 250)
+    })
   }
   assert.equal(bytes?.toString('ascii', 0, 4), 'glTF')
   const approval = page.getByRole('checkbox', { name: '시각 품질 경고를 확인하고 사용' })
@@ -132,7 +133,12 @@ try {
   failure = cause
   throw cause
 } finally {
-  await app?.close()
+  if (app)
+    await app
+      .evaluate(({ app }) => {
+        setTimeout(() => app.exit(0), 50)
+      })
+      .catch(() => {})
   await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }).catch(
     (cause) => {
       if (!failure) throw cause

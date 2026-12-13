@@ -35,6 +35,7 @@ const threeModules = (): Promise<
 > => {
   const packaged = process.resourcesPath && /[\\/]app\.asar[\\/]/.test(__dirname)
   if (!packaged) return Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three')])
+  /** 결과 이름에 대응하는 원본 조회 */
   const source = (name: string) =>
     pathToFileURL(path.join(process.resourcesPath, 'glb-three', name)).href
   return Promise.all([
@@ -50,6 +51,7 @@ const validateTextures = (gltf: Container, raw: Buffer) => {
   const binaryHeader = 20 + raw.readUInt32LE(12)
   const binaryStart = binaryHeader + 8
   const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  /** 잘못된 입력에 대한 오류 구성 */
   const invalid = () => Error('GLB 텍스처는 512픽셀 이하의 내장 PNG여야 합니다.')
   if (!Array.isArray(images) || !Array.isArray(textures) || images.length > 128) throw invalid()
   if (
@@ -129,6 +131,7 @@ const verifyGlb = async (file: string, specification: { expectedDimensions: Dime
   let polygons = 0
   let objects = 0
   const materials = new Set()
+  /** 메시 객체 여부 판정 */
   const isMesh = (node: Object3D): node is Mesh => 'isMesh' in node && node.isMesh === true
   scene.traverse((node) => {
     if (node !== scene) objects++
@@ -213,6 +216,7 @@ const planPartId = (part: Pick<Shape, 'id' | 'planId'>, plan?: PartPlan) => {
   const parts = plan?.parts ?? []
   const key = part.planId ?? part.id
   if (parts.some(({ id }) => id === key)) return key
+  /** 검증 대상에 대응하는 항목 선별 */
   const matching = (value: string) =>
     parts.filter(({ id, alias }) =>
       [id, alias].some((candidate) => referenceKey(candidate) === referenceKey(value)),
@@ -283,6 +287,7 @@ const partGeometryIssues = (
       if (source !== 'observed' || confidence === 'low') return []
       const matches = members.some((mesh) => {
         const traces = operations.filter(({ object }) => object === mesh.id)
+        /** 가공 전후의 형상 변경 여부 판정 */
         const changed = (name: string, mode?: string) =>
           traces.some(
             (entry) =>

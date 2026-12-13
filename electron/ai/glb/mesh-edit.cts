@@ -5,7 +5,6 @@
  * 작성일자: 2026-12-08
  */
 import type { Design, Shape, Modifier } from './types.cjs'
-import type { Artifact } from './intent.cjs'
 import { meshEdit, normalizeValues, prepareReliefPath, revise, verify } from './specification.cjs'
 
 const machinedEdge =
@@ -18,10 +17,10 @@ const meshEditKind = (prompt: string) =>
   machinedEdge.test(prompt) ? 'edgeBevel' : relief.test(prompt) ? 'surfaceForm' : undefined
 
 /** 입력 문장에 명시된 이름·ID 또는 허용된 대화 결과만 수정 대상으로 해석 */
-const selectDraft = (
+const selectDraft = <T extends { info: { id: string; name: string } }>(
   { prompt, draftId }: { prompt: string; draftId?: string },
-  records: Artifact[],
-  previous?: Artifact,
+  records: readonly T[],
+  previous?: T,
 ) => {
   const normalized = prompt.normalize('NFKC').toLowerCase()
   const named = records.filter(

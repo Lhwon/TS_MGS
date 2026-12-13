@@ -16,7 +16,7 @@ const { _electron } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const data = await mkdtemp(path.join(tmpdir(), 'ts-mgs-ai-glb-desktop-'))
 const exportPath = path.join(data, '작업대 export.glb')
-const project = path.join(data, '현장', 'MAP')
+const project = path.join(data, '!BEM_SOFT', '현장', 'RCS', '라인', 'MAP')
 const originalServer = createServer((_request, response) => {
   response.setHeader('content-type', 'application/json')
   response.end(JSON.stringify({ models: [{ name: 'original-model' }] }))
@@ -112,17 +112,23 @@ const server = createServer(async (request, response) => {
 let app
 try {
   await mkdir(project, { recursive: true })
+  await mkdir(path.join(data, '!BEM_SOFT', '현장', 'GS', '장비', 'SITE', '사업장'), {
+    recursive: true,
+  })
   await writeFile(path.join(data, 'map-project.json'), JSON.stringify({ folder: project }))
   const obsoleteSettings = JSON.stringify({ mode: 'legacy-image', quality: 'fast' })
   await writeFile(path.join(data, 'image3d.json'), obsoleteSettings)
   await Promise.all(
     [server, originalServer].map(
-      (entry) => new Promise((resolve) => entry.listen(0, '127.0.0.1', resolve)),
+      (entry) =>
+        new Promise((resolve) => {
+          entry.listen(0, '127.0.0.1', resolve)
+        }),
     ),
   )
   const originalAddress = `http://127.0.0.1:${originalServer.address().port}`
   const targetAddress = `http://127.0.0.1:${server.address().port}`
-  const env = { ...process.env, TS_MGS_AI_URL: originalAddress }
+  const env = { ...process.env, PUBLIC: data, TS_MGS_AI_URL: originalAddress }
   delete env.ELECTRON_RUN_AS_NODE
   const useSource = process.argv.includes('--source')
   const executablePath = useSource
@@ -130,10 +136,12 @@ try {
     : process.env.TS_MGS_PACKAGED_EXE ||
       path.join(root, 'artifacts/electron/win-unpacked/TS_MGS.exe')
   const args = useSource ? [root, `--user-data-dir=${data}`] : [`--user-data-dir=${data}`]
+  /** 격리된 앱 실행 */
   const launch = () => _electron.launch({ executablePath, args, env })
   app = await launch()
   let page = await app.firstWindow({ timeout: 20000 })
-  await page.getByTestId('map-project-recent').click()
+  await page.getByTestId('map-project-dialog').getByText('사업장', { exact: true }).waitFor()
+  await page.getByTestId('map-project-apply').click()
   await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
@@ -157,7 +165,9 @@ try {
   await page.getByText('서버 주소 적용 완료 · 설치 모델 1개').waitFor()
   assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'test-model')
   console.log('Ollama 서버 주소와 모델 목록 전환 통과')
-  const exited = new Promise((resolve) => app.process().once('exit', resolve))
+  const exited = new Promise((resolve) => {
+    app.process().once('exit', resolve)
+  })
   await app.evaluate(({ app }) => {
     setTimeout(() => app.exit(0), 100)
   })
@@ -167,11 +177,11 @@ try {
   app = await launch()
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath })
-    dialog.showMessageBoxSync = () => 1
   }, exportPath)
   page = await app.firstWindow({ timeout: 20000 })
   page.setDefaultTimeout(20000)
-  await page.getByTestId('map-project-recent').click()
+  await page.getByTestId('map-project-dialog').getByText('사업장', { exact: true }).waitFor()
+  await page.getByTestId('map-project-apply').click()
   await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
@@ -281,7 +291,7 @@ try {
     .getByRole('tab', { name: 'File', exact: true })
     .click()
   await page.getByTestId('scene-save').click()
-  await page.getByText('현재 프로젝트에 저장했습니다.', { exact: false }).first().waitFor()
+  await page.getByText('설계를 저장했습니다.', { exact: false }).first().waitFor()
   const sceneDirectory = path.join(project, '3D')
   const scene = JSON.parse(await readFile(path.join(sceneDirectory, 'project.map3d.json'), 'utf8'))
   assert.equal(scene.instances.length, 1)
@@ -316,7 +326,12 @@ try {
 } finally {
   await app?.close()
   await Promise.all(
-    [server, originalServer].map((entry) => new Promise((resolve) => entry.close(resolve))),
+    [server, originalServer].map(
+      (entry) =>
+        new Promise((resolve) => {
+          entry.close(resolve)
+        }),
+    ),
   )
   await rm(data, { recursive: true, force: true, maxRetries: 3 })
 }

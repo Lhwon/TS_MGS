@@ -14,7 +14,7 @@ import type {
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { randomUUID } from 'node:crypto'
+import { createResult } from './result.cjs'
 import type { requestJson } from '../ollama.cjs'
 import { probe } from './blender.cjs'
 import { blenderSettings, execute } from './execution.cjs'
@@ -31,21 +31,6 @@ interface ServiceOptions {
   userData: string
   getOllamaAddress?: () => string
 }
-/** 렌더러에 반환할 이름을 안전한 GLB 파일명으로 정규화 */
-const filename = (name: string) => {
-  const safe = name
-    .normalize('NFC')
-    .replace(/[<>:"/\\|?*]/g, '_')
-    .replace(/\p{Cc}/gu, '_')
-    .replace(/[. ]+$/g, '')
-    .trim()
-  return (
-    (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(safe)
-      ? '_' + safe
-      : safe || 'AI-model') + '.glb'
-  )
-}
-
 /** 생성 요청 관리와 Electron의 명시적 저장 및 카탈로그 등록 경계를 제공하는 서비스 */
 export const createGlbService = ({
   request,
@@ -138,6 +123,7 @@ export const createGlbService = ({
 
     const inference = createInference(request, deadline)
     const { metrics, modelRequest } = inference
+    /** 생성 단계 변경 전달 */
     const progress = (state: GlbStep) => {
       metrics.stages.push({ state, ms: Date.now() - started })
       if (!signal.aborted) postProgress({ id: payload.id, state })
@@ -191,28 +177,11 @@ export const createGlbService = ({
           deadline,
         }
         const design = await planDesign(context)
-        const { reference, plan, photos, modelingPhotos } = design
-        const { spec, current, assessment } = await reviewDesign(context, design)
+        const { reference, plan } = design
+        const reviewed = await reviewDesign(context, design)
+        const { spec, current, assessment } = reviewed
         signal.throwIfAborted()
-        const record: GlbResult = {
-          id: randomUUID(),
-          specificationId: randomUUID(),
-          previous: source?.info.id,
-          name: spec.name,
-          fileName: filename(spec.name),
-          description: spec.description,
-          assumptions: spec.assumptions,
-          iso: current.images.iso,
-          photos: photos.length
-            ? photos.map((photo: NonNullable<GlbResult['photos']>[number]) => ({
-                ...photo,
-                used: modelingPhotos.has(photo.index),
-              }))
-            : undefined,
-          visual: current.visual,
-          review: assessment.review,
-          ...current.measured,
-        }
+        const record = createResult(design, reviewed, source?.info.id)
         const artifact = {
           directory,
           output: current.output,

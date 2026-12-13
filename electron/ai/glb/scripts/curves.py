@@ -1,4 +1,8 @@
-"""제어점 경로, 단면과 그리드를 실제 정점과 면으로 변환."""
+"""파일명: curves.py
+설명: 제어점 경로, 단면과 그리드를 실제 정점과 면으로 변환
+작성자: hwlee
+작성일자: 2026-12-08
+"""
 from functools import lru_cache
 from bisect import bisect_right
 from heapq import heappop, heappush

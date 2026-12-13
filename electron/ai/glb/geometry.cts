@@ -142,6 +142,7 @@ const previewGeometry = async ({
     ],
     { cwd: directory, signal, timeout: 55000 },
   )
+  /** 참조 이미지 데이터 읽기 */
   const readImages = async (views: string[], prefix = '') =>
     Object.fromEntries(
       await Promise.all(
@@ -177,6 +178,7 @@ const previewGeometry = async ({
     })
     pairs = JSON.parse(await fs.readFile(path.join(directory, 'comparison.json'), 'utf8'))
   }
+  /** 비교 가능한 사진의 지표별 평균 반환 */
   const average = (field: 'shapeScore' | 'iou') =>
     pairs.length ? pairs.reduce((total, pair) => total + pair[field], 0) / pairs.length : undefined
   const shapeScore = average('shapeScore')
@@ -236,6 +238,7 @@ const selectPhotoEvidence = (
 ) => {
   const relevant = parts.flatMap(({ evidence = [] }) => evidence)
   const ranked = [...photos].sort((a, b) => {
+    /** 현재 사진에 대응하는 형상 근거 선별 */
     const priority = ({ index }: Photo) => relevant.filter((item) => item.index === index).length
     return priority(b) - priority(a) || Number(!!b.view) - Number(!!a.view)
   })

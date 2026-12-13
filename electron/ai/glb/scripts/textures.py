@@ -1,4 +1,8 @@
-"""로컬 표면 프리셋을 GLB에 내장할 RGB 텍스처로 생성."""
+"""파일명: textures.py
+설명: 로컬 표면 프리셋을 GLB에 내장할 RGB 텍스처로 생성
+작성자: hwlee
+작성일자: 2026-12-07
+"""
 from functools import lru_cache
 from math import sin, sqrt, tau
 from random import Random

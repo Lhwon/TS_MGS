@@ -8,6 +8,7 @@
 import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
+import ManualIntegrity from './ManualIntegrity.vue'
 import { reactive, ref, watch } from 'vue'
 import {
   DEFAULT_AES_VEHICLE,
@@ -124,6 +125,11 @@ watch(
     @apply="save"
   >
     <p class="mb-3">JMAPX와 선택한 부가 데이터를 같은 새 버전으로 저장</p>
+    <ManualIntegrity
+      v-if="open && !busy"
+      :token="token"
+      @close="open = false"
+    />
     <v-sheet
       v-if="options.operation"
       class="d-flex flex-wrap ga-4 mb-2"

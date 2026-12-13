@@ -49,6 +49,7 @@ export const useMapViewport = ({
       view.setViewRotation(editor.viewTurns)
       view.setSelected(editor.selectedId)
       view.setAreaSelection(editor.selectedEdge ? [] : editor.selectedIds)
+      view.setReviewNodes(editor.exceptionNodes, editor.boundaryNodes)
       view.setSelectedPort(editor.selectedPortId)
       view.setSelectedEdge(editor.selectedEdge?.id)
       view.setTool(editor.tool)
@@ -71,11 +72,23 @@ export const useMapViewport = ({
     (ids) => scene.value?.setAreaSelection(ids),
   )
   watch(
-    () => [editor.visibleDocument, editor.theme] as const,
-    ([map, theme], [previous]) => {
-      if (map !== previous) onDocumentChange()
+    () => [editor.exceptionNodes, editor.boundaryNodes] as const,
+    ([ids, boundaries]) => scene.value?.setReviewNodes(ids, boundaries),
+  )
+  watch(
+    () => [editor.visibleDocument, editor.theme, editor.focusBounds] as const,
+    ([map, theme, bounds], [previous, , oldBounds]) => {
+      // 커서 주변만 일시 표시하는 동안에는 카메라와 편집 상태 유지
+      const changed = map !== previous && bounds === oldBounds
+      if (changed) {
+        editor.exceptionNodes = []
+        editor.boundaryNodes = []
+        onDocumentChange()
+      }
       scene.value?.setDocument(map, theme)
-      if (!editor.canUndo && !editor.canRedo && map !== previous) scene.value?.fit()
+      if (bounds !== oldBounds)
+        scene.value?.setReviewNodes(editor.exceptionNodes, editor.boundaryNodes)
+      if (!editor.canUndo && !editor.canRedo && changed) scene.value?.fit()
     },
   )
   watch(

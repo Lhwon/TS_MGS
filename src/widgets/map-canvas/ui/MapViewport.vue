@@ -75,6 +75,7 @@ const {
   vehicleConfig,
   vehicleCount,
   placeVehicle,
+  placeSelected,
   loadVehicleConfig,
   clearVehicles,
 } = useVehiclePreview(editor, scene, picking, closeMenu)
@@ -140,7 +141,24 @@ const capture = () => {
   anchor.download = `${editor.sourceName.replace(/\.[^.]+$/, '')}.png`
   anchor.click()
 }
-defineExpose({ fit, focus, zoomBy, capture })
+/** 커서에서 화면 한 폭과 한 높이 이내의 노드와 포트만 표시 */
+const isolate = (cursor: { x: number; y: number }) => {
+  const element = host.value
+  const scale = scene.value?.getScale()
+  if (!element || !scale) return
+  const rotated = editor.viewTurns % 2 !== 0
+  const width = (10 * (rotated ? element.clientHeight : element.clientWidth)) / scale
+  const height = (10 * (rotated ? element.clientWidth : element.clientHeight)) / scale
+  editor.focusBounds = { ...cursor, width, height }
+}
+
+/** 작업 도면의 표시 결과를 상태 표시줄에 전달 */
+const previewDrawing = (step: -1 | 0 | 1) => {
+  const message = scene.value?.previewDrawing(step)
+  if (message) editor.message = message
+}
+
+defineExpose({ fit, focus, zoomBy, capture, isolate, previewDrawing })
 watch(
   () => editor.mapRevision,
   () => {
@@ -487,7 +505,7 @@ watch(
           editor.document.units === 'mm' &&
           (editor.vehiclePreviewMode ||
             menu.id !== null ||
-            editor.selectedId !== null ||
+            editor.selectedNodeIds.length ||
             vehicleCount)
         "
         :open="editor.vehiclePreviewMode || undefined"
@@ -508,8 +526,8 @@ watch(
         </v-btn>
         <v-btn
           role="menuitem"
-          :disabled="editor.selectedId === null"
-          @click="placeVehicle(editor.selectedId)"
+          :disabled="!editor.selectedNodeIds.length"
+          @click="placeSelected(editor.selectedNodeIds)"
         >
           선택 노드에 배치
         </v-btn>

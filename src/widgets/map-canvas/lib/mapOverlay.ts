@@ -24,6 +24,8 @@ interface OverlayFrame {
   visibleLayers: Layers
   mapLabels: ReturnType<typeof createMapLabels>
   selectedNodes: readonly MapNode[]
+  reviewNodes: readonly MapNode[]
+  boundaryLines: ReadonlyMap<number, number>
   edgeOverlay?: { from: MapNode; to: MapNode; direction: MapEdge['direction'] }
   screenToWorld: (x: number, y: number) => THREE.Vector3
   getScale: () => number
@@ -43,6 +45,8 @@ export const paintOverlay = (frame: OverlayFrame) => {
     visibleLayers,
     mapLabels,
     selectedNodes,
+    reviewNodes,
+    boundaryLines,
     edgeOverlay,
     screenToWorld,
     getScale,
@@ -168,6 +172,27 @@ export const paintOverlay = (frame: OverlayFrame) => {
       const { x, y } = toScreen(p, viewportWidth, viewportHeight)
       ctx.strokeRect(x - 7, y - 7, 14, 14)
     }
+  }
+  // 원본의 임시 검사 레이어처럼 라벨 및 선택 사각형과 독립적으로 표시
+  if (reviewNodes.length) {
+    ctx.save()
+    ctx.strokeStyle = boundaryLines.size
+      ? '#' + mapTheme.font.toString(16).padStart(6, '0')
+      : 'green'
+    ctx.fillStyle = ctx.strokeStyle
+    ctx.font = 'bold 12px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.lineWidth = 3
+    for (const node of reviewNodes) {
+      const point = projected.set(node.x, node.y, 5).project(camera)
+      const { x, y } = toScreen(point, viewportWidth, viewportHeight)
+      ctx.beginPath()
+      ctx.arc(x, y, 7.5, 0, Math.PI * 2)
+      ctx.stroke()
+      const lines = boundaryLines.get(node.id)
+      if (lines !== undefined) ctx.fillText(String(lines), x, y + 20)
+    }
+    ctx.restore()
   }
   if (!visibleLayers.labels) return
   const scale = getScale() / 10

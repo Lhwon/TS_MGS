@@ -88,7 +88,14 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     y: number,
     degree: number,
     dimensions: { width: number; height: number; leftWidth: number; topHeight: number },
+    limit?: number,
   ) => {
+    // 주행 검사의 순환 표시 한도에 도달하면 가장 오래된 외곽의 GPU 버퍼 해제
+    if (limit && vehiclePreviews.children.length >= limit) {
+      const oldest = vehiclePreviews.children[0]
+      vehiclePreviews.remove(oldest)
+      if (oldest instanceof THREE.Line) oldest.geometry.dispose()
+    }
     const { width, height, leftWidth, topHeight } = dimensions
     const right = width - leftWidth
     const top = height - topHeight
@@ -167,6 +174,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   drawingPlane.visible = false
   let drawingImageKey = ''
   let drawingVisible = true
+  let previewOpacity: number | undefined
   let activeDrawing: ReturnType<typeof mapDrawingBackdrop>
   let disposed = false
   let pendingImage: HTMLImageElement | undefined
@@ -187,6 +195,10 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   /** 첨부 도면을 동일한 월드 좌표에 표시하는 배경 갱신 */
   const updateDrawing = () => {
     const drawing = mapDrawingBackdrop(mapDocument ?? undefined)
+    if (activeDrawing?.id !== drawing?.id || activeDrawing?.opacity !== drawing?.opacity) {
+      previewOpacity = undefined
+      drawingVisible = true
+    }
     activeDrawing = drawing
     if (!drawing) {
       releaseDrawing()
@@ -200,8 +212,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       -1,
     )
     drawingPlane.rotation.z = (drawing.rotation * Math.PI) / 180
-    drawingPlane.material.transparent = drawing.opacity < 1
-    drawingPlane.material.opacity = drawing.opacity
+    drawingPlane.material.opacity = previewOpacity ?? drawing.opacity
+    drawingPlane.material.transparent = drawingPlane.material.opacity < 1
     const imageKey = `${drawing.id}:${mapTheme.dark}:${JSON.stringify(drawing.crop)}`
     if (drawingImageKey === imageKey) {
       drawingPlane.visible =
@@ -267,6 +279,24 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     drawingPlane.visible = visible && !!activeDrawing?.visible && !!drawingPlane.material.map
     requestRender()
   }
+  /** 지도 저장값을 유지하며 도면 표시 또는 불투명도 한 단계 변경 */
+  const previewDrawing = (step: -1 | 0 | 1) => {
+    if (!activeDrawing) return '배경 도면을 먼저 불러오세요.'
+    if (!step) {
+      setDrawingVisible(!drawingVisible)
+      return drawingPlane.visible ? '배경 도면 표시' : '배경 도면 숨김'
+    }
+    const percent = Math.min(
+      100,
+      Math.max(10, Math.round(drawingPlane.material.opacity * 100) + 10 * step),
+    )
+    previewOpacity = percent / 100
+    drawingPlane.material.opacity = previewOpacity
+    drawingPlane.material.transparent = percent < 100
+    drawingPlane.material.needsUpdate = true
+    requestRender()
+    return '도면 표시 농도 ' + percent + '%'
+  }
   const labelCanvas = document.createElement('canvas')
   let observer: ResizeObserver
   let mapDocument: MapDocument | null = null
@@ -274,6 +304,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   let mapLabels: ReturnType<typeof createMapLabels> = []
   let selectedId: number | null = null
   let selectedNodes: MapDocument['nodes'] = []
+  let reviewNodes: MapDocument['nodes'] = []
+  let boundaryLines = new Map<number, number>()
   let selectedNodeIds: number[] = []
   let selectedEdgeId: string | undefined
   let visibleLayers: Layers = { ...DEFAULT_LAYERS }
@@ -397,6 +429,31 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
    */
   const setDocument = (map: MapDocument, theme = mapTheme) => {
     if (mapDocument === map && mapTheme === theme) return
+    if (mapTheme.projectGrid !== theme.projectGrid) {
+      const config = theme.projectGrid
+      const vertices: number[] = []
+      if (config) {
+        const left = config.x - config.width / 2
+        const bottom = config.y - config.height / 2
+        const right = left + config.width * config.columns
+        const top = bottom + config.height * config.rows
+        for (let i = 0; i <= config.columns; i++) {
+          const x = left + config.width * i
+          vertices.push(x, bottom, -10, x, top, -10)
+        }
+        for (let i = 0; i <= config.rows; i++) {
+          const y = bottom + config.height * i
+          vertices.push(left, y, -10, right, y, -10)
+        }
+      }
+      grid.geometry.dispose()
+      grid.geometry = new THREE.BufferGeometry().setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(config ? vertices : positions, 3),
+      )
+      grid.scale.set(1, 1, 1)
+      grid.position.set(0, 0, 0)
+    }
     mapTheme = theme
     cancelInteraction()
     mapDocument = map
@@ -480,16 +537,26 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     requestRender()
   }
   /**
-   * 영역 선택 목록을 보관하고 화면 강조를 갱신하는 다중 선택 반영
+   * 현재 표시 범위에 속한 노드 객체 반환
    *
    * @param ids 중복 여부를 확인할 식별자 목록
    */
+  const nodesForIds = (ids: number[]) => {
+    const unique = new Set(ids)
+    return unique.size ? (mapDocument?.nodes.filter((node) => unique.has(node.id)) ?? []) : []
+  }
+
+  /** 원본 임시 레이어를 공유하는 선점 제외 및 분기점 표시 캐시 갱신 */
+  const setReviewNodes = (ids: number[], boundaries: { id: number; lines: number }[]) => {
+    boundaryLines = new Map(boundaries.map((row) => [row.id, row.lines]))
+    reviewNodes = nodesForIds(boundaries.length ? [...boundaryLines.keys()] : ids)
+    requestRender()
+  }
+
+  /** 다중 선택 표시 갱신 */
   const setAreaSelection = (ids: number[]) => {
     selectedNodeIds = ids
-    const unique = new Set(ids)
-    selectedNodes = unique.size
-      ? (mapDocument?.nodes.filter((node) => unique.has(node.id)) ?? [])
-      : []
+    selectedNodes = nodesForIds(ids)
     requestRender()
   }
   /**
@@ -622,12 +689,14 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       const left = screenToWorld(0, viewportHeight / 2)
       const right = screenToWorld(viewportWidth, viewportHeight / 2)
       const scale = viewStep(left.distanceTo(right), viewportWidth) / 500
-      grid.scale.set(scale, scale, 1)
-      grid.position.set(
-        Math.round(centre.x / (500 * scale)) * 500 * scale,
-        Math.round(centre.y / (500 * scale)) * 500 * scale,
-        0,
-      )
+      if (!mapTheme.projectGrid) {
+        grid.scale.set(scale, scale, 1)
+        grid.position.set(
+          Math.round(centre.x / (500 * scale)) * 500 * scale,
+          Math.round(centre.y / (500 * scale)) * 500 * scale,
+          0,
+        )
+      }
       renderer.render(scene, camera)
       drawLabels()
     })
@@ -645,6 +714,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       visibleLayers,
       mapLabels,
       selectedNodes,
+      reviewNodes,
+      boundaryLines,
       edgeOverlay,
       screenToWorld,
       getScale,
@@ -787,6 +858,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     setPortDisplayType,
     setViewRotation,
     setDrawingVisible,
+    previewDrawing,
     setDocument,
     setTheme,
     setLayers,
@@ -796,6 +868,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     setSelectedPort,
     setSelectedEdge,
     setAreaSelection,
+    setReviewNodes,
     fit,
     focus,
     zoomBy,

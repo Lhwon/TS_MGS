@@ -254,6 +254,18 @@ Electron 소스는 `.cts`로 작성합니다. `tsconfig.electron.json`은 소스
 | `npm run build`          | 타입 검사 후 화면 빌드                                     |
 | `npm start`              | 빌드 결과를 Electron으로 실행                              |
 
+### 에이전트 판단과 실행 검증
+
+- `npm run test:agent`로 Electron을 컴파일하고 대화 계약, 도면 인수, 현장 통계, GLB 가공과 고정 응답 회귀 검사를 실행합니다.
+- 실제 추론은 로컬 Ollama와 Vision 및 도구 호출을 지원하는 모델, Edge가 필요합니다. 아래 명령은 새 브라우저 세션에서 지정한 도면을 첨부합니다. 응답 문구와 별개로 노드·경로 생성, 끊어진 참조, 오류와 질문 대기를 확인합니다. 실제 경로의 적합성은 원본과 별도로 대조합니다.
+- `inspect_map_profile`은 현재 지도 또는 저장 기준의 통계를 조회합니다. 데스크톱에서 `versionOffset`을 지정하면 활성 프로젝트의 최신 저장본부터 0으로 세어 조회합니다. 지도 파일 내용은 로컬에서 해석하고 모델에는 집계만 전달합니다. px 초안과 mm 저장본의 거리 차이는 비교하지 않습니다.
+- `node scripts/test-glb-geometry.cjs`는 연산을 직접 검사합니다. `node scripts/test-ai-glb.cjs`는 고정 응답과 실제 Blender를 사용합니다. 실제 Ollama와 데스크톱을 함께 검증할 때는 `npm run build` 후 `TS_MGS_TEST_LLM`, `TS_MGS_TEST_PROMPT`, 새 출력 경로 `TS_MGS_TEST_GLB_OUTPUT`을 설정하고 `node scripts/test-glb-live.mjs`를 실행합니다.
+
+```powershell
+npm run test:agent
+node scripts/check-agent-live.mjs "$env:MGS_DRAWING" "$env:TS_MGS_TEST_LLM" "$env:TS_MGS_TEST_PROMPT"
+```
+
 ### 회귀·이관 검사
 
 ```powershell
@@ -303,7 +315,9 @@ npm run test:ai-glb
 
 **기존 C# MGS의 2D 기능 이관 진행 중**
 
-현재 2D 리본 104개 중 15개는 이관 대기로 비활성 상태입니다. 3D 리본은 42개 항목입니다. 차량 방향 표시, 현재 맵의 IC/JC 경계 후보 확인, LOT Closer 파일 추출 및 특수 주행의 자동 Reverse 옵션을 추가했습니다. 연결된 명령에도 아래 추가 이관 및 검증 항목이 남아 있습니다.
+2D 리본의 미등록 항목은 `node scripts/check-mgs-workspace.mjs` 실행 결과의 `2D ribbon`에서 확인할 수 있습니다. 3D 리본은 42개 항목입니다. 차량 방향 표시, 현재 맵의 IC/JC 경계 후보 확인, LOT Closer 파일 추출 및 특수 주행의 자동 Reverse 옵션을 추가했습니다. 연결된 명령에도 아래 추가 이관 및 검증 항목이 남아 있습니다.
+
+Drawing의 **곡선점 삭제**를 켜면 일반 노드에 연결된 곡선 시작점의 삭제 보호를 해제합니다. 이 옵션 자체는 노드를 삭제하지 않습니다. 단일 삭제와 일괄 편집에서 같은 보호 규칙을 사용하며 읽기 전용 상태와 노드별 Removable 설정은 그대로 적용됩니다. 다른 지도를 열면 보호가 다시 켜집니다.
 
 에이전트는 통합 교육 PPT와 두 영상에서 확인한 용어와 작업 절차를 앱 내부에서 검색하며 슬라이드 번호 또는 영상 시각을 반환합니다. 지도에서 포트를 선택하고 진입 방향 변경을 요청하면 연결 노드의 진입 경로와 현재 차량 설정을 확인합니다. 수동 작업에서는 하단 **포트 진입 설정**에서 포트와 경로를 고른 뒤 Reverse를 적용할 수 있습니다. **Verify AES Data**는 치수와 지도에 따른 PRE/NEXT/BOTH 참조를 표시하고 해당 노드를 지도에서 선택합니다.
 
@@ -313,7 +327,7 @@ npm run test:ai-glb
 - Feature·Blocking·Pre-Occupation 생성·편집, Command·SCMD·Schedule·Vehicle Limited Area·DPP
 - AGV·Carrier·Contour·ODS·Grid·Drawing 설정 창 및 SETTING 파일 저장·복제
 - 불법 노드 진단, 포트 원본 기준 좌표·노드 UID 불일치 진단과 복구, Feature 생성 결과와 IC/JC 전수 대조, 제외 Occupation, AES 외곽선 표시 및 충돌 참조 수동 수정
-- 곡선 시작 노드 강제 삭제, 곡선 재구성·그래프 복제
+- 곡선 재구성·그래프 복제
 - 사행·직각·Crab 주행의 자동 Reverse 현장 지도 대조
 - DB 데이터 적용 및 Ver.23 이전 지도 파일 변환
 - 원본 C#에서 생성한 현장 AES·Around 파일의 전수 비교

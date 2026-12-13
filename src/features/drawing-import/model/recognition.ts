@@ -108,16 +108,10 @@ export const recognizeDrawing = async (
           )
         for (const item of result.objects ?? []) {
           if (item.confidence < 0.25) continue
-          // 방 이름과 상부 치수 및 통로 식별자를 바닥 설비로 배치하지 않는 의미 보정
-          const annotation =
-            /계단실|장실\s*\(|회의실|실험실|사무실|문서고|임원실|부서장실|품질경영실|수입검사실|후처리실|양정|상부\s*OPEN|GIRDER\s*CRANE|^PA[-\s]?P\d+/i.test(
-              item.label,
-            )
           const x = (left + (item.x / 1000) * (right - left)) * drawing.width
           const y = (top + (item.y / 1000) * (bottom - top)) * drawing.height
           candidates.push({
             ...item,
-            kind: annotation ? 'text' : item.kind,
             id: '',
             label: item.label.trim().slice(0, 200),
             x,
@@ -130,7 +124,8 @@ export const recognizeDrawing = async (
               (item.height / 1000) * (bottom - top) * drawing.height,
               drawing.height - y,
             ),
-            status: annotation || item.confidence < 0.75 ? 'review' : 'accepted',
+            // 신뢰도는 참고 자료이며 문서 변경 승인과 독립적으로 관리
+            status: 'review',
           })
         }
         for (const route of result.routes ?? [])
@@ -225,10 +220,10 @@ export const visionDrawingGraph = (drawing: DrawingAttachment): DrawingGraph => 
       const y = q.a.y - p.a.y
       const t = (x * ey - y * ex) / cross
       const u = (x * dy - y * dx) / cross
-      if (t > 0 && t < 1 && u >= 0 && u <= 1) {
-        p.cuts.push(t)
-        q.cuts.push(u)
-      }
+      // T자 접점은 선분의 입력 순서와 무관하게 내부에 닿은 쪽만 분할
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue
+      if (t > 0 && t < 1) p.cuts.push(t)
+      if (u > 0 && u < 1) q.cuts.push(u)
     }
   const points: DrawingGraph['points'] = []
   const edges: DrawingGraph['edges'] = []

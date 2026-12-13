@@ -7,13 +7,23 @@
 import { appendCurve } from '@/entities/map/model/curve.ts'
 import { emptyDocument, MAX_NODES, parseDocument, type MapNode } from '@/entities/map/model/map.ts'
 import { previewLegacy } from '@/entities/map/model/legacy.ts'
-import { serializeLegacy } from '@/entities/map/model/legacyWriter.ts'
+import { planningEdges, serializeLegacy } from '@/entities/map/model/legacyWriter.ts'
 import { type MapPoint } from '@/entities/map/model/interaction.ts'
 import { createLayout } from '@/features/drawing-import/model/layout.ts'
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'
 
 type Rect = MapPoint & { width: number; height: number }
-type Rack = { bounds: Rect; approach: MapPoint; routeIndex: number; levels: number }
+type StopPort = {
+  id: string
+  routeIndex: number
+  rackIndex?: number
+  position?: MapPoint
+  width: number
+  height: number
+  floor: number
+}
+
+type Rack = { label?: string; bounds: Rect; approach: MapPoint; routeIndex: number; levels: number }
 type Reference = { axis: 'x' | 'y'; start: number; end: number; mm: number; cross?: number }
 
 /** 영상 인식 후보의 치수선이 실제 픽셀에서 이어지는지 확인하는 판정 */
@@ -155,16 +165,14 @@ const fillet = (a: MapPoint, b: MapPoint, c: MapPoint, radius: number) => {
   }
 }
 
-/** 입고와 각 포트 및 출고의 MGS 주행 방향 연결성을 검증 */
+/** 원본 계획 방향으로 출발점과 도착점 및 모든 지정 포트의 연결성 검증 */
 const validateAccess = (map: ReturnType<typeof emptyDocument>, start: number, end: number) => {
   const forward = new Map(map.nodes.map(({ id }) => [id, [] as number[]]))
   const backward = new Map(map.nodes.map(({ id }) => [id, [] as number[]]))
-  for (const edge of map.edges) {
-    forward.get(edge.to)!.push(edge.from)
-    backward.get(edge.from)!.push(edge.to)
-    if (edge.direction === 1) {
-      forward.get(edge.from)!.push(edge.to)
-      backward.get(edge.to)!.push(edge.from)
+  for (const [from, connections] of planningEdges(map)) {
+    for (const { target } of connections) {
+      forward.get(from)?.push(target)
+      backward.get(target)?.push(from)
     }
   }
   /** 도면의 연결 구간 탐색 */
@@ -175,37 +183,88 @@ const validateAccess = (map: ReturnType<typeof emptyDocument>, start: number, en
   }
   const reachable = walk(forward, start)
   const exits = walk(backward, end)
-  if (map.ports.some(({ nodeId }) => !reachable.has(nodeId) || !exits.has(nodeId)))
-    throw new Error('입고에서 포트와 출고까지의 주행 방향을 연결할 수 없습니다.')
+  if (
+    !reachable.has(end) ||
+    map.ports.some(({ nodeId }) => !reachable.has(nodeId) || !exits.has(nodeId))
+  )
+    throw new Error('출발점에서 지정 포트와 도착점까지의 계획 경로를 확인하세요.')
 }
 
 /** 주행 중심선과 정차점을 검증 가능한 미저장 지도 문서로 구성 */
 export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string, unknown>) => {
   const waypoints = list<MapPoint>(args.waypoints, 80)
   const references = list<Reference>(args.references, 2)
+  const ports = list<StopPort>(args.ports, 1000)
   const racks = list<Rack>(args.racks, 40)
   const obstacles = list<Rect>(args.obstacles, 100)
   const scale = calibration(references, drawing)
   const map = emptyDocument()
   map.name = drawing.name.replace(/\.[^.]+$/, '')
   map.units = references.length ? 'mm' : 'px'
-  const spacing =
-    map.units === 'mm'
-      ? Number(args.spacingMm ?? 1200)
-      : Math.max(drawing.width, drawing.height) / 30
-  const radius = map.units === 'mm' ? Number(args.radiusMm ?? 0) : 0
+  // 축척 없는 픽셀 초안에는 물리 간격 적용 금지
+  if (!references.length && args.spacingMm !== undefined)
+    throw new Error('간격을 적용하려면 실제 치수 기준선을 지정하세요.')
+
+  const spacing = args.spacingMm
+  const radius = Number(args.radiusMm ?? 0)
+  const direction = args.direction ?? 0
+  if (direction !== 0 && direction !== 1) throw new Error('주행 방향을 확인하세요.')
+  const turns = list<{ routeIndex: number; radiusMm: number }>(args.turns, 78)
+  if (turns.length && args.radiusMm !== undefined)
+    throw new Error('전체 반경과 구간별 반경 중 하나만 지정하세요.')
+  if ((turns.length || radius) && map.units !== 'mm')
+    throw new Error('곡선 반경을 적용하려면 실제 기준 길이가 필요합니다.')
+  const turnRadii = new Map<number, number>()
+  for (const turn of turns) {
+    if (
+      !Number.isSafeInteger(turn?.routeIndex) ||
+      turn.routeIndex < 1 ||
+      turn.routeIndex >= waypoints.length - 1 ||
+      !Number.isSafeInteger(turn.radiusMm) ||
+      turn.radiusMm <= 0 ||
+      turn.radiusMm > 1e6 ||
+      turnRadii.has(turn.routeIndex)
+    )
+      throw new Error('곡선을 적용할 중간 경유점과 반경을 확인하세요.')
+    turnRadii.set(turn.routeIndex, turn.radiusMm)
+  }
   const vehicleWidth = Number(args.vehicleWidthMm ?? 0)
   const clearance = Number(args.clearanceMm ?? 0)
   if (
     waypoints.length < 2 ||
     waypoints.some((p) => !isPoint(p)) ||
-    !Number.isFinite(spacing) ||
-    spacing < 1 ||
+    (spacing !== undefined &&
+      (typeof spacing !== 'number' || !Number.isFinite(spacing) || spacing < 1)) ||
     !Number.isSafeInteger(radius) ||
     radius < 0 ||
     [vehicleWidth, clearance].some((value) => !Number.isFinite(value) || value < 0 || value > 1e6)
   )
-    throw new Error('입고부터 출고까지의 좌표와 간격 및 반경을 확인하세요.')
+    throw new Error('경유점 좌표와 간격 및 반경을 확인하세요.')
+  // 포트의 정차 노드와 실제 표시 위치를 분리하고 중복 식별자 차단
+  const stops = new Set(racks.map((rack) => rack.routeIndex))
+  const portIds = new Set<string>()
+  for (const port of ports) {
+    if (
+      !port ||
+      typeof port.id !== 'string' ||
+      !port.id.trim() ||
+      port.id !== port.id.trim() ||
+      portIds.has(port.id) ||
+      !Number.isInteger(port.routeIndex) ||
+      !waypoints[port.routeIndex] ||
+      (port.position !== undefined && !isPoint(port.position)) ||
+      ![port.floor, port.width, port.height].every((v) => Number.isSafeInteger(v) && v > 0) ||
+      (port.rackIndex !== undefined &&
+        (!Number.isInteger(port.rackIndex) ||
+          racks[port.rackIndex]?.routeIndex !== port.routeIndex ||
+          port.floor > racks[port.rackIndex].levels))
+    )
+      throw new Error('포트 식별자와 정차 경유점, 크기 및 층수를 확인하세요.')
+
+    stops.add(port.routeIndex)
+    portIds.add(port.id)
+  }
+
   const bounds = [...obstacles, ...racks.map((rack) => rack.bounds)]
   if (
     bounds.some(
@@ -245,7 +304,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   const addNode = (p: MapPoint) => {
     if (map.nodes.length >= MAX_NODES) throw new Error('노드 수를 줄이도록 간격을 조정하세요.')
     const id = map.nodes.length + 1
-    const n = { ...p, id, uid: id, realId: id, name: `N${id}`, direction: 0 }
+    const n = { ...p, id, uid: id, realId: id, name: `N${id}`, direction }
     map.nodes.push(n)
     return n
   }
@@ -253,18 +312,21 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   let cursor: MapNode = start
   const anchors = new Map<number, MapNode>([[0, start]])
   /** 경로 구간 구성 */
-  const segment = (from: MapNode, to: MapNode, direction = 0) =>
+  const segment = (from: MapNode, to: MapNode, travel = direction) =>
     map.edges.push({
       id: `E${to.id}-${from.id}`,
       from: to.id,
       to: from.id,
       drivingType: 1,
-      direction,
+      direction: travel,
     })
   /** 인접 구간까지 경로 연장 */
   const extend = (target: MapPoint) => {
     const from = cursor
-    const count = Math.ceil(Math.hypot(target.x - from.x, target.y - from.y) / spacing)
+    const count =
+      spacing === undefined
+        ? 1
+        : Math.ceil(Math.hypot(target.x - from.x, target.y - from.y) / spacing)
     if (map.nodes.length + count > MAX_NODES) throw new Error('노드 간격이 너무 작습니다.')
     for (let i = 1; i <= count; i++) {
       const x = Math.round(from.x + ((target.x - from.x) * i) / count)
@@ -277,13 +339,18 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   }
   let rounded = 0
   for (let i = 1; i < route.length; i++) {
+    const requested = turnRadii.get(i) ?? radius
     const curve =
-      radius && i < route.length - 1 && !racks.some((rack) => rack.routeIndex === i)
-        ? fillet(route[i - 1], route[i], route[i + 1], radius)
+      requested && i < route.length - 1 && !stops.has(i)
+        ? fillet(route[i - 1], route[i], route[i + 1], requested)
         : undefined
+    if (turnRadii.has(i) && !curve)
+      throw new Error(
+        `경유점 ${i}에 ${requested}mm 곡선을 적용할 수 없습니다. 정차점과 인접 거리를 확인하세요.`,
+      )
     if (curve) {
       extend(curve.points[0])
-      appendCurve(map, cursor.id, curve, 0, map.nodes.length)
+      appendCurve(map, cursor.id, curve, direction, map.nodes.length)
       cursor = map.nodes.at(-1)!
       rounded++
     } else {
@@ -292,10 +359,7 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
     }
   }
   const end = cursor
-  /** 경로에 연결할 포트 구성 */
-  const port = (id: string, node: MapNode, p: MapPoint, floor = 1, width = 250, height = 450) =>
-    map.ports.push({ ...p, id, name: id, nodeId: node.id, floor, width, height })
-  port('IN_01', start, start)
+  const approaches = new Map<number, MapNode>()
   map.shapes = []
   for (const [index, rack] of racks.entries()) {
     const anchor = anchors.get(rack.routeIndex)!
@@ -305,11 +369,11 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
     const box = rectWorld(rack.bounds)
     const w = Math.round(box.width)
     const h = Math.round(box.height)
-    const number = String(index + 1).padStart(2, '0')
+    approaches.set(index, stop)
     map.shapes.push({
       id: index + 1,
       type: 1,
-      description: `RACK ${number} · ${rack.levels}단`,
+      description: rack.label?.trim() ?? '',
       text: '',
       x1: box.x,
       y1: box.y,
@@ -329,17 +393,15 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
       fontDirection: 0,
       fillStyle: 9,
     })
-    for (let floor = 1; floor <= rack.levels; floor++)
-      port(
-        `ST_${number}_${floor}F`,
-        stop,
-        { x: box.x + Math.round(((floor - 0.5) * w) / rack.levels), y: box.y + Math.floor(h / 2) },
-        floor,
-        Math.max(1, Math.floor((w / rack.levels) * 0.6)),
-        Math.max(1, Math.round(h * 0.3)),
-      )
   }
-  port('OUT_01', end, end)
+
+  for (const { id, routeIndex, rackIndex, position, width, height, floor } of ports) {
+    const node = rackIndex === undefined ? anchors.get(routeIndex) : approaches.get(rackIndex)
+    if (!node) throw new Error('포트 정차 노드를 확인하세요.')
+    const { x, y } = position ? world(position) : node
+
+    map.ports.push({ id, name: id, nodeId: node.id, x, y, width, height, floor })
+  }
   const nodes = new Map(map.nodes.map((n) => [n.id, n]))
   const margin = map.units === 'mm' ? vehicleWidth / 2 + clearance : 0
   for (const edge of map.edges)
@@ -363,6 +425,8 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
       image: drawing.image,
       sourceImage: drawing.sourceImage,
       routeColor: 'vision',
+      vehicleWidthMm: args.vehicleWidthMm === undefined ? undefined : vehicleWidth,
+      clearanceMm: args.clearanceMm === undefined ? undefined : clearance,
       scaleMmPerPixel: map.units === 'mm' ? scale.x : null,
     }
   }

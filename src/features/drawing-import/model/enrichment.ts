@@ -12,7 +12,6 @@ import {
   type MapShape,
 } from '@/entities/map/model/map.ts'
 import {
-  designRack,
   mapGeometryKey,
   validateFacilityDraft,
   type FacilityAsset,
@@ -118,7 +117,13 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
   const map = structuredClone(input)
   if (!map.drawing) throw new Error('도면 맵에서 객체를 적용하세요.')
   const previous = map.drawing.objects ?? []
-  const oldIds = new Set(previous.map((item) => item.portId).filter((id): id is string => !!id))
+  // 도면에서 직접 생성한 포트만 제거 대상으로 관리하고 기존 지도 포트는 보존
+  const oldIds = new Set(
+    previous
+      .filter((item) => item.ownsPort)
+      .map((item) => item.portId)
+      .filter((id): id is string => !!id),
+  )
   const nextIds = new Set(
     objects
       .filter((item) => item.status !== 'rejected')
@@ -135,12 +140,15 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
   let shapeId = Math.max(0, ...map.shapes.map((shape) => shape.id))
   let nodeId = Math.max(0, ...map.nodes.map((node) => node.id))
   let uid = Math.max(0, ...map.nodes.map((node) => node.uid ?? node.id))
-  const assignedPorts = new Set<string>()
+  const owners = new Map(
+    previous.filter((item) => item.ownsPort).map((item) => [item.portId, item.id]),
+  )
   /** 설비와 연결되는 기존 직선 경로를 분할하는 포트 접속 노드 생성 */
   const attachNode = (point: { x: number; y: number }) => {
     const nodes = new Map(map.nodes.map((node) => [node.id, node]))
+    if (!map.nodes.length) throw new Error('연결할 경로 또는 노드가 없습니다.')
     const nearest = map.edges
-      .filter((edge) => !edge.radius && (edge.drivingType ?? 1) === 1)
+      .filter((edge) => (edge.radius ?? 0) <= 0 && (edge.drivingType ?? 1) === 1)
       .map((edge) => ({ edge, ...projection(point, nodes.get(edge.from)!, nodes.get(edge.to)!) }))
       .sort((a, b) => a.distance - b.distance)[0]
     if (!nearest)
@@ -239,33 +247,13 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
       }
       map.shapes.push(shape)
     }
-    if (object.kind === 'text' || object.kind === 'obstacle') continue
-    if (map.ports.length >= 5000) throw new Error('도면 포트가 최대 5,000개를 초과합니다.')
+    // 검토 후보는 도면 표시만 유지하고 승인 전에는 경로와 포트 변경 차단
+    if (object.status !== 'accepted' || object.kind === 'text' || object.kind === 'obstacle')
+      continue
     let portId = object.portId
-    if (!portId && object.kind !== 'port') {
-      const nearby = map.drawing.objects
-        .filter(
-          (item) =>
-            item.kind === 'port' &&
-            item.status !== 'rejected' &&
-            item.portId &&
-            !assignedPorts.has(item.portId),
-        )
-        .map((item) => ({ item, point: drawingObjectBounds(map, item) }))
-        .sort(
-          (a, b) =>
-            Math.hypot(a.point.x - bounds.x, a.point.y - bounds.y) -
-            Math.hypot(b.point.x - bounds.x, b.point.y - bounds.y),
-        )[0]
-      if (
-        nearby &&
-        Math.hypot(nearby.point.x - bounds.x, nearby.point.y - bounds.y) <=
-          Math.max(bounds.width, bounds.height) * 1.25
-      ) {
-        portId = nearby.item.portId
-        object.portId = portId
-      }
-    }
+    // 기존 포트에 대한 연결은 명시적인 참조만 사용
+    if (portId && !map.ports.some((port) => port.id === portId) && !object.ownsPort)
+      throw new Error('연결할 포트를 다시 확인하세요. ' + portId)
     if (!portId) {
       const desired =
         object.kind === 'port' && object.label
@@ -277,8 +265,11 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
       object.portId = portId
     }
     const existing = map.ports.find((port) => port.id === portId)
+    object.ownsPort = !existing || owners.get(portId) === object.id
+    if (!object.ownsPort) continue
+    if (!existing && map.ports.length >= 5000)
+      throw new Error('도면 포트가 최대 5,000개를 초과합니다.')
     const routeNode = existing?.nodeId ?? attachNode(bounds)
-    if (object.kind !== 'port') assignedPorts.add(portId)
     const port = {
       id: portId,
       nodeId: routeNode,
@@ -303,13 +294,38 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
  * 직선 두 개가 만나는 모서리에 접선 원호를 삽입하는 자동 곡선 생성
  * @param input 편집 지도
  * @param radiusMm 요청 반경과 자동 반경 표시
- * @returns 곡선 반경과 가상 노드를 포함하는 지도
+ * @param corners 선택한 코너별 실제 반경. 생략 시 전체 적격 코너 처리
+ * @returns 곡선 반경과 가상 노드를 포함하는 지도 및 실제 적용 결과
+ * @throws 지정한 반경이나 코너를 가공할 수 없는 경우
  */
-export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
+export const roundDrawingPaths = (
+  input: MapDocument,
+  radiusMm = 0,
+  corners?: ReadonlyMap<number, number>,
+) => {
+  if (!Number.isFinite(radiusMm) || radiusMm < 0 || radiusMm > 1e6 || corners?.size === 0)
+    throw new Error('곡선 대상과 반경을 확인하세요.')
+  if (
+    corners &&
+    (radiusMm ||
+      corners.size > 200 ||
+      [...corners.values()].some(
+        (radius) => !Number.isSafeInteger(radius) || radius <= 0 || radius > 1e6,
+      ))
+  )
+    throw new Error('코너별 반경은 양의 정수 mm로만 지정하세요.')
+  if (input.units !== 'mm' && (corners || radiusMm))
+    throw new Error('실제 반경을 적용하기 전에 축척을 보정하세요.')
+  const applied: { nodeId: number; radius: number; limit: number }[] = []
   const map = structuredClone(input)
   if (!map.drawing) throw new Error('도면 맵에서 곡선을 생성하세요.')
   const factor = map.drawing.scaleMmPerPixel ?? map.drawing.workingScale ?? 1
+  const retained = []
   for (const fillet of map.drawing.fillets ?? []) {
+    if (corners && !corners.has(fillet.corner)) {
+      retained.push(fillet)
+      continue
+    }
     const corner = map.nodes.find((node) => node.id === fillet.corner)
     if (!corner) continue
     const ids = new Set(fillet.nodes)
@@ -341,10 +357,16 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
     corner.y = Math.round(fillet.y * factor)
     delete corner.curveStart
   }
-  map.drawing.fillets = []
+  map.drawing.fillets = retained
   const protectedIds = new Set(map.ports.map((port) => port.nodeId))
   const candidates = map.nodes
-    .filter((node) => !node.curve && !node.curveStart && !protectedIds.has(node.id))
+    .filter(
+      (node) =>
+        (!corners || corners.has(node.id)) &&
+        !node.curve &&
+        !node.curveStart &&
+        !protectedIds.has(node.id),
+    )
     .map((node) => node.id)
   let rounded = 0
   for (const id of candidates) {
@@ -363,12 +385,16 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
     const v = { x: (c.x - b.x) / lc, y: (c.y - b.y) / lc }
     const angle = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y)))
     if (!Number.isFinite(angle) || angle < Math.PI / 6 || angle > Math.PI * 0.94) continue
-    const desired =
-      map.units === 'mm'
-        ? radiusMm || 1000
-        : map.drawing.width * (map.drawing.workingScale ?? 1) * 0.003
-    const radius = Math.floor(Math.min(desired, Math.min(la, lc) * 0.35 * Math.tan(angle / 2)))
-    if (radius < (map.units === 'mm' ? 20 : 2)) continue
+    // 자동 맞춤 한계와 지정 반경을 구분하여 임의 축소 방지
+    const requested = corners?.get(id) ?? radiusMm
+    const limit = Math.floor(Math.min(la, lc) * 0.35 * Math.tan(angle / 2) + 1e-9)
+    const minimum = map.units === 'mm' ? 20 : 2
+    if (requested && (requested > limit || requested < minimum))
+      throw new Error(
+        `N${id} 반경 ${requested}mm 적용 불가 · 최소 ${minimum}mm, 현재 구간 상한 ${limit}mm`,
+      )
+    const radius = requested || limit
+    if (radius < minimum) continue
     const tangent = radius / Math.tan(angle / 2)
     const px = Math.round(b.x + u.x * tangent)
     const py = Math.round(b.y + u.y * tangent)
@@ -439,7 +465,17 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
       nodes: map.nodes.filter((node) => node.id >= nextId).map((node) => node.id),
       ...sourceCorner,
     })
+    applied.push({ nodeId: id, radius, limit })
     rounded++
+  }
+  if (corners && rounded !== corners.size) {
+    const done = new Set(applied.map((item) => item.nodeId))
+    const missing = [...corners.keys()].filter((id) => !done.has(id))
+    throw new Error(
+      '곡선을 적용할 수 없는 노드 ' +
+        missing.join(', ') +
+        ' · 연결 방향, 각도, 분기, 포트를 확인하세요.',
+    )
   }
   const nodes = new Map(map.nodes.map((node) => [node.id, node]))
   for (const edge of map.edges)
@@ -449,14 +485,16 @@ export const roundDrawingPaths = (input: MapDocument, radiusMm = 0) => {
         nodes.get(edge.from)!.y - nodes.get(edge.to)!.y,
       ),
     )
-  map.drawing.curveRadiusMm = radiusMm
-  return { map: parseDocument(JSON.stringify(map)), rounded }
+  if (!corners) map.drawing.curveRadiusMm = radiusMm
+  else delete map.drawing.curveRadiusMm
+  return { map: rounded ? parseDocument(JSON.stringify(map)) : input, rounded, applied }
 }
 
 /**
  * 외부 모델 참조를 보존하며 인식 설비의 부품과 포트 기준 배치를 갱신하는 삼차원 동기화
  * @param map 축척 보정한 도면 지도
  * @param previous 기존 수동 설계를 보존할 설비 문서
+ * @param prior 이전 포트 위치와 도면 자동 배치 식별자의 기준 문서
  * @returns 도면 설비만 갱신한 밀리미터 설계 문서
  */
 export const drawingFacility = (
@@ -467,80 +505,76 @@ export const drawingFacility = (
   const scene = structuredClone(previous)
   const prefix = `drawing-${map.drawing?.id}-`
   const oldAssets = new Map(scene.assets.map((asset) => [asset.id, asset]))
-  const manualAssetIds = new Set(
-    scene.instances.filter((item) => !item.id.startsWith(prefix)).map((item) => item.assetId),
-  )
-  scene.instances = scene.instances.filter((item) => !item.id.startsWith(prefix))
+  // 원본 도면과 객체 ID가 모두 일치하는 자동 배치만 갱신 대상으로 처리
+  const generatedIds = new Set<string>()
+  for (const drawing of [prior?.drawing, map.drawing]) {
+    for (const object of drawing?.objects ?? [])
+      generatedIds.add(`drawing-${drawing?.id}-${object.id}`)
+  }
+  scene.instances = scene.instances.filter((item) => !generatedIds.has(item.id))
+  const manualAssetIds = new Set(scene.instances.map((item) => item.assetId))
   scene.assets = scene.assets.filter(
-    (item) => !item.id.startsWith(prefix) || manualAssetIds.has(item.id),
+    (item) => !generatedIds.has(item.id) || manualAssetIds.has(item.id),
   )
+  const ports = new Map(map.ports.map((port) => [port.id, port]))
+  const oldPorts = new Map(prior?.ports.map((port) => [port.id, port]))
+  for (const item of scene.instances) {
+    if (!item.portId) continue
+    const port = ports.get(item.portId)
+    const old = oldPorts.get(item.portId)
+    if (!port || (prior && map.drawing?.id !== prior.drawing?.id)) {
+      delete item.portId
+      delete item.portOffset
+    } else if (old && (old.x !== port.x || old.y !== port.y)) {
+      item.portOffset ??= {
+        x: item.position.x - old.x,
+        y: item.position.y - old.y,
+        z: item.position.z,
+      }
+      item.position.x = port.x + item.portOffset.x
+      item.position.y = port.y + item.portOffset.y
+    }
+  }
   if (map.units !== 'mm' || !map.drawing) return validateFacilityDraft(scene)
   for (const object of map.drawing.objects ?? []) {
     if (
-      object.status === 'rejected' ||
+      object.status !== 'accepted' ||
       !['rack', 'shelf', 'conveyor', 'equipment'].includes(object.kind) ||
       !object.portId
     )
       continue
-    const port = map.ports.find((item) => item.id === object.portId)
+    const port = ports.get(object.portId)
     if (!port) continue
     const bounds = drawingObjectBounds(map, object)
     const id = `${prefix}${object.id}`
-    const width = Math.max(50, Math.round(bounds.width))
-    const depth = Math.max(50, Math.round(bounds.height))
-    const height = object.heightMm ?? (object.kind === 'conveyor' ? 700 : 1800)
-    const name = object.label || `${object.kind} ${object.id}`
+    // 확인된 외형 치수만 점유 부피로 표시하고 세부 모델은 설비 편집기의 설계 유지
+    const oldAsset = oldAssets.get(id)
+    const height = object.heightMm
+    const name = object.label || object.id
     let asset: FacilityAsset
-    if (object.kind === 'rack' || object.kind === 'shelf')
-      asset = designRack(id, name, object.kind, {
-        width,
-        depth,
-        height,
-        bays: 1,
-        levels: 3,
-        frame: Math.max(3, Math.min(45, Math.floor(Math.min(width, depth, height / 3) / 5))),
-        color: '#7c92b0',
-      })
-    else {
-      const conveyor = object.kind === 'conveyor'
+    if (oldAsset) asset = oldAsset
+    else if (height) {
       asset = {
         id,
         name,
-        kind: conveyor ? 'conveyor' : 'equipment',
+        kind: 'equipment',
         parts: [
           {
-            id: 'body',
-            name: conveyor ? '운반면' : '설비 외형',
+            id: 'bounds',
+            name: '도면 점유 범위',
             shape: 'box',
-            position: { x: 0, y: 0, z: conveyor ? height - 50 : height / 2 },
-            size: { x: width, y: depth, z: conveyor ? Math.min(100, height) : height },
+            position: { x: 0, y: 0, z: height / 2 },
+            size: { x: bounds.width, y: bounds.height, z: height },
             rotation: 0,
-            color: conveyor ? '#698390' : '#8c9db0',
+            color: '#8c9db0',
           },
         ],
       }
-      if (conveyor)
-        for (const x of [-1, 1])
-          for (const y of [-1, 1])
-            asset.parts.push({
-              id: `leg-${x}-${y}`,
-              name: '지지대',
-              shape: 'box',
-              position: { x: x * width * 0.4, y: y * depth * 0.4, z: (height - 100) / 2 },
-              size: {
-                x: Math.min(50, width / 8),
-                y: Math.min(50, depth / 8),
-                z: Math.max(10, height - 100),
-              },
-              rotation: 0,
-              color: '#536779',
-            })
-    }
-    const oldAsset = oldAssets.get(id)
+    } else continue
     const oldObject = prior?.drawing?.objects?.find((item) => item.id === object.id)
-    if (oldAsset && oldObject?.kind === object.kind) {
+    if (prior && oldAsset && oldObject?.kind === object.kind) {
       asset = structuredClone(oldAsset)
-      const oldBounds = drawingObjectBounds(prior!, oldObject)
+      const oldBounds = drawingObjectBounds(prior, oldObject)
       const sx = bounds.width / oldBounds.width
       const sy = bounds.height / oldBounds.height
       const minZ = Math.min(...asset.parts.map((part) => part.position.z - part.size.z / 2))
@@ -568,7 +602,7 @@ export const drawingFacility = (
         asset.design.height *= sz
       }
       asset.name = name
-    } else if (oldAsset && !prior) asset = oldAsset
+    }
     if (!scene.assets.some((item) => item.id === id)) scene.assets.push(asset)
     scene.instances.push({
       id,
@@ -589,6 +623,13 @@ export interface DrawingFinding {
   target: string
   message: string
 }
+
+/** 도면에 저장된 검토 조건을 우선하고 값이 없는 문서만 기존 편집기 초기값 사용 */
+export const drawingClearance = (map: MapDocument) => ({
+  vehicleWidth: map.drawing?.vehicleWidthMm ?? 900,
+  clearance: map.drawing?.clearanceMm ?? 150,
+})
+
 /**
  * 추출 마스크와 차량 외곽 및 인식 장애물을 대조하는 도면 지도 검사
  * @param map 검사할 지도
@@ -600,8 +641,8 @@ export interface DrawingFinding {
 export const validateDrawingMap = (
   map: MapDocument,
   drawing?: import('@/features/drawing-import/model/types.ts').DrawingAttachment,
-  vehicleWidthMm = 900,
-  clearanceMm = 150,
+  vehicleWidthMm = drawingClearance(map).vehicleWidth,
+  clearanceMm = drawingClearance(map).clearance,
 ): DrawingFinding[] => {
   const findings: DrawingFinding[] = []
   if (!map.drawing) return findings
@@ -623,7 +664,7 @@ export const validateDrawingMap = (
       findings.push({
         kind: 'confidence',
         target: object.id,
-        message: '설비 높이 임시값 확인 필요',
+        message: '실제 높이 미확인 · 신규 3D 점유 범위 생성 보류',
       })
   }
   const nodes = new Map(map.nodes.map((node) => [node.id, node]))

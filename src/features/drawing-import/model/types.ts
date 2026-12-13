@@ -7,6 +7,16 @@
 export type RouteColor = 'green' | 'magenta' | 'cyan' | 'blue' | 'red' | 'black'
 import type { DrawingVision } from '@/entities/map/model/map.ts'
 export type { DrawingVision } from '@/entities/map/model/map.ts'
+// 분석과 실제 경로 추적이 공유하는 색상 채널 판정
+export const routeMasks = {
+  green: (r, g, b) => g > 100 && g > r * 1.45 && g > b * 1.45,
+  magenta: (r, g, b) => r > 120 && b > 120 && g < Math.min(r, b) * 0.65,
+  cyan: (r, g, b) => g > 120 && b > 120 && r < Math.min(g, b) * 0.65,
+  blue: (r, g, b) => b > 100 && b > r * 1.45 && b > g * 1.45,
+  red: (r, g, b) => r > 100 && r > g * 1.45 && r > b * 1.45,
+  black: (r, g, b) => Math.max(r, g, b) < 110,
+} satisfies Record<RouteColor, (r: number, g: number, b: number) => boolean>
+
 export interface DrawingGraph {
   points: { x: number; y: number }[]
   edges: [number, number][]

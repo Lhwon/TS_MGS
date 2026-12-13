@@ -5,19 +5,14 @@
  * 작성일자: 2026-11-17
  */
 import { traceWalls } from '../model/wallTrace.ts'
-import type { DrawingGraph, RouteColor } from '@/features/drawing-import/model/types.ts'
+import {
+  routeMasks,
+  type DrawingGraph,
+  type RouteColor,
+} from '@/features/drawing-import/model/types.ts'
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null
   postMessage: (value: unknown) => void
-}
-/** 색상 경계의 보간값을 허용하며 지정한 경로 색상을 분리하는 픽셀 판정 */
-const matches = (r: number, g: number, b: number, color: RouteColor) => {
-  if (color === 'black') return Math.max(r, g, b) < 110
-  if (color === 'green') return g > 100 && g > r * 1.45 && g > b * 1.45
-  if (color === 'magenta') return r > 120 && b > 120 && g < Math.min(r, b) * 0.65
-  if (color === 'cyan') return g > 120 && b > 120 && r < Math.min(g, b) * 0.65
-  if (color === 'blue') return b > 100 && b > r * 1.45 && b > g * 1.45
-  return r > 100 && r > g * 1.45 && r > b * 1.45
 }
 /**
  * 끝점과 교차점 사이의 경로에서 허용 오차 이내의 점을 줄이는 선분 단순화
@@ -77,7 +72,7 @@ const trace = (
     for (let x = 1; x < width - 1; x++) {
       const index = y * width + x
       const pixel = index * 4
-      if (rgba[pixel + 3] > 30 && matches(rgba[pixel], rgba[pixel + 1], rgba[pixel + 2], color))
+      if (rgba[pixel + 3] > 30 && routeMasks[color](rgba[pixel], rgba[pixel + 1], rgba[pixel + 2]))
         mask[index] = 1
     }
   // 작은 문자와 색상 잡음을 제외하는 연결 성분 면적 검사

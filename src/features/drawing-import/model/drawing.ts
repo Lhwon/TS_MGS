@@ -4,6 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
+import { measureNetwork } from '@/entities/map/model/mapProfile.ts'
+import { routeMasks } from './types.ts'
 import type { WallTrace } from './wallTrace.ts'
 import { emptyDocument, parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 import { createMapPort } from '@/entities/map/model/editing.ts'
@@ -48,12 +50,13 @@ export const prepareDrawing = async (file: File): Promise<DrawingAttachment> => 
       const r = pixels[i]
       const g = pixels[i + 1]
       const b = pixels[i + 2]
-      if (g > 100 && g > r * 1.45 && g > b * 1.45) colors.green++
-      if (r > 120 && b > 120 && g < Math.min(r, b) * 0.65) colors.magenta++
-      if (g > 120 && b > 120 && r < Math.min(g, b) * 0.65) colors.cyan++
-      if (b > 100 && b > r * 1.45 && b > g * 1.45) colors.blue++
-      if (r > 100 && r > g * 1.45 && r > b * 1.45) colors.red++
-      if (Math.max(r, g, b) < 110) colors.black++
+      if (pixels[i + 3] <= 30) continue
+      if (routeMasks.green(r, g, b)) colors.green++
+      if (routeMasks.magenta(r, g, b)) colors.magenta++
+      if (routeMasks.cyan(r, g, b)) colors.cyan++
+      if (routeMasks.blue(r, g, b)) colors.blue++
+      if (routeMasks.red(r, g, b)) colors.red++
+      if (routeMasks.black(r, g, b)) colors.black++
     }
     const preview = document.createElement('canvas')
     const previewRatio = Math.min(1, 1280 / canvas.width)
@@ -149,13 +152,27 @@ const runTrace = <T extends RouteColor | 'walls'>(
     )
   })
 
+// 첨부 해제 시 함께 회수되는 관찰 결과로 동일 도면 재추적 방지
+const graphs = new WeakMap<DrawingAttachment, Map<RouteColor, DrawingGraph>>()
+
 /** 도면 경로 색상으로 중심선 그래프 추출 */
-export const extractDrawingGraph = (
+export const extractDrawingGraph = async (
   drawing: DrawingAttachment,
   color: RouteColor,
   signal: AbortSignal,
   progress: (message: string) => void,
-) => runTrace(drawing, color, signal, progress)
+) => {
+  signal.throwIfAborted()
+  const cache = graphs.get(drawing) ?? new Map<RouteColor, DrawingGraph>()
+  const cached = cache.get(color)
+  if (cached) return cached
+
+  const graph = await runTrace(drawing, color, signal, progress)
+  signal.throwIfAborted()
+  cache.set(color, graph)
+  graphs.set(drawing, cache)
+  return graph
+}
 
 /**
  * 도면 편집 전에 넓은 색띠와 분산된 기호를 구분할 중심선 근거 추출
@@ -175,17 +192,28 @@ export const inspectRouteCandidates = async (
     signal.throwIfAborted()
     try {
       const graph = await extractDrawingGraph(drawing, color, signal, progress)
-      const degree = new Uint32Array(graph.points.length)
+      // 분리된 기호와 넓은 연결망을 구분할 실제 중심선 길이 및 분포 측정
+      const adjacent = new Map(graph.points.map((_, index) => [index, [] as number[]]))
+      let totalLength = 0
       for (const [from, to] of graph.edges) {
-        degree[from]++
-        degree[to]++
+        adjacent.get(from)?.push(to)
+        adjacent.get(to)?.push(from)
+        const a = graph.points[from]
+        const b = graph.points[to]
+        totalLength += Math.hypot(a.x - b.x, a.y - b.y)
       }
+      const { largest, endpoints, junctions } = measureNetwork(adjacent)
+
       candidates.push({
         color,
+        largestConnectedPercent: Math.round((100 * largest) / Math.max(graph.points.length, 1)),
+        meanBandPixels: totalLength > 0 ? Math.round(graph.maskPixels / totalLength) : 0,
         pixels: graph.maskPixels,
         maskComponents: graph.components,
         segments: graph.edges.length,
-        junctions: degree.filter((count) => count >= 3).length,
+        endpoints,
+        vertices: graph.points.length,
+        junctions,
       })
     } catch (error) {
       signal.throwIfAborted()

@@ -7,6 +7,7 @@
 
 import { computed, ref, shallowReactive } from 'vue'
 import { emptyDocument, type MapDocument } from '@/entities/map/model/map.ts'
+import { snapshotProfile, type MapProfile } from '@/entities/map/model/mapProfile.ts'
 import type { LegacySource } from '@/entities/map/model/legacyWriter.ts'
 import type { MapProjectSelection } from '@/shared/desktop/bridge.d.ts'
 import { commandRejected } from '@/shared/lib/input/commands.ts'
@@ -17,6 +18,7 @@ interface ProjectSession {
   token?: string
   selection?: MapProjectSelection & { token: string }
   saved?: MapDocument
+  reference?: MapProfile
   readOnly: boolean
   generated: boolean
   theme: string
@@ -53,6 +55,8 @@ export const createSnapshot = (
     theme,
     token: parent?.token,
     selection: parent?.selection,
+    // 생성 초안에는 원본 파일 대신 현장 통계만 승계
+    reference: parent?.saved?.nodes.length ? snapshotProfile(parent.saved) : parent?.reference,
     saved: parent ? undefined : document,
     generated: !!parent,
     readOnly: false,
@@ -78,6 +82,7 @@ export const useMapProject = () => {
   const projectToken = computed({
     get: () => session.value.token,
     set: (token: string | undefined) => {
+      if (session.value.token !== token) session.value.reference = undefined
       session.value.token = token
     },
   })
@@ -122,6 +127,10 @@ export const useMapProject = () => {
     message.value = editBlockReason.value
     throw commandRejected(message.value)
   }
+  const projectProfile = computed(() => {
+    const { saved, reference } = session.value
+    return saved?.nodes.length ? snapshotProfile(saved) : reference
+  })
   const dirty = computed(() => document.value !== session.value.saved)
   const canUndo = computed(() => !editBlockReason.value && history.hasPast.value)
   const canRedo = computed(() => !editBlockReason.value && history.hasFuture.value)
@@ -161,6 +170,7 @@ export const useMapProject = () => {
       projectToken,
       projectSelection,
       activeProject,
+      projectProfile,
       readOnly,
       fileBusy,
       mapRevision,

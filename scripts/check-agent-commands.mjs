@@ -1,5 +1,8 @@
 /**
- * 공통 기능 탐색과 기존 화면 동작의 일치 및 다단계 에이전트 실행 회귀 검증
+ * 파일명: check-agent-commands.mjs
+ * 설명: 공통 기능 탐색과 기존 화면 동작의 일치 및 다단계 에이전트 실행 회귀 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -19,11 +22,165 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
   optimizeDeps: { include: ['three/examples/jsm/environments/RoomEnvironment.js'] },
 })
+/** 명령 검증용 도구 요청 구성 */
 const tool = (name, args) => ({
   role: 'assistant',
   content: '',
   tool_calls: [{ function: { name, arguments: args } }],
 })
+/**
+ * 도면 분석 뒤 모델이 요청한 질문의 입력 검증과 도구 실행 재개 확인
+ * @param page 별도 브라우저 탭
+ */
+const verifyQuestionCard = async (page) => {
+  const requests = []
+  await page.route('**/api/assistant/status', (route) =>
+    route.fulfill({ json: { ready: true, defaultModel: model, models: [{ name: model }] } }),
+  )
+  await page.route('**/api/assistant/propose', async (route) => {
+    const payload = route.request().postDataJSON()
+    requests.push(payload)
+    const replies = [
+      tool('ask_user', {
+        question: '도면의 기준 길이와 벽체 치수를 알려주세요.',
+        fields: [
+          { id: 'reference', label: '기준 구간과 길이', type: 'text' },
+          {
+            id: 'thickness',
+            label: '벽체 두께',
+            type: 'number',
+            units: ['mm', 'm'],
+            unit: 'mm',
+            min: 0.001,
+          },
+          {
+            id: 'height',
+            label: '벽체 높이',
+            type: 'number',
+            units: ['mm', 'm'],
+            unit: 'mm',
+            min: 0.001,
+          },
+        ],
+      }),
+      tool('get_map_context', { entity: 'nodes' }),
+      { role: 'assistant', content: '입력한 기준을 확인했습니다.' },
+      tool('ask_user', { question: '어느 포트로 이동할까요?' }),
+    ]
+    await route.fulfill({ json: replies[requests.length - 1] })
+  })
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  await page.getByTestId('open-ai').click()
+
+  /** 채팅 입력을 통한 작업 요청 */
+  const send = async (text) => {
+    await page.getByTestId('ai-prompt').fill(text)
+    await page.getByTestId('ai-send').click()
+  }
+  const card = page.locator('[data-testid="agent-question"][data-state="waiting"]')
+  /** 사용자 입력 항목 조회 */
+  const input = (id) =>
+    card.locator('input[data-field-id="' + id + '"],[data-field-id="' + id + '"] input').first()
+  await send('도면에 맞춰 벽을 만들어줘')
+  await card.waitFor({ timeout: 7000 })
+  await card.getByTestId('question-submit').click()
+  await card.locator('.answer-error').waitFor({ timeout: 3000 })
+  assert.equal(requests.length, 1)
+  await input('reference').fill('가로 100m')
+  await input('thickness').fill('150')
+  await input('height').fill('3000')
+  assert.equal(await card.locator('.answer-error').count(), 0)
+  const output = process.argv.find((arg) => arg.startsWith('--output='))?.slice(9)
+  if (output) await card.screenshot({ path: path.join(path.dirname(output), 'question.png') })
+  assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+  await card.getByTestId('question-submit').click()
+  await page.getByText('입력한 기준을 확인했습니다.', { exact: true }).waitFor({ timeout: 7000 })
+  const reply = requests[1].history.findLast((item) => item.tool_name === 'ask_user')
+  const answer = JSON.parse(reply.content).result.answer
+  assert.deepEqual(answer.values, { reference: '가로 100m', thickness: 150, height: 3000 })
+  assert.deepEqual(answer.units, { thickness: 'mm', height: 'mm' })
+  assert.equal(requests[2].history.at(-1).tool_name, 'get_map_context')
+  await send('포트로 이동해줘')
+  await card.waitFor({ timeout: 5000 })
+  await card.getByText('작업 중단').click({ timeout: 3000 })
+  await card.waitFor({ state: 'hidden', timeout: 5000 })
+  assert.equal(requests.length, 4)
+  await page.close()
+}
+/**
+ * 질문 취소와 확인 후 도면 외곽 일괄 배치 및 단일 실행 이력 검증
+ * @param page 별도 편집 세션의 브라우저 화면
+ */
+const verifyWallDraft = async (page) => {
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/api/assistant/status', (route) =>
+    route.fulfill({ json: { ready: true, defaultModel: model, models: [{ name: model }] } }),
+  )
+  await page.route('**/api/assistant/propose', (route) =>
+    route.fulfill({
+      json: { ...tool('trace_drawing_walls', { heightMm: 3100 }), target: 'scene' },
+    }),
+  )
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  const image = await page.evaluate(async () => {
+    const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+    window.commandTest = { facility: useFacilityEditor() }
+    const canvas = document.createElement('canvas')
+    canvas.width = 600
+    canvas.height = 400
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, 600, 400)
+    ctx.lineWidth = 3
+    ctx.strokeRect(80, 50, 440, 300)
+    ctx.fillRect(180, 40, 50, 20)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const state = () =>
+    page.evaluate(() => {
+      const f = window.commandTest.facility
+      return [f.document.instances.length, f.past.length]
+    })
+  const card = page.locator('[data-testid="agent-question"][data-state="waiting"]')
+  const send = async () => {
+    await page.locator('input[type=file][multiple]').setInputFiles({
+      name: 'outline.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(image, 'base64'),
+    })
+    await page.getByTestId('drawing-attachment').waitFor()
+    await page.getByTestId('ai-prompt').fill('이 도면에서 외벽을 만들어 줘')
+    await page.getByTestId('ai-send').click()
+    await card.getByTestId('wall-trace-preview').waitFor({ timeout: 10000 })
+    assert.deepEqual(await state(), [0, 0])
+  }
+  await page.getByTestId('open-ai').click()
+  await send()
+  await card.getByTestId('question-skip').click()
+  await page.getByTestId('ai-cancel').waitFor({ state: 'hidden' })
+  assert.deepEqual(await state(), [0, 0])
+  await send()
+  const input = (id) =>
+    card.locator('input[data-field-id="' + id + '"],[data-field-id="' + id + '"] input').first()
+  assert.equal(await input('heightMm').inputValue(), '3100')
+  await input('widthMm').fill('44000')
+  await input('depthMm').fill('28000')
+  await input('thicknessMm').fill('200')
+  await card.locator('[data-field-id="openings"]').first().click({ force: true })
+  await page.getByRole('option', { name: '1 · 상단' }).click({ timeout: 4000 })
+  await page.keyboard.press('Escape')
+  await card.getByTestId('question-submit').click()
+  await page.getByTestId('ai-cancel').waitFor({ state: 'hidden' })
+  assert.deepEqual(await state(), [5, 1], await page.locator('body').innerText())
+  await page.evaluate(() => window.commandTest.facility.undo())
+  assert.deepEqual(await state(), [0, 0])
+  await page.evaluate(() => window.commandTest.facility.redo())
+  assert.deepEqual(await state(), [5, 1])
+  assert.deepEqual(errors, [])
+  await page.close()
+}
+
 const plan = [
   tool('get_app_commands', { id: 'workspace.mode' }),
   tool('execute_app_command', { id: 'workspace.mode', arguments: { mode: 'facility' } }),
@@ -39,17 +196,100 @@ const plan = [
   }),
   { role: 'assistant', content: '조명을 5500 K로 변경하고 벽을 생성했습니다.' },
 ]
+/** 지연된 편집 응답과 교체된 문서 및 후속 대화의 격리 검증
+ * @param page 빈 테스트 지도를 열 독립 브라우저 탭
+ */
+const verifyLateReply = async (page) => {
+  /** 식별자에 해당하는 항목 조회 */
+  const byId = (id) => page.getByTestId(id)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/api/assistant/status', (route) =>
+    route.fulfill({ json: { ready: true, defaultModel: model, models: [{ name: model }] } }),
+  )
+  await page.route('**/api/assistant/propose', (route) =>
+    route.fulfill({ json: { role: 'assistant', content: '최근 요청을 확인했습니다.' } }),
+  )
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  await byId('open-ai').click()
+
+  /** 지도 교체 또는 사용자 취소가 끝난 뒤에만 도구 호출 반환 */
+  const delayedEdit = async (interrupt) => {
+    const ready = page.waitForRequest('**/api/assistant/propose')
+    const blocked = Promise.withResolvers()
+    const returned = Promise.withResolvers()
+    await page.route(
+      '**/api/assistant/propose',
+      async (route) => {
+        await blocked.promise
+        try {
+          await route.fulfill({
+            json: tool('edit_map', {
+              operations: [{ entity: 'node', operation: 'create', value: { x: 33, y: 44 } }],
+            }),
+          })
+        } finally {
+          returned.resolve()
+        }
+      },
+      { times: 1 },
+    )
+    await byId('ai-prompt').fill('노드 생성')
+    await byId('ai-send').click()
+    await ready
+    try {
+      await interrupt()
+      await byId('ai-cancel').waitFor({ state: 'hidden' })
+    } finally {
+      blocked.resolve()
+    }
+    await returned.promise
+  }
+  await delayedEdit(async () => {
+    await page.getByRole('button', { name: 'AI 대화 닫기' }).click()
+    await byId('open-ai').click()
+    await byId('ai-cancel').waitFor()
+    await page.evaluate(async () =>
+      (await import('/src/features/map-editor/model/editor.ts')).useEditor().newMap(),
+    )
+  })
+  await delayedEdit(() => byId('ai-cancel').click())
+  await byId('ai-prompt').fill('현재 상태')
+  await byId('ai-send').click()
+  await page.getByText('최근 요청을 확인했습니다.', { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await import('/src/features/map-editor/model/editor.ts')).useEditor().document.nodes
+          .length,
+    ),
+    0,
+  )
+  assert.deepEqual(errors, [])
+  await page.close()
+}
+
 let browser
 try {
   await server.listen()
+  // 브라우저 테스트용 응답을 주입하기 전에 실제 개발 서버의 입력 거부 확인
+  const endpoint = new URL('/api/assistant/propose', server.resolvedUrls.local[0])
+  const denied = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Origin: 'https://invalid.example', 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  assert.equal(denied.status, 403)
+  const textRequest = await fetch(endpoint, { method: 'POST', body: '{}' })
+  assert.equal(textRequest.status, 415)
   browser = await chromium.launch({
     headless: true,
     channel: 'msedge',
     args: ['--enable-unsafe-swiftshader'],
   })
   const page = await browser.newPage({ viewport: { width: 1550, height: 1000 } })
-  const errors = [],
-    requests = []
+  const errors = []
+  const requests = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/api/assistant/status', (route) =>
     route.fulfill({
@@ -80,8 +320,8 @@ try {
     const { executeAgentTool, agentContext } =
       await import('/src/widgets/ai-assistant/model/tools.ts')
     const { listAppCommands, registerAppCommands } = await import('/src/shared/lib/input/index.ts')
-    const editor = useEditor(),
-      facility = useFacilityEditor()
+    const editor = useEditor()
+    const facility = useFacilityEditor()
     const doc = emptyFacilityDocument()
     doc.assets = ['box', 'lamp'].map((id) => ({
       id,
@@ -114,8 +354,8 @@ try {
       facility,
       list: listAppCommands,
       register: registerAppCommands,
-      call: (name, args) =>
-        executeAgentTool({ function: { name, arguments: args } }, new AbortController(), {
+      call: (name, args, request = new AbortController()) =>
+        executeAgentTool({ function: { name, arguments: args } }, request, {
           context: () => agentContext(),
           drawing: async () => {
             throw Error('도면 접근 금지')
@@ -130,6 +370,84 @@ try {
     }
   })
   const initial = await page.evaluate(() => window.commandTest.list({ limit: 30 }))
+  // 화면에서 실제 등록된 조회 도구와 교육 자료의 현행 명령 연결 검증
+  await page.evaluate(async () => {
+    const { call, editor } = window.commandTest
+    const original = editor.document
+    const samples = [
+      ['노드의 반복 삽입 기준을 알려줘', 'l01-repeat'],
+      ['curve reverse', 'l01-curve'],
+      ['기존 경로 중간에 합류', 'l01-insert'],
+      ['스탠바이 포트', 'l01-standby'],
+      ['캡션 위치', 'l01-caption'],
+      ['리얼 아이디 경고', 'l01-real-id'],
+      ['PP Test', 'l01-pp'],
+      ['Port Caption', 'l01-port-id'],
+      ['도면 축척', '도면 PNG와 실제 축척'],
+      ['쇼룸', '쇼룸 검증 사례'],
+    ]
+    for (const [query, id] of samples) {
+      const hits = await call('search_mgs_training', { query })
+      if (hits[0]?.id !== id || hits.length > 5 || !hits[0]?.source)
+        throw Error(query + ' ' + JSON.stringify(hits.map((hit) => hit.id)))
+    }
+    for (const query of ['커피 맛 추천', 'important support']) {
+      if ((await call('search_mgs_training', { query })).length)
+        throw Error('무관한 검색 결과 ' + query)
+    }
+    const [topic] = await call('search_mgs_training', { query: '자석 정렬' })
+    const aliases = await call('get_app_commands', { query: '축별 자석 정렬' })
+    for (const id of topic.commands.split(' ')) {
+      if (
+        ![...aliases.commands, ...(aliases.suggestions ?? [])].some((command) => command.id === id)
+      )
+        throw Error('교육 명칭으로 명령 조회 실패 ' + id)
+    }
+    const [related] = await call('search_mgs_training', { query: topic.related[0] })
+    if (related.id !== 'l01-kink') throw Error('관련 항목 불일치')
+    for (const id of topic.commands.split(' ')) {
+      const { command } = await call('get_app_commands', { id })
+      if (command?.id !== id || !command.available) throw Error('명령 연결 오류 ' + id)
+      const option = id.includes('_x_') ? 'xMagnet' : 'yMagnet'
+      const before = editor.drawingOptions[option]
+      const outcome = await call('execute_app_command', { id })
+      if (outcome.result?.checked !== editor.drawingOptions[option])
+        throw Error('실제 토글 상태 응답 불일치')
+      if (editor.drawingOptions[option] === before) throw Error('자석 설정 미반영')
+      await call('execute_app_command', { id })
+      if (editor.drawingOptions[option] !== before) throw Error('자석 설정 복원 실패')
+    }
+    if (original !== editor.document) throw Error('교육 조회 및 자석 설정 중 문서 변경')
+  })
+  await page.evaluate(async () => {
+    const { call, editor } = window.commandTest
+    const request = new AbortController()
+    const initialCount = editor.document.nodes.length
+    const batch = {
+      operations: [{ entity: 'node', operation: 'create', value: { x: 100, y: 200 } }],
+    }
+    const result = await call('edit_map', batch, request)
+    const current = editor.document
+    const replay = await call(
+      'edit_map',
+      { operations: [{ operation: 'create', entity: 'node', value: { y: 200, x: 100 } }] },
+      request,
+    )
+    if (
+      !replay.replayed ||
+      replay.existing[0].id !== result.changed[0].id ||
+      editor.document !== current
+    )
+      throw Error('이미 생성된 노드가 중복 실행됨')
+    editor.undo()
+    if (editor.document.nodes.length !== initialCount) throw Error('중복 실행 이력 발생')
+    await call('edit_map', batch, request)
+    if (editor.document.nodes.length !== initialCount + 1) throw Error('문서 변경 이후의 생성 차단')
+    await call('edit_map', batch)
+    if (editor.document.nodes.length !== initialCount + 2) throw Error('새 요청의 생성 차단')
+    editor.undo()
+    editor.undo()
+  })
   assert(initial.total > 60)
   assert(initial.commands.every((command) => !('run' in command)))
   await assert.rejects(
@@ -243,6 +561,22 @@ try {
       arguments: { x: 1500, rotation: 45 },
     })
   })
+  // 설비 배치 화면에서 생성한 벽체의 실제 치수와 건물 가시성 검증
+  const wallSize = await page.evaluate(() => {
+    const doc = window.commandTest.facility.document
+    const wall = doc.instances.find((item) => item.assetId.includes('wall'))
+    const part = doc.assets
+      .find((item) => item.id === wall?.assetId)
+      ?.parts.find((item) => item.wall)
+    return part && ['x', 'y', 'z'].map((axis) => part.size[axis] * (wall.scale?.[axis] ?? 1))
+  })
+  assert.deepEqual(wallSize, [3000, 100, 2500])
+  assert.equal(
+    await page
+      .getByTestId('equipment-show-building')
+      .getAttribute('aria-pressed', { timeout: 3000 }),
+    'true',
+  )
   assert(await canvas.evaluate((node) => node.isConnected))
   const pose = await page.evaluate(() =>
     window.commandTest.facility.document.instances.find((item) => item.id === 'placed'),
@@ -373,6 +707,8 @@ try {
     requests: requests.length,
     actualLightTemperature: state.light.temperature,
     checks: [
+      '교육 검색, 관련 근거, 자석 명령 탐색 및 설정 복원',
+      '지도 생성 재전송 차단과 문서 변경 및 요청 범위 구분',
       '잘못된 기능과 입력 차단',
       '비활성 상태 재검증',
       '화면 수명과 기능 해제',
@@ -386,6 +722,14 @@ try {
       '기존 파일 함수의 저장 추출 및 취소와 실패 보존',
     ],
     errors,
+  }
+  if (!live) {
+    await verifyQuestionCard(await browser.newPage())
+    report.checks.push('도면 질문 카드와 입력 검증, 답변 및 작업 재개와 취소')
+    await verifyWallDraft(await browser.newPage())
+    report.checks.push('도면 외곽 검토와 취소 및 개방 구간 선택과 벽체 일괄 실행 이력')
+    await verifyLateReply(await browser.newPage())
+    report.checks.push('패널 재개와 지도 교체 및 중단 뒤 지연된 편집 차단')
   }
   console.log(JSON.stringify(report))
   const output = process.argv.find((arg) => arg.startsWith('--output='))?.slice(9)

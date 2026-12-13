@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-agent-desktop.mjs
-  ● 설명: 실제 Electron 격리 브리지에서 반응형 대화 이력과 도구 응답의 연속 전송 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: check-agent-desktop.mjs
+ * 설명: 실제 Electron 격리 브리지에서 반응형 대화 이력과 도구 응답의 연속 전송 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -16,6 +16,27 @@ const root = path.resolve(import.meta.dirname, '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'ts-mgs-ipc-'))
 const server = await createServer({
   root,
+  plugins: [
+    {
+      name: 'desktop-facility-projection',
+      enforce: 'pre',
+      transform: (source, id) =>
+        id.endsWith('/facility-studio/lib/FacilityScene.ts')
+          ? source.replace(
+              /  resizeViewport\(\)\r?\n  return \{/,
+              `  resizeViewport()
+    window.projectFixture=()=>{
+      const point=new THREE.Vector3(0.4,0.1,1).project(camera)
+      const r=renderer.domElement.getBoundingClientRect()
+      const x=r.left+(1+point.x)*r.width/2
+      const y=r.top+(1-point.y)*r.height/2
+      return {x,y,target:document.elementFromPoint(x,y)?.tagName,visible:models.visible,loaded:instanceBounds.has('hit')}
+    }
+    return {`,
+            )
+          : undefined,
+    },
+  ],
   cacheDir: path.join(temp, 'vite-cache'),
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
 })
@@ -31,18 +52,27 @@ try {
   await writeFile(
     main,
     `const {app,BrowserWindow,ipcMain}=require('electron');
+app.setPath('userData',${JSON.stringify(temp)});
+ipcMain.handle('map:list-projects',()=>({root:app.getPath('temp'),projects:[]}));
 let count=0;global.payloads=[];global.glbPayloads=[];ipcMain.handle('ai:status',()=>({ready:true,glbAvailable:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
 ipcMain.handle('ai:glb-turn',(_event,payload)=>{
   global.glbPayloads.push(payload);
   if(!payload.prompt.includes('GLB로 만들어')) throw Error('테스트에서 맵 요청이 GLB 분기로 전달됨');
-  return {id:payload.id,name:'산업용 작업대',fileName:'test.glb',description:'테스트',assumptions:[],warnings:[],dimensions:{width:1,depth:1,height:1},bytes:100,objects:1,polygons:12};
+  return {id:payload.id,name:'산업용 작업대',fileName:'test.glb',description:'테스트',assumptions:[],warnings:[],dimensions:{width:1,depth:1,height:1},bytes:100,vertices:8,materials:1,objects:1,polygons:12};
 });
 ipcMain.handle('ai:propose',(_event,payload)=>{
   global.payloads.push(payload);
   count++;
+  if (JSON.parse(payload.context).attachment?.colors?.green) {
+    const last = payload.history.at(-1);
+    if (last?.tool_name === 'generate_drawing_map')
+      return {role:'assistant',content:JSON.parse(last.content).result.message};
+    return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'generate_drawing_map',arguments:{drawingColor:'green'}}}]};
+  }
+  if(payload.prompt.includes('GLB로 만들어'))return {role:'assistant',content:'',tool_calls:[{function:{name:'generate_asset',arguments:{action:'create',request:payload.prompt}}}]};
   if(payload.prompt.includes('노드 두 개와 경로를 만들어')) {
     if(payload.history.at(-1).role==='tool') return {role:'assistant',content:'테스트 맵 생성 완료'};
-    return {role:'assistant',content:'',tool_calls:[{function:{name:'edit_map',arguments:{operations:[
+    return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'edit_map',arguments:{operations:[
       {entity:'node',operation:'create',id:'91001',value:{x:100,y:100}},
       {entity:'node',operation:'create',id:'91002',value:{x:1100,y:100}},
       {entity:'edge',operation:'create',value:{from:91001,to:91002}},
@@ -63,6 +93,14 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   assert.equal(await page.evaluate(() => window.desktop?.apiVersion), 2)
+  await page.getByTestId('project-picker').waitFor()
+  assert.equal(await page.locator('.studio-header').count(), 1)
+  assert.equal(
+    await page
+      .getByTestId('project-picker')
+      .evaluate((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region') === 'drag'),
+    false,
+  )
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
   await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
@@ -96,6 +134,210 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     )
     assert.equal(await page.getByTestId('ai-answer').last().textContent(), 'desktop reply ' + turn)
   }
+  // 긴 대화 검사와 동일한 창에서 두 테마와 Chromium 확대 시 입력창 및 작업 영역 검증
+  const captures = await mkdtemp(path.join(tmpdir(), 'mgs-desktop-theme-'))
+  const originalSize = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const size = win.getContentSize()
+    win.setContentSize(1440, 900)
+    return size
+  })
+  const initial = await page.evaluate(() => document.documentElement.dataset.theme)
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(async (mode) => {
+      const editor = (await import('/src/features/map-editor/model/editor.ts')).useEditor()
+      if (editor.colorMode !== mode) editor.toggleColorMode()
+    }, theme)
+    await page.waitForFunction((mode) => document.documentElement.dataset.theme === mode, theme)
+    for (const zoom of [1, 1.25]) {
+      await app.evaluate(({ BrowserWindow }, factor) => {
+        BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor)
+      }, zoom)
+      await page.waitForFunction((factor) => Math.abs(innerWidth * factor - 1440) < 3, zoom)
+      // 숨겨진 창의 크기 관찰과 테마 전환이 실제 합성 프레임에 반영될 때까지 대기
+      await page.evaluate(async () => {
+        /** 다음 렌더 프레임 대기 */
+        const frame = () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(resolve)
+          })
+        await frame()
+        await frame()
+        await Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((animation) => animation.effect?.getComputedTiming().iterations === 1)
+            .map((animation) => animation.finished),
+        )
+        await frame()
+      })
+      const valid = await page.getByTestId('ai-prompt').evaluate((input) => {
+        const style = getComputedStyle(input)
+        const box = input.getBoundingClientRect()
+        return (
+          style.borderTopWidth === '0px' &&
+          style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          box.width > 0 &&
+          box.right <= innerWidth + 1 &&
+          box.bottom <= innerHeight + 1 &&
+          document.documentElement.scrollWidth <= innerWidth + 1
+        )
+      })
+      assert.ok(valid)
+      // 숨긴 테스트 창의 Chromium 프레임을 Electron에서 직접 캡처
+      const pixels = await app.evaluate(async ({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        const image = await win.capturePage(undefined, { stayHidden: true, stayAwake: true })
+        return image.toPNG().toString('base64')
+      })
+      assert.ok(pixels.length > 0)
+      await writeFile(
+        path.join(captures, theme + '-' + zoom + '.png'),
+        Buffer.from(pixels, 'base64'),
+      )
+    }
+  }
+  // 데스크톱 확대 시 좌표계 중복 보정을 검출하는 캔버스 중심 밖 노드 선택
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    const { emptyDocument } = await import('/src/entities/map/model/map.ts')
+    const editor = useEditor()
+    const map = emptyDocument()
+    map.nodes = [
+      { id: 1, x: -2000, y: -900, name: 'A' },
+      { id: 2, x: 2000, y: 900, name: 'B' },
+    ]
+    editor.load(JSON.stringify(map), 'zoom.json')
+    editor.tool = 'select'
+    editor.viewTurns = 0
+    editor.portMode = false
+  })
+  for (const zoom of [1, 1.25]) {
+    await app.evaluate(
+      ({ BrowserWindow }, factor) =>
+        BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor),
+      zoom,
+    )
+    await page.waitForFunction((factor) => Math.abs(innerWidth * factor - 1440) < 3, zoom)
+    const target = await page.evaluate(async () => {
+      const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+      const { mgsFit } = await import('/src/entities/map/model/interaction.ts')
+      const editor = useEditor()
+      editor.clearSelection()
+      /** 다음 렌더 프레임 대기 */
+      const frame = () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(resolve)
+        })
+      await frame()
+      await frame()
+      document.querySelector('[data-testid=fit-map]').click()
+      await frame()
+      const canvas = document.querySelector('.map-viewport canvas')
+      const rect = canvas.getBoundingClientRect()
+      const { scale } = mgsFit(editor.document, canvas.clientWidth, canvas.clientHeight)
+      return {
+        x: rect.left + rect.width / 2 - 200 * scale,
+        y: rect.top + rect.height / 2 + 90 * scale,
+      }
+    })
+    await page.mouse.click(target.x, target.y)
+    const id = await page.evaluate(
+      async () => (await import('/src/features/map-editor/model/editor.ts')).useEditor().selectedId,
+    )
+    console.log('Desktop map hit', zoom, target, id)
+    assert.equal(id, 1)
+  }
+  // 동일한 작업 화면과 카메라에서 브라우저 확대 후 실제 캔버스 선택 검증
+  const picker = page.getByTestId('map-project-dialog')
+  if (await picker.isVisible()) {
+    await picker.getByRole('button', { name: '팝업 닫기' }).click()
+    await picker.waitFor({ state: 'hidden' })
+  }
+  await page.getByTestId('mode-facility').click()
+  await page.evaluate(async () => {
+    const studio = (
+      await import('/src/features/facility-editor/model/studio.ts')
+    ).useFacilityEditor()
+    const asset = {
+      id: 'zoom',
+      kind: 'equipment',
+      name: 'zoom',
+      parts: [
+        {
+          id: 'body',
+          name: 'body',
+          shape: 'box',
+          color: '#336699',
+          size: { x: 2200, y: 2000, z: 1000 },
+          rotation: 0,
+          position: { x: 0, y: 0, z: 500 },
+        },
+      ],
+    }
+    studio.loadDocument(
+      {
+        ...studio.document,
+        assets: [asset],
+        instances: [
+          { id: 'hit', name: 'hit', assetId: 'zoom', position: { x: 0, y: 0, z: 0 }, rotation: 0 },
+        ],
+      },
+      'zoom.map3d.json',
+    )
+  })
+  for (const zoom of [1, 1.25]) {
+    await app.evaluate(
+      ({ BrowserWindow }, factor) =>
+        BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor),
+      zoom,
+    )
+    await page.waitForFunction((factor) => Math.abs(innerWidth * factor - 1440) < 3, zoom)
+    await page.evaluate(async () => {
+      ;(
+        await import('/src/features/facility-editor/model/studio.ts')
+      ).useFacilityEditor().selectedId = null
+    })
+    await page.getByRole('button', { name: '위에서 보기', exact: true }).click()
+
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+    const hit = await page.evaluate(() => window.projectFixture())
+    console.log('Facility projection', hit)
+    assert.equal(hit.target, 'CANVAS')
+    assert.ok(hit.loaded && hit.visible)
+    await page.mouse.click(hit.x, hit.y)
+    const id = await page.evaluate(
+      async () =>
+        (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+          .selectedId,
+    )
+    console.log('Desktop facility hit', zoom, id)
+    assert.equal(id, 'hit')
+  }
+  await page.evaluate(async () => {
+    ;(await import('/src/features/facility-editor/model/studio.ts'))
+      .useFacilityEditor()
+      .resetForProject()
+  })
+  await page.getByTestId('mode-map').click()
+  await page.evaluate(async () =>
+    (await import('/src/features/map-editor/model/editor.ts')).useEditor().newMap(),
+  )
+  await app.evaluate(({ BrowserWindow }, size) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.webContents.setZoomFactor(1)
+    win.setContentSize(...size)
+  }, originalSize)
+  await page.evaluate(async (mode) => {
+    const editor = (await import('/src/features/map-editor/model/editor.ts')).useEditor()
+    if (editor.colorMode !== mode) editor.toggleColorMode()
+  }, initial)
+  console.log('Desktop themes', captures)
   const payloads = await app.evaluate(() => global.payloads)
   assert.equal(payloads.length, 3)
   assert.ok(payloads.every((payload) => payload.model === 'model-b'))
@@ -195,16 +437,27 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   }))
   assert.equal(routing.glb.length, 1)
   assert.equal(routing.glb[0].images[0].name, 'asset-photo.png')
+  assert.equal(routing.glb[0].plan.action, 'create')
+  assert.ok(
+    await app.evaluate(() =>
+      global.payloads.some(
+        ({ prompt, context }) =>
+          prompt.includes('GLB로 만들어') && JSON.parse(context).task.canGenerateAsset,
+      ),
+    ),
+  )
   assert.equal(routing.map.length, 2)
   const beforeMap = JSON.parse(routing.map[0].context)
   const afterMap = JSON.parse(routing.map[1].context)
   assert.equal(beforeMap.attachment, null)
+  assert.equal(afterMap.task.target, 'map')
+  assert.equal(afterMap.task.changed, true)
   assert.equal(afterMap.map.nodes, beforeMap.map.nodes + 2)
   assert.equal(afterMap.map.edges, beforeMap.map.edges + 1)
   assert.equal(await page.getByTestId('ai-error').count(), 0)
   console.log('Desktop IPC: map generation without GLB routing and isolated GLB photos OK')
 
-  // 원본 픽셀로 표시된 교차로를 추출하고 추론 서버 호출 없이 편집 맵으로 반영
+  // 모델의 도구 선택 이후에만 교차로를 추출하고 후속 추론에 결과 전달
   const markedImage = await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
     const { emptyDocument } = await import('/src/entities/map/model/map.ts')
@@ -256,12 +509,17 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   assert.deepEqual(draft.background, [320, 200])
   assert.ok(draft.symbolScale < 1)
   assert.equal(draft.backgroundPick, undefined)
-  assert.equal(
-    await app.evaluate(() => global.payloads.some(({ prompt }) => prompt === '맵 생성해줘')),
-    false,
+  const traceTurns = await app.evaluate(() =>
+    global.payloads.filter(({ prompt }) => prompt === '맵 생성해줘'),
   )
+  assert.equal(traceTurns.length, 2)
+  assert.equal(JSON.parse(traceTurns[0].context).map.nodes, 0)
+  assert.equal(traceTurns[1].history.at(-1).tool_name, 'generate_drawing_map')
+  assert.equal(JSON.parse(traceTurns[1].context).map.edges, draft.edges)
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
-  console.log('Desktop IPC: marked map traced in image coordinates without LLM calls')
+  console.log(
+    'Desktop IPC: marked map traced in image coordinates after model proposal and before review',
+  )
 
   // 첨부 파일 재전송 없이 전체 도면 치수와 임시 포트를 순차 반영하고 중복 호출 검사
   const proposalCount = await app.evaluate(() => global.payloads.length)
@@ -328,7 +586,7 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   })
   await page.getByTestId('drawing-attachment').waitFor()
   await sendDrawingRequest('도면 이미지 분석해서 맵 생성해줘.', /도면 경로 생성 완료/)
-  assert.equal(await app.evaluate(() => global.payloads.length), proposalCount)
+  assert.equal(await app.evaluate(() => global.payloads.length), proposalCount + 8)
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
   console.log('Desktop IPC: drawing dimensions, terminal ports, duplicate requests and undo OK')
 } finally {

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: questions.ts
-  ● 설명: 작업 종류와 무관한 사용자 질문과 입력값 및 선택 응답의 공통 계약과 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: questions.ts
+ * 설명: 작업 종류와 무관한 사용자 질문과 입력값 및 선택 응답의 공통 계약과 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 export type AgentValue = string | number | boolean | string[]
 export interface AgentChoice {
@@ -23,6 +23,7 @@ export interface AgentField {
   defaultValue?: AgentValue
 }
 export interface AgentQuestion {
+  preview?: string
   id: string
   question: string
   reason?: string
@@ -153,10 +154,12 @@ export const validateAgentAnswer = (question: AgentQuestion, answer: AgentAnswer
     if (!choice) throw new Error('질문에 없는 선택지입니다.')
     return { status: 'answered', choice: choice.id, text: choice.label, values: {}, units: {} }
   }
+  if (answer.text?.trim() && question.preview)
+    throw new Error('도면 확인 카드에서 치수를 입력하고 벽체 적용 또는 취소를 선택해 주세요.')
   if (answer.text?.trim())
     return { status: 'answered', values: {}, units: {}, text: text(answer.text, 4000) }
-  const values: Record<string, AgentValue> = Object.create(null),
-    units: Record<string, string> = Object.create(null)
+  const values: Record<string, AgentValue> = Object.create(null)
+  const units: Record<string, string> = Object.create(null)
   for (const field of question.fields) {
     const value = answer.values?.[field.id]
     if (value === undefined || value === '') {

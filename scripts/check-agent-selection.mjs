@@ -1,17 +1,15 @@
 /**
-  ● 파일명: check-agent-selection.mjs
-  ● 설명: 경로 잡음과 실제 교차 구조 및 선택 편집과 첨부 전송 상태의 회귀 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: check-agent-selection.mjs
+ * 설명: 경로 잡음과 실제 교차 구조 및 선택 편집과 첨부 전송 상태의 회귀 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 import path from 'node:path'
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const server = await createServer({
   root,
@@ -50,10 +48,36 @@ try {
             for (let i = 100; i < 500; i += 70) x.fillRect(i, 146, 8, 8)
           }
         }
+        if (kind === 'junction') {
+          x.fillStyle = '#ff0000'
+          x.fillRect(30, 182, 520, 30)
+          x.fillStyle = '#0000ff'
+          x.fillRect(30, 230, 520, 40)
+        }
         const d = await prepareDrawing(
-          new File([await new Promise((r) => c.toBlob(r))], kind + '.png', { type: 'image/png' }),
+          new File(
+            [
+              await new Promise((r) => {
+                c.toBlob(r)
+              }),
+            ],
+            kind + '.png',
+            { type: 'image/png' },
+          ),
         )
         const g = await extractDrawingGraph(d, 'green', new AbortController().signal, () => {})
+        const { inspectRouteCandidates } =
+          await import('/src/features/drawing-import/model/drawing.ts')
+        const candidates = await inspectRouteCandidates(d, new AbortController().signal, () => {})
+        if (
+          kind === 'junction' &&
+          candidates
+            .map(({ color }) => color)
+            .sort()
+            .join() !== 'blue,green,red'
+        )
+          throw Error('검출된 색상 후보 누락')
+        const evidence = candidates.find(({ color }) => color === 'green')
         const degrees = g.points.map(() => 0)
         for (const [a, b] of g.edges) {
           degrees[a]++
@@ -70,6 +94,13 @@ try {
           throw Error(JSON.stringify(row))
         if (kind === 'loop' && row.edges !== row.nodes) throw Error('real loop lost')
         if (kind === 'junction' && row.endpoints !== 3) throw Error('junction lost')
+        if (
+          evidence?.color !== 'green' ||
+          evidence.segments !== row.edges ||
+          evidence.junctions !== row.branches ||
+          evidence.maskComponents !== g.components
+        )
+          throw Error('경로 후보 근거 불일치')
         results.push(row)
       }
       return results
@@ -98,12 +129,34 @@ try {
     request = r.request().postDataJSON()
     return r.fulfill({ json: { role: 'assistant', content: 'received' } })
   })
-  await page.getByTestId('ai-prompt').fill('read this')
+  // 표시선이 뚜렷해도 모델이 편집 도구를 요청하지 않으면 원본 지도 유지
+  /** 편집 발생 여부를 확인할 문서 변경 번호 조회 */
+  const revision = () =>
+    page.evaluate(async () => {
+      const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+      return useEditor().mapRevision
+    })
+  const before = await revision()
+  await page.getByTestId('ai-prompt').fill('맵 생성해줘')
   await page.getByTestId('ai-send').click()
   await page.getByTestId('ai-answer').filter({ hasText: 'received' }).waitFor()
+  assert.equal(request?.prompt, '맵 생성해줘')
+  assert.ok(JSON.parse(request.context).attachment.colors.green > 0)
+  assert.equal(await revision(), before)
+  await page.getByTestId('ai-prompt').fill('read this')
+  await page.getByTestId('ai-send').click()
+  await page.getByTestId('ai-answer').filter({ hasText: 'received' }).nth(1).waitFor()
+  assert.equal(request.prompt, 'read this')
   assert.equal(await page.getByTestId('drawing-attachment').count(), 0)
   assert.equal(await page.locator('.chat-message.user img').count(), 1)
   assert.ok(JSON.parse(request.context).attachment)
+
+  // 서버 연결 실패 시 이전 첨부와 색상만으로 지도 생성 금지
+  await page.route('**/api/assistant/propose', (route) => route.abort(), { times: 1 })
+  await page.getByTestId('ai-prompt').fill('도면 이미지 분석해서 맵 생성해줘.')
+  await page.getByTestId('ai-send').click()
+  await page.getByTestId('ai-error').last().waitFor()
+  assert.equal(await revision(), before)
   console.log(
     await page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -138,6 +191,26 @@ try {
         findings: ref([]),
         settings: { tiles: 4, radius: 0, vehicleWidth: 900, clearance: 150 },
       }
+      // 색상 미지정 및 유효하지 않은 선택에서 임의의 다른 색상으로 편집하는 동작 방지
+      const original = e.document
+      for (const drawingColor of [undefined, 'auto', 'blue']) {
+        let reason = ''
+        try {
+          await executeAgentTool(
+            { function: { name: 'generate_drawing_map', arguments: { drawingColor } } },
+            new AbortController(),
+            {
+              ...options,
+              drawing: async () => ({ id: 'drawing', colors: { green: 5000, blue: 0 } }),
+            },
+          )
+        } catch (error) {
+          reason = error.message
+        }
+        if (!reason.includes('색상') || e.document !== original)
+          throw Error('잘못된 색상으로 편집 실행: ' + reason)
+      }
+      /** 도구 호출 시나리오 구성 */
       const call = async (args) =>
         executeAgentTool(
           { function: { name: 'edit_selection', arguments: args } },
@@ -161,7 +234,14 @@ try {
         e.document.ports.length !== 2
       )
         throw Error('duplicate connections')
-      await call({ operation: 'delete' })
+      const { feedback } = await import('/src/shared/lib/feedback.ts')
+      const cancelled = call({ operation: 'delete' })
+      feedback.value.finish('cancel')
+      if ((await cancelled).status !== 'cancelled' || e.document.nodes.length !== 5)
+        throw Error('delete cancelled')
+      const approved = call({ operation: 'delete' })
+      feedback.value.finish('apply')
+      await approved
       if (
         e.document.nodes.some((n) => n.id === 1 || n.id === 2) ||
         e.document.edges.length !== 1 ||
@@ -175,6 +255,7 @@ try {
       e.load(serializeLegacy(map).content, 'training.jmapx')
       e.selectedPortId = 'P1'
       const trainingRequest = new AbortController()
+      /** 테스트용 명령 실행 */
       const invoke = (name, args) =>
         executeAgentTool({ function: { name, arguments: args } }, trainingRequest, options)
       const evidence = await invoke('search_mgs_training', { query: '후면 포크 포트 진입 Reverse' })
@@ -225,12 +306,27 @@ try {
       return 'PASS selection, attachments, training references and direction-specific native port Reverse with undo'
     }),
   )
+  await page.getByTestId('more-tools').click()
   await page.getByRole('button', { name: /포트.*진입 설정/ }).click()
   await page.getByRole('button', { name: '후진 · Reverse' }).click()
   await page.getByTestId('apply-map-operation').click()
   await page.getByText('P1 진입 · 후진 적용', { exact: true }).first().waitFor()
-  await page.getByRole('button', { name: '포트 참조 점검', exact: true }).click()
-  await page.getByText('검사 포트 1개 · 누락 참조 3건', { exact: true }).waitFor()
+  const operations = page.getByTestId('map-operations')
+  await operations.getByRole('button', { name: '취소', exact: true }).click()
+  await operations.waitFor({ state: 'hidden' })
+  await page.getByTestId('more-tools').click()
+  await page.getByRole('button', { name: 'Verify Port', exact: true }).click()
+  await operations
+    .getByText('검사 포트', { exact: true })
+    .locator('..')
+    .getByText('1개', { exact: true })
+    .waitFor()
+  await operations
+    .getByText('누락 참조', { exact: true })
+    .and(operations.locator('p'))
+    .locator('..')
+    .getByText('3건', { exact: true })
+    .waitFor()
   if (process.env.MGS_LIVE_AGENT === '1') {
     await page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/index.ts')

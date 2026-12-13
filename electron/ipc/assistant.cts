@@ -54,8 +54,12 @@ export const registerAssistant = async ({ handle }: Bridge, userData: string) =>
     }
     return { address, status: { ...status, glbAvailable: true } }
   })
-  handle('ai:propose', async (_event, payload) => {
-    return aiPropose(payload)
+  handle('ai:propose', async (event, payload) => {
+    const frame = event.senderFrame
+    return aiPropose(payload, undefined, (text) => {
+      if (!event.sender.isDestroyed() && frame === event.sender.mainFrame)
+        event.sender.send('ai:text', { id: payload.id, text })
+    })
   })
   handle('ai:cad-drawing', async (_event, path) => {
     return readCadDrawing(path)

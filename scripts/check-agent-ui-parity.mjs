@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-agent-ui-parity.mjs
-  ● 설명: 동일 초기 문서에서 수동 편집과 AI 도구의 지도 및 설비 결과 비교
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-23
+ * 파일명: check-agent-ui-parity.mjs
+ * 설명: 동일 초기 문서에서 수동 편집과 AI 도구의 지도 및 설비 결과 비교
+ * 작성자: 이희원
+ * 작성일자: 2026-11-23
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -79,6 +79,7 @@ try {
         scale: { x: 1, y: 1, z: 1 },
       },
     ]
+    /** 도구 호출 시나리오 구성 */
     const call = (name, args) =>
       executeAgentTool({ function: { name, arguments: args } }, new AbortController(), {
         context: () => agentContext(),
@@ -108,10 +109,154 @@ try {
       },
     }
   })
+  /** 도구 호출 시나리오 구성 */
   const call = (name, args) =>
     page.evaluate(([tool, parameters]) => window.agentParity.call(tool, parameters), [name, args])
+  /** 지도 편집 후 상태 조회 */
   const readMap = () => page.evaluate(() => window.agentParity.editor.document)
+  /** 설비 편집 후 상태 조회 */
   const readFacility = () => page.evaluate(() => window.agentParity.facility.document)
+
+  // 동일한 이력을 기준으로 메뉴, 키보드, 직접 편집 및 에이전트의 실행 조건 검증
+  await page.evaluate(() => {
+    const { editor, resetMap } = window.agentParity
+    resetMap()
+    editor.commit((doc) => {
+      doc.nodes[0].property = 7
+    })
+    editor.selectedId = 1
+    editor.readOnly = true
+  })
+  const protectedMap = await readMap()
+  /** 리본 명령 실행 결과 확인 */
+  const ribbonCommand = (id) => call('execute_app_command', { id: 'map.ribbon.' + id })
+  /** 실행기가 반환한 거부 및 무변경 결과를 에이전트가 최종 답변까지 유지하는지 확인 */
+  await page.route('**/api/assistant/propose', (route) =>
+    route.fulfill({
+      json: {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          {
+            function: {
+              name: 'execute_app_command',
+              arguments: { id: 'map.ribbon.BT_clear_property' },
+            },
+          },
+        ],
+      },
+    }),
+  )
+  const propertyReply = () =>
+    page.evaluate(async () => {
+      const { runAgent } = await import('/src/features/ai-assistant/model/agent.ts')
+      const { call } = window.agentParity
+      const states = []
+      const reply = await runAgent({
+        question: 'Property 초기화',
+        history: [],
+        signal: new AbortController().signal,
+        context: () => ({}),
+        execute: ({ function: tool }) => call(tool.name, tool.arguments),
+        progress: () => {},
+        remember: () => {},
+        step: (_, state) => states.push(state),
+      })
+      return { states, reply }
+    })
+  const blocked = await propertyReply()
+  assert.deepEqual(blocked.states, ['running', 'error'])
+  assert.match(blocked.reply, /읽기 전용/)
+  for (const id of [
+    'BT_set_port_color',
+    'BT_clear_manual_deg',
+    'BT_clear_correct_deg',
+    'BT_reverse_reverse',
+    'BT_create_uid',
+    'BT_clear_property',
+    'BT_clear_path_index',
+    'BT_clear_address_type',
+    'BT_clear_no_send_goal_loaded',
+  ])
+    await assert.rejects(ribbonCommand(id), /읽기 전용/)
+  await assert.rejects(call('history', { direction: 'undo' }), /읽기 전용/)
+  await assert.rejects(call('move_nodes', { nodeIds: [1], dx: 4, dy: 0 }), /읽기 전용/)
+  await assert.rejects(
+    call('execute_app_command', { id: 'map.tool', arguments: { tool: 'add' } }),
+    /읽기 전용/,
+  )
+  assert.equal((await call('execute_app_command', { id: 'map.fit' })).status, 'completed')
+  assert.equal((await ribbonCommand('BT_show_report')).status, 'completed')
+  await page.getByRole('button', { name: '팝업 닫기', exact: true }).click()
+  await page.locator('.report-content').waitFor({ state: 'hidden' })
+  await page.evaluate(() => {
+    const { editor } = window.agentParity
+    editor.selectedId = 1
+    document.activeElement?.blur()
+  })
+  for (const key of ['Control+z', 'Control+y', 'Delete', 'c']) await page.keyboard.press(key)
+  await assert.rejects(
+    page.evaluate(() =>
+      window.agentParity.editor.commit((doc) => {
+        doc.nodes[0].property = 0
+      }),
+    ),
+    /읽기 전용/,
+  )
+  assert.deepEqual(await readMap(), protectedMap)
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
+      const commands = getAppCommandContracts()
+      return ['BT_make_lot_dist', 'BT_capture_minimap'].map(
+        (id) => commands.find((item) => item.id === 'map.ribbon.' + id)?.available,
+      )
+    }),
+    [true, true],
+  )
+  await page.evaluate(() => {
+    const { editor } = window.agentParity
+    if (editor.canUndo || editor.tool !== 'select') throw new Error('읽기 전용 우회')
+    editor.readOnly = false
+    editor.fileBusy = true
+  })
+  await assert.rejects(ribbonCommand('BT_clear_property'), /파일 작업/)
+  await page.evaluate(() => {
+    window.agentParity.editor.fileBusy = false
+  })
+  const cancelled = ribbonCommand('BT_clear_property')
+  await page.getByTestId('feedback-cancel').click()
+  assert.equal((await cancelled).status, 'cancelled')
+  assert.deepEqual(await readMap(), protectedMap)
+  const clearing = ribbonCommand('BT_clear_property')
+  await page.getByTestId('feedback-apply').click()
+  assert.equal((await clearing).status, 'completed')
+  assert.equal((await readMap()).nodes[0].property, 0)
+  const unchanged = await ribbonCommand('BT_clear_property')
+  assert.equal(unchanged.status, 'noop')
+  assert.equal(unchanged.result.changed, false)
+  assert.match(unchanged.result.message, /변경할 내용/)
+  assert.match((await propertyReply()).reply, /변경할 내용/)
+  await page.unroute('**/api/assistant/propose')
+  await page.evaluate(() => window.agentParity.editor.undo())
+  assert.deepEqual(await readMap(), protectedMap)
+  await assert.rejects(
+    page.evaluate(() =>
+      window.agentParity.editor.commit((doc) => {
+        doc.nodes[0].property = 0
+        throw new Error('편집 실패')
+      }),
+    ),
+    /편집 실패/,
+  )
+  assert.deepEqual(await readMap(), protectedMap)
+  await page.evaluate(() => {
+    const { editor } = window.agentParity
+    if (editor.commit(() => {}) || !editor.canRedo) throw new Error('무변경 이력 생성')
+    editor.redo()
+  })
+  assert.equal((await readMap()).nodes[0].property, 0)
+  console.log('Read-only, busy, keyboard, AI, no-op, atomic failure and redo OK')
 
   await page.evaluate(() => window.agentParity.resetMap())
   const baseline = await readMap()
@@ -182,7 +327,7 @@ try {
   await call('edit_selection', { operation: 'move', target: 'port', x: 1750 })
   assert.deepEqual(await readMap(), uiPort)
   await assert.rejects(call('move_nodes', { nodeIds: [999], dx: 1, dy: 0 }), /이동 대상/)
-  await assert.rejects(
+  const invalid = assert.rejects(
     call('edit_map', {
       operations: [
         { entity: 'node', operation: 'create', value: { x: 50, y: 50 } },
@@ -191,6 +336,8 @@ try {
     }),
     /missing/,
   )
+  await page.getByTestId('feedback-apply').click()
+  await invalid
   assert.deepEqual(await readMap(), uiPort)
   await call('history', { direction: 'undo' })
   assert.deepEqual(await readMap(), uiMoved)

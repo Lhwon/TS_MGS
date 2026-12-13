@@ -1,8 +1,8 @@
 /**
-  ● 파일명: agent.ts
-  ● 설명: 대화와 도구 호출을 구분하고 실제 관찰 결과로 작업을 이어가는 에이전트 반복
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: agent.ts
+ * 설명: 대화와 도구 호출을 구분하고 실제 관찰 결과로 작업을 이어가는 에이전트 반복
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import { requestProposal } from '@/features/ai-assistant/model/transport.ts'
 import {
@@ -56,8 +56,8 @@ export const compactAgentHistory = (history: AssistantHistory[]) => {
       .map((message, index) => (message.tool_calls?.length ? index : -1))
       .filter((index) => index >= 0)
     if (calls.length < 2) break
-    const first = calls[0]!
-    const next = calls[1]!
+    const first = calls[0]
+    const next = calls[1]
     const previous =
       messages[first - 1]?.role === 'assistant' && !messages[first - 1]?.tool_calls
         ? first - 1
@@ -87,11 +87,13 @@ export const runAgent = async (options: {
   model?: string
   history: AssistantHistory[]
   signal: AbortSignal
-  initialTool?: AssistantToolCall
   context: () => unknown
   execute: (call: AssistantToolCall) => Promise<unknown>
   ask: (question: AgentQuestion, signal: AbortSignal) => Promise<AgentAnswer>
   progress: (message: string) => void
+  failed?: () => void
+  planned?: (target: NonNullable<AssistantTurn['target']>, reuseImage: boolean) => void
+  changed?: (target: 'map' | 'scene') => boolean
   step: (
     name: string,
     state: 'running' | 'waiting' | 'done' | 'error' | 'cancelled',
@@ -105,44 +107,108 @@ export const runAgent = async (options: {
   ]
   /** 입력창 활성화를 실제 편집 완료로 표시하지 않도록 대기 작업 관리 */
   const pendingInputs = new Map<string, string>()
+  let failure = ''
+  let failedKey = ''
+  let skipped = 0
+  let noops = 0
+  const committed = new Set<string>()
+  // 화면 설정 변경과 지도 편집의 완료 근거 구분
+  const viewResults = new Map<string, string>()
+  /** 화면에서 직접 확인한 최종 설정값 요약 */
+  const viewSummary = () => '확인된 화면 설정 · ' + [...viewResults.values()].join(' · ')
+  /** 편집이 일부 반영된 경우에만 후속 실패와 미실행 건수 구분
+   * @param reason 실제 실패 원인
+   * @returns 화면 및 대화 이력에 남길 안내
+   */
+  const failureMessage = (reason: string) => {
+    options.failed?.()
+    return (
+      (viewResults.size ? viewSummary() + '\n' : '') +
+      (completed ? '완료한 작업 ' + completed + '건은 유지했습니다. ' : '') +
+      '실행 실패 · ' +
+      reason +
+      (skipped ? ' · 미실행 ' + skipped + '건' : '')
+    )
+  }
   let calls = 0
   let completed = 0
+  let target: AssistantTurn['target']
   let pending: AssistantToolCall[] = []
   options.remember(compactAgentHistory(messages))
   try {
     for (let round = 0; round < 24; round++) {
       options.signal.throwIfAborted()
-      const initialTool = round === 0 ? options.initialTool : undefined
-      const response: AssistantTurn = initialTool
-        ? { role: 'assistant', content: '', tool_calls: [initialTool] }
-        : ((await requestProposal(
-            options.question,
-            JSON.stringify(options.context()),
-            compactAgentHistory(messages),
-            options.signal,
-            options.model,
-          )) as AssistantTurn)
+      let streamed = ''
+      // 첫 도구와 후속 작업 모두 실제 모델 응답으로 결정
+      const response = (await requestProposal(
+        options.question,
+        JSON.stringify(options.context()),
+        compactAgentHistory(messages),
+        options.signal,
+        options.model,
+        (text) => {
+          if (!options.signal.aborted && !failure && !pendingInputs.size) {
+            streamed += text
+            options.progress(streamed)
+          }
+        },
+      )) as AssistantTurn
       options.signal.throwIfAborted()
       if (
         !response ||
+        response.role !== 'assistant' ||
         typeof response.content !== 'string' ||
         (response.tool_calls !== undefined &&
           (!Array.isArray(response.tool_calls) || response.tool_calls.length > 8))
       )
         throw new Error('도우미 응답 형식을 확인할 수 없습니다.')
+      if (
+        response.target === 'scene' ||
+        response.target === 'map' ||
+        response.target === 'answer'
+      ) {
+        target = response.target
+        options.planned?.(target, response.reuseImage === true)
+      }
+      if (!response.tool_calls?.length) {
+        const content = failure
+          ? failureMessage(failure)
+          : pendingInputs.size
+            ? '요청 전체는 아직 완료되지 않았습니다. 다음 기능은 추가 입력이나 화면 조작이 필요합니다: ' +
+              [...pendingInputs.values()].join(', ') +
+              '. 완료한 변경은 작업 내역에 유지됩니다.'
+            : noops && !completed
+              ? '요청한 작업에서 변경할 내용이 없습니다.'
+              : target && target !== 'answer' && options.changed?.(target) === false
+                ? target === 'map' && viewResults.size
+                  ? viewSummary() + '\n지도 문서 자체는 변경되지 않았습니다.'
+                  : '요청한 변경이 ' +
+                    (target === 'scene' ? '3D 장면' : '지도') +
+                    '에 반영되지 않았습니다. 작업 내역과 필요한 입력을 확인해 주세요.'
+                : response.content
+        if (!content.trim()) throw Error('AI가 응답 내용을 반환하지 않았습니다.')
+        messages.push({ role: 'assistant', content })
+        return content
+      }
+      // 모델 생성과 사용자 질문은 다른 변경 명령보다 먼저 독립적으로 처리
+      if (
+        response.tool_calls.some((call) =>
+          ['generate_asset', 'trace_drawing_walls'].includes(call?.function?.name),
+        ) &&
+        response.tool_calls.length !== 1
+      )
+        return failureMessage('독립 모델 작업과 다른 편집을 한 번에 실행할 수 없습니다.')
+      // 사용자 답변을 받기 전에 만들어진 인수는 폐기하고 최신 문맥으로 다시 판단
+      const question = response.tool_calls.find((call) => call?.function?.name === 'ask_user')
+      const batch = question ? [question] : response.tool_calls
       messages.push({
         role: 'assistant',
         content: response.content,
-        ...(response.tool_calls?.length ? { tool_calls: response.tool_calls } : {}),
+        tool_calls: batch,
       })
-      if (!response.tool_calls?.length) {
-        if (pendingInputs.size)
-          return `요청 전체는 아직 완료되지 않았습니다. 다음 기능은 추가 입력이나 화면 조작이 필요합니다: ${[...pendingInputs.values()].join(', ')}. 완료한 변경은 작업 내역에 유지됩니다.`
-        return response.content
-      }
-      pending = [...response.tool_calls]
+      pending = [...batch]
       if (response.content) options.progress(response.content)
-      for (const call of response.tool_calls) {
+      for (const call of batch) {
         if (
           !call?.function ||
           typeof call.function.name !== 'string' ||
@@ -152,9 +218,17 @@ export const runAgent = async (options: {
         )
           throw new Error('도구 요청 인수를 확인할 수 없습니다.')
         const name = call.function.name
+        options.signal.throwIfAborted()
+        if (calls >= 32) return failureMessage('도구 실행 한도에 도달했습니다.')
+        const key = JSON.stringify([
+          name,
+          Object.entries(call.function.arguments).sort(([a], [b]) => a.localeCompare(b)),
+        ])
         options.step(name, 'running')
         let observation: Record<string, unknown>
         try {
+          if (failure && committed.has(key))
+            throw Error('이미 완료한 작업의 중복 실행을 차단했습니다.')
           const result =
             name === 'ask_user'
               ? await (async () => {
@@ -175,6 +249,32 @@ export const runAgent = async (options: {
           observation = { ok: true, result }
           const outcome =
             result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined
+          if (
+            outcome?.ok === false ||
+            ['error', 'rejected', 'COMMAND_REJECTED'].includes(String(outcome?.status))
+          ) {
+            const reason = outcome?.message ?? outcome?.error
+            throw Object.assign(
+              Error(typeof reason === 'string' ? reason : '업무 명령을 실행하지 못했습니다.'),
+              { code: 'COMMAND_REJECTED' },
+            )
+          }
+          if (
+            name === 'execute_app_command' &&
+            outcome?.effect === 'view' &&
+            outcome.status === 'completed' &&
+            typeof outcome.label === 'string' &&
+            typeof outcome.id === 'string' &&
+            outcome.result &&
+            typeof outcome.result === 'object' &&
+            'checked' in outcome.result &&
+            typeof outcome.result.checked === 'boolean'
+          ) {
+            viewResults.set(
+              outcome.id,
+              outcome.label.replace(/\s+/g, ' ') + (outcome.result.checked ? ' 켜짐' : ' 꺼짐'),
+            )
+          }
           if (name === 'execute_app_command' && Array.isArray(outcome?.resolvedCommands))
             for (const id of outcome.resolvedCommands)
               if (typeof id === 'string') pendingInputs.delete(id)
@@ -187,26 +287,37 @@ export const runAgent = async (options: {
             ['create', 'update'].includes(String(call.function.arguments.operation))
           )
             pendingInputs.delete('scene.designer')
-          if (name === 'execute_app_command' && outcome?.status === 'cancelled') {
-            options.step(name, 'cancelled', '사용자 파일 작업 취소')
+          if (outcome?.replayed === true) {
+            options.step(name, 'done', '기존 생성 결과 재사용')
+          } else if (outcome?.status === 'noop') {
+            noops++
+            options.step(name, 'done', '변경할 내용 없음')
+          } else if (outcome?.status === 'cancelled') {
+            options.step(name, 'cancelled', '사용자 요청으로 작업 취소')
           } else if (name === 'execute_app_command' && outcome?.status === 'awaiting_user') {
             pendingInputs.set(String(outcome.id), String(outcome.label))
             options.step(name, 'waiting', '추가 입력 또는 화면 조작 필요')
           } else {
             if (name === 'execute_app_command' && outcome?.id)
               pendingInputs.delete(String(outcome.id))
-            completed++
+            // 내부 명령 탐색 횟수는 사용자가 요청한 작업의 완료 건수에서 제외
+            if (name !== 'ask_user' && name !== 'get_app_commands') {
+              completed++
+              committed.add(key)
+            }
             options.step(name, 'done')
           }
         } catch (cause) {
           options.signal.throwIfAborted()
           const error = cause instanceof Error ? cause.message : String(cause)
+          const rejected =
+            cause instanceof Error && 'code' in cause && cause.code === 'COMMAND_REJECTED'
           const internal = cause instanceof TypeError || cause instanceof ReferenceError
           observation = {
             ok: false,
             error,
             ...(cause instanceof Error && 'command' in cause ? { command: cause.command } : {}),
-            category: internal ? 'internal_error' : 'tool_error',
+            category: rejected ? 'rejected' : internal ? 'internal_error' : 'tool_error',
             ...(internal
               ? {
                   userInputCanFix: false,
@@ -215,6 +326,14 @@ export const runAgent = async (options: {
               : {}),
           }
           options.step(name, 'error', error)
+        }
+        // 동일 도구의 수정 실행이 실제 완료된 경우에만 앞선 오류 해소
+        if (!observation.ok) {
+          failure = String(observation.error)
+          failedKey ||= key
+        } else if (failedKey === key && name !== 'ask_user' && committed.has(key)) {
+          failure = ''
+          failedKey = ''
         }
         const serialized = JSON.stringify(observation)
         messages.push({
@@ -239,9 +358,47 @@ export const runAgent = async (options: {
         })
         calls++
         pending.shift()
-        // 명시적 도면 실행 실패 시 치수 오류 등을 그대로 전달하여 다른 도구의 재실행 방지
-        if (initialTool && !observation.ok) throw new Error(String(observation.error))
-        if (initialTool && observation.ok) {
+        // 실행 거부나 무변경 결과를 모델이 완료로 바꾸어 안내하는 상황 방지
+        if (
+          observation.category === 'rejected' ||
+          (name === 'execute_app_command' && !observation.ok && 'command' in observation)
+        ) {
+          skipped += pending.length
+          return failureMessage(String(observation.error))
+        }
+        if (!observation.ok && pending.length) {
+          skipped += pending.length
+          return failureMessage(failure)
+        }
+        const outcome = observation.result
+        if (
+          outcome &&
+          typeof outcome === 'object' &&
+          'status' in outcome &&
+          outcome.status === 'noop' &&
+          !pending.length
+        ) {
+          if (
+            name === 'generate_drawing_map' &&
+            !failure &&
+            'message' in outcome &&
+            typeof outcome.message === 'string'
+          )
+            return outcome.message
+          return failure
+            ? failureMessage(failure)
+            : (completed ? '완료한 작업 ' + completed + '건은 유지했습니다. ' : '') +
+                '요청한 작업에서 변경할 내용이 없습니다.'
+        }
+        // 필수 도면 분석 또는 치수 검증 실패 시 다른 도구를 통한 편집 우회 방지
+        if (
+          !observation.ok &&
+          (name === 'generate_drawing_map' || (target === 'map' && name === 'inspect_drawing'))
+        )
+          return failureMessage(failure)
+        const terminal = name === 'generate_asset' || name === 'trace_drawing_walls'
+        if (terminal && !observation.ok) return failureMessage(failure)
+        if (terminal && observation.ok) {
           const result = observation.result as { message?: string } | undefined
           if (result?.message) {
             messages.push({ role: 'assistant', content: result.message })
@@ -249,25 +406,10 @@ export const runAgent = async (options: {
           }
         }
         if (
-          name === 'execute_app_command' &&
           observation.ok &&
           (observation.result as Record<string, unknown>)?.status === 'cancelled'
         )
-          return '파일 작업이 취소되어 요청을 중단했습니다. 이전에 완료한 변경은 유지됩니다.'
-        if (name === 'ask_user') {
-          for (const deferred of pending)
-            messages.push({
-              role: 'tool',
-              tool_name: deferred.function.name,
-              content: JSON.stringify({
-                ok: false,
-                deferred: true,
-                note: '사용자 답변 후에는 최신 문맥으로 다시 계획해야 합니다. 이 작업은 아직 실행하지 않았습니다.',
-              }),
-            })
-          pending = []
-          break
-        }
+          return '작업이 취소되어 요청을 중단했습니다. 이전에 완료한 변경은 유지됩니다.'
       }
       options.remember(compactAgentHistory(messages))
       if (calls >= 32)
@@ -285,15 +427,31 @@ export const runAgent = async (options: {
       throw new Error(
         `완료한 작업 ${completed}건은 유지했습니다. 최종 답변이 출력 한도에 도달하여 설명을 마치지 못했습니다. 작업 내역을 확인하고 이어서 요청할 수 있습니다.`,
       )
+    // 설정 반영이 확인된 경우 후속 추론 실패와 명령 실행 실패를 구분
+    if (
+      !options.signal.aborted &&
+      viewResults.size &&
+      completed === viewResults.size &&
+      !pending.length &&
+      !failure &&
+      messages.at(-1)?.tool_name === 'execute_app_command'
+    )
+      throw Error(
+        viewSummary() +
+          '\n위 설정은 반영됐습니다. AI 후속 답변을 받지 못해 나머지 요청의 완료 여부는 확인할 수 없습니다.',
+      )
+    if (!options.signal.aborted && completed)
+      throw Error(failureMessage(cause instanceof Error ? cause.message : String(cause)))
     throw cause
   } finally {
-    for (const call of pending)
+    for (const call of pending.filter((item) => typeof item?.function?.name === 'string'))
       messages.push({
         role: 'tool',
         tool_name: call.function.name,
         content: JSON.stringify({
           ok: false,
-          cancelled: true,
+          cancelled: options.signal.aborted,
+          deferred: true,
           note: '작업이 중단되어 현재 지도 상태를 다시 확인해야 합니다.',
         }),
       })

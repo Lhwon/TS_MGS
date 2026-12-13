@@ -1,8 +1,8 @@
 /**
-  ● 파일명: ai-service.cts
-  ● 설명: 내부망 추론 서버 연결과 제한된 지도 작업 제안 생성 및 취소 처리
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: ai-service.cts
+ * 설명: 내부망 추론 서버 연결과 제한된 지도 작업 제안 생성 및 취소 처리
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import type { AssistantHistory, AssistantTurn } from '../src/shared/desktop/assistant.d.ts' with {
   'resolution-mode': 'import',
@@ -11,10 +11,15 @@ import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
 }
 
+import { reviewReply, needsReview, alreadyAnswered } from './ai/clarification.cjs'
+import { checkMeasurements } from './ai/measurements.cjs'
+import { mapOnly, planTask } from './ai/task-plan.cjs'
+import { describeModel } from './ai/capabilities.cjs'
 import { tools, appToolsForRequest } from './assistant-tools.cjs'
 import { runRequest } from './ai/requests.cjs'
 import { requestJson, defaultModel, isOllamaFailure } from './ai/ollama.cjs'
 import {
+  estimateTokens,
   prepareChatMessages,
   compactToolDescriptions,
   CONTEXT_TOKENS,
@@ -34,6 +39,16 @@ export {
   normalizeAiAddress,
   setAiAddress,
 } from './ai/ollama.cjs'
+
+// 실행 명령, 사용자 입력 및 편집이 섞인 복합 도구를 제외한 조회 전용 목록
+const referenceTools = new Set([
+  'search_mgs_training',
+  'get_app_commands',
+  'get_map_context',
+  'audit_port_references',
+  'measure_path',
+])
+
 /**
  * 대화와 제한된 지도 정보를 구조화된 작업 제안으로 변환하는 추론 요청
  * @param payload 요청 식별자와 질문 및 지도 정보와 이전 대화
@@ -43,6 +58,7 @@ export {
 export const aiPropose = async (
   payload: Parameters<IpcRequests['ai:propose']>[0],
   signal?: AbortSignal,
+  onText?: (text: string) => void,
 ): Promise<AssistantTurn> => {
   if (
     !payload ||
@@ -67,7 +83,10 @@ export const aiPropose = async (
         !['user', 'assistant', 'tool'].includes(item.role) ||
         typeof item.content !== 'string' ||
         item.content.length > 30000 ||
-        (item.role === 'tool' && !tools.some((tool) => tool.function.name === item.tool_name)) ||
+        (item.role === 'tool' &&
+          item.tool_name !== 'trace_drawing_walls' &&
+          item.tool_name !== 'generate_asset' &&
+          !tools.some((tool) => tool.function.name === item.tool_name)) ||
         (item.tool_calls !== undefined &&
           (item.role !== 'assistant' ||
             !Array.isArray(item.tool_calls) ||
@@ -75,7 +94,9 @@ export const aiPropose = async (
             item.tool_calls.some(
               (call) =>
                 !call?.function ||
-                !tools.some((tool) => tool.function.name === call.function.name) ||
+                (call.function.name !== 'trace_drawing_walls' &&
+                  call.function.name !== 'generate_asset' &&
+                  !tools.some((tool) => tool.function.name === call.function.name)) ||
                 !call.function.arguments ||
                 typeof call.function.arguments !== 'object' ||
                 Array.isArray(call.function.arguments),
@@ -109,17 +130,84 @@ export const aiPropose = async (
       timeout: 8000,
       body: JSON.stringify({ model }),
     })
-    const capabilities = info.capabilities ?? []
-    if (!capabilities.includes('completion'))
+    const capabilities = describeModel(info)
+    if (capabilities.text === false)
       throw new Error('선택한 모델은 대화를 지원하지 않습니다. 대화용 모델을 선택해 주세요.')
-    const supportsTools = capabilities.includes('tools')
-    const supportsThinking = capabilities.includes('thinking')
+    const supportsTools = capabilities.tools === true
+    const supportsThinking = capabilities.thinking === true
     const available = appToolsForRequest(payload.context, messages)
-    const activeTools = available.tools
-    const isGptOss =
-      info.model_info?.['general.architecture'] === 'gptoss' || /(^|\/)gpt-oss(?=:|$)/.test(model)
+    const isGptOss = capabilities.architecture === 'gptoss'
+    const think = supportsThinking ? (isGptOss ? 'low' : false) : undefined
+    const modelContext = Math.min(capabilities.context || CONTEXT_TOKENS, CONTEXT_TOKENS)
+    // 구조화 출력만 지원하는 모델도 기존 독립 모델 제작 경로 사용 가능
+    const plan = await planTask(
+      messages,
+      payload.context,
+      model,
+      requestSignal,
+      think,
+      modelContext,
+    )
+    requestSignal.throwIfAborted()
+    if (plan?.content) return { role: 'assistant', content: plan.content, tool_calls: [] }
+    if (plan?.call)
+      return { role: 'assistant', content: '', tool_calls: [{ type: 'function', ...plan.call }] }
+    // 모호한 좌표나 치수를 묻기 전에 모델이 선택한 참조 자료를 읽기 전용으로 확인
+    if (!supportsTools && (plan?.target === 'map' || plan?.target === 'scene'))
+      return {
+        role: 'assistant',
+        content:
+          '선택한 모델은 지도와 장면 편집에 필요한 도구 호출을 지원하지 않습니다. 도구 호출이 가능한 모델을 선택해 주세요.',
+        tool_calls: [],
+      }
+    if (plan?.walls)
+      return {
+        role: 'assistant',
+        content: '',
+        target: 'scene',
+        reuseImage: plan.reuseImage,
+        tool_calls: [
+          { type: 'function', function: { name: 'trace_drawing_walls', arguments: plan.walls } },
+        ],
+      }
+    // 모델이 도면을 근거로 선택하면 읽기 전용 분석을 먼저 수행하고 편집 도구는 관찰 후 결정
+    if (
+      plan?.inspect &&
+      (plan.target === 'scene' || (plan.target === 'map' && capabilities.vision === true))
+    )
+      return {
+        role: 'assistant',
+        content: '',
+        target: plan.target,
+        reuseImage: plan.reuseImage,
+        tool_calls: [
+          {
+            type: 'function',
+            function: { name: 'inspect_drawing', arguments: { detail: 'overview' } },
+          },
+        ],
+      }
+    // 설명 응답은 추가 검색 후에도 읽기 전용으로 제한하고 동적 명령 별칭 제외
+    const answering = plan?.target === 'answer'
+    const canAct = supportsTools && (!answering || plan.training === true)
+    const editing = plan?.target === 'map' || plan?.target === 'scene'
+    // 장면 편집에 경로 복원과 지도 변경 전용 도구가 끼어드는 상황 방지
+    let activeTools = !canAct
+      ? []
+      : answering
+        ? available.tools.filter(({ function: fn }) => referenceTools.has(fn.name))
+        : plan?.target === 'scene'
+          ? available.tools.filter(({ function: fn }) => !mapOnly.has(fn.name))
+          : available.tools
+    let reviewContext: { role: string; content: string }[] = []
     /** 문맥 또는 도구 구문 오류 복구에서도 실행 없이 동일 추론 요청만 재구성하는 전송 */
-    const chat = (recovery: boolean, contextLimit?: number) => {
+    const chat = (
+      recovery: boolean,
+      contextLimit?: number,
+      retry?: 'printedTool' | 'decision' | 'observation',
+    ) => {
+      if (!contextLimit && capabilities.context && capabilities.context < CONTEXT_TOKENS)
+        contextLimit = capabilities.context
       const contextTokens = contextLimit ?? CONTEXT_TOKENS
       const outputTokens = contextLimit
         ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor(contextTokens / 4))
@@ -127,46 +215,152 @@ export const aiPropose = async (
       const inputTokens = contextLimit
         ? contextTokens - outputTokens - CONTEXT_TEMPLATE_RESERVE
         : INPUT_TOKENS
-      const requestTools = contextLimit ? compactToolDescriptions(activeTools) : activeTools
+      // 긴 단일 질문이 도구 설명에 밀리지 않도록 매개변수 계약을 보존한 축약
+      const compact = contextLimit || estimateTokens(payload.prompt) > inputTokens / 3
+      const requestTools = compact ? compactToolDescriptions(activeTools) : activeTools
 
+      const prepared = prepareChatMessages(messages, payload.context, supportsTools, {
+        recovery,
+        target: retry === 'observation' ? 'answer' : plan?.target,
+        clarify: retry === 'printedTool',
+        review: retry === 'decision',
+        activeTools: requestTools,
+        inputTokens,
+      })
+      // 앱 상태와 대화 기록을 재사용하되 도구 요청용 시스템 지침은 제외
+      if (!retry && !recovery) reviewContext = prepared.slice(1)
       return requestJson('/api/chat', {
         method: 'POST',
         signal: requestSignal,
+        onText: retry === 'decision' || editing ? undefined : onText,
         body: JSON.stringify({
           model,
-          stream: false,
-          ...(supportsThinking ? { think: isGptOss ? 'low' : false } : {}),
-          ...(supportsTools ? { tools: requestTools } : {}),
+          stream: retry !== 'decision' && !editing && !!onText,
+          think,
+          ...(canAct ? { tools: requestTools } : {}),
           options: { temperature: 0, num_ctx: contextTokens, num_predict: outputTokens },
-          messages: prepareChatMessages(messages, payload.context, supportsTools, {
-            recovery,
-            activeTools: requestTools,
-            inputTokens,
-          }),
+          messages: prepared,
         }),
       })
     }
-    let result
+    let result: Awaited<ReturnType<typeof chat>>
     let recovered = false
     try {
       result = await chat(false)
     } catch (error) {
       if (!isOllamaFailure(error)) throw error
       const contextLimit = error.contextOverflow?.contextTokens
-      if (
-        !contextLimit &&
-        (![400, 500].includes(error.status ?? 0) ||
-          !/no user query found in messages|error parsing tool call/i.test(error.detail ?? ''))
-      )
-        throw error
-      requestSignal.throwIfAborted()
-      try {
-        result = await chat(!contextLimit, contextLimit)
-      } catch (retryError) {
-        if (isOllamaFailure(retryError) && retryError.contextOverflow)
-          throw new Error(CONTEXT_ERROR_MESSAGE)
-        throw retryError
+      const syntaxError =
+        canAct &&
+        [400, 500].includes(error.status ?? 0) &&
+        /ask_user|tool call parsing failed|invalid arguments in call to tool|failed to produce valid json arguments/i.test(
+          error.detail ?? '',
+        )
+      if (syntaxError) {
+        // 손상된 인수의 직접 실행 없이 원본 문맥과 구조화된 응답으로 한 번만 복구
+        requestSignal.throwIfAborted()
+        const decision = await reviewReply(
+          model,
+          reviewContext,
+          '',
+          requestSignal,
+          modelContext,
+          think,
+        )
+        if (decision && !decision.content && !decision.tool_calls?.length)
+          throw new Error(
+            'AI가 작업에 필요한 입력 형식을 만들지 못했습니다. 작업 내역을 확인해 주세요.',
+          )
+        try {
+          result = decision
+            ? { done: true, message: decision }
+            : await chat(false, undefined, 'decision')
+        } catch (retryError) {
+          requestSignal.throwIfAborted()
+          if (isOllamaFailure(retryError) && [400, 500].includes(retryError.status ?? 0))
+            throw new Error(
+              'AI가 도구 입력 형식을 다시 구성하지 못했습니다. 작업 내역에서 진행 상태를 확인하세요.',
+            )
+          throw retryError
+        }
+      } else {
+        if (
+          !contextLimit &&
+          (![400, 500].includes(error.status ?? 0) ||
+            !/no user query found in messages|error parsing tool call/i.test(error.detail ?? ''))
+        )
+          throw error
+        requestSignal.throwIfAborted()
+        try {
+          result = await chat(!contextLimit, contextLimit)
+        } catch (retryError) {
+          if (isOllamaFailure(retryError) && retryError.contextOverflow)
+            throw new Error(CONTEXT_ERROR_MESSAGE)
+          throw retryError
+        }
       }
+      recovered = true
+    }
+    // 변경 후 빈 응답은 관찰 결과 확인만 한 번 재요청하고 편집 재실행 차단
+    if (
+      !recovered &&
+      editing &&
+      (plan.pending === false || messages.at(-1)?.tool_name === 'execute_app_command') &&
+      messages.at(-1)?.role === 'tool' &&
+      result?.done &&
+      result.done_reason !== 'length' &&
+      result.message &&
+      !result.message.tool_calls?.length &&
+      !result.message.content?.trim()
+    ) {
+      requestSignal.throwIfAborted()
+      activeTools = activeTools.filter(({ function: fn }) => referenceTools.has(fn.name))
+      result = await chat(false, undefined, 'observation')
+      recovered = true
+    }
+    // 본문 속 예시 코드를 실행하지 않고 사용자 지시에 대한 정식 호출만 한 번 재요청
+    /** 텍스트로 출력된 도구 요청 확인 */
+    const printedTool = () =>
+      supportsTools &&
+      result?.done &&
+      !result.message?.tool_calls?.length &&
+      typeof result.message?.content === 'string' &&
+      result.message.content.includes('\x60\x60\x60') &&
+      activeTools.some((tool) => result.message?.content?.includes(tool.function.name))
+    if (
+      !recovered &&
+      messages.at(-1)?.role === 'user' &&
+      printedTool() &&
+      result.done_reason !== 'length'
+    ) {
+      requestSignal.throwIfAborted()
+      result = await chat(false, undefined, 'printedTool')
+      recovered = true
+    }
+    // 첫 응답의 본문을 명령으로 해석하지 않고 동일한 원본 문맥에서 한 번만 재판단
+    if (
+      !recovered &&
+      canAct &&
+      !answering &&
+      result.done &&
+      result.done_reason !== 'length' &&
+      !result.message?.tool_calls?.length &&
+      typeof result.message?.content === 'string' &&
+      (needsReview(result.message.content, messages.at(-1)) ||
+        (editing && plan.pending && messages.at(-1)?.role === 'user'))
+    ) {
+      requestSignal.throwIfAborted()
+      const decision = await reviewReply(
+        model,
+        reviewContext,
+        result.message.content,
+        requestSignal,
+        modelContext,
+        think,
+      )
+      result = decision
+        ? { done: true, message: decision }
+        : await chat(false, undefined, 'decision')
       recovered = true
     }
     /** 잘린 응답의 도구를 실행하지 않고 축약한 실행 기록으로 추론 한 번 복구 */
@@ -178,7 +372,11 @@ export const aiPropose = async (
       throw new Error(
         'AI 응답이 출력 한도에 도달했습니다. 완료된 작업은 유지되며 다음 메시지에서 이어갈 수 있습니다.',
       )
-    if (!result.done || !result.message)
+    if (
+      !result?.done ||
+      !result.message ||
+      (result.message.content !== undefined && typeof result.message.content !== 'string')
+    )
       throw new Error('AI 서버가 완료된 응답을 반환하지 않았습니다. 다시 요청해 주세요.')
     const calls = result.message.tool_calls ?? []
     if (
@@ -186,6 +384,8 @@ export const aiPropose = async (
       calls.length > 8 ||
       calls.some(
         (call) =>
+          !supportsTools ||
+          !call?.function ||
           !activeTools.some((tool) => tool.function.name === call.function?.name) ||
           !call.function.arguments ||
           typeof call.function.arguments !== 'object' ||
@@ -198,11 +398,7 @@ export const aiPropose = async (
     /** 같은 응답에 반복된 읽기 전용 조회만 제거하여 중복 실행 방지 */
     const readQueries = new Set()
     const uniqueCalls = calls.filter((call) => {
-      if (
-        !['get_map_context', 'get_app_commands', 'inspect_map', 'audit_port_references'].includes(
-          call.function.name,
-        )
-      ) {
+      if (!referenceTools.has(call.function.name) && call.function.name !== 'inspect_map') {
         readQueries.clear()
         return true
       }
@@ -216,10 +412,10 @@ export const aiPropose = async (
       readQueries.add(key)
       return true
     })
-    return {
-      role: 'assistant',
-      content: String(result.message.content ?? ''),
-      tool_calls: uniqueCalls.map((call) => ({
+    const checked = checkMeasurements(
+      payload.context,
+      messages,
+      uniqueCalls.map((call) => ({
         type: 'function',
         function: available.bindings.has(call.function.name)
           ? {
@@ -231,16 +427,34 @@ export const aiPropose = async (
             }
           : ['execute_app_command', 'get_app_commands'].includes(call.function.name) &&
               typeof call.function.arguments.id === 'string' &&
-              available.bindings.has(call.function.arguments.id)
+              available.commandIds.has(call.function.arguments.id)
             ? {
                 name: call.function.name,
                 arguments: {
                   ...call.function.arguments,
-                  id: available.bindings.get(call.function.arguments.id),
+                  id: available.commandIds.get(call.function.arguments.id),
                 },
               }
             : { name: call.function.name, arguments: call.function.arguments },
       })),
+    )
+    if (alreadyAnswered(messages, checked))
+      return {
+        role: 'assistant',
+        content:
+          '이미 답변한 질문이 반복되어 작업을 멈췄습니다. 입력한 내용을 확인한 후 추가 지시를 보내 주세요.',
+        tool_calls: [],
+      }
+
+    return {
+      role: 'assistant',
+      ...(plan?.target === 'answer' || plan?.target === 'scene' || plan?.target === 'map'
+        ? { target: plan.target, reuseImage: plan.reuseImage }
+        : {}),
+      content: printedTool()
+        ? '도구 예시만 반환되어 실행된 작업이 없습니다.\n' + result.message.content
+        : String(result.message.content ?? ''),
+      tool_calls: checked,
     }
   })
 }

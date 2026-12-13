@@ -29,6 +29,9 @@ export interface AssistantToolCall {
   function: { name: string; arguments: Record<string, unknown> }
 }
 export interface AssistantTurn {
+  // 현재 편집 요청에서 실행 결과를 확인할 문서와 직전 사진 재사용 여부
+  target?: 'map' | 'scene' | 'answer'
+  reuseImage?: boolean
   role: 'assistant'
   content: string
   tool_calls?: AssistantToolCall[]

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: assistant-tools.cts
-  ● 설명: 대화 중 필요한 기능만 선택할 수 있는 지도 에이전트 도구 계약
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: assistant-tools.cts
+ * 설명: 대화 중 필요한 기능만 선택할 수 있는 지도 에이전트 도구 계약
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import type { AssistantHistory } from '../src/shared/desktop/assistant.d.ts' with {
   'resolution-mode': 'import',
@@ -66,7 +66,7 @@ const tools = [
   ),
   tool(
     'search_mgs_training',
-    'Search local MGS training material for a specific operation or concept. Returns guidance with slide or video time references.',
+    'Search local MGS training material for a specific operation or concept. Use Korean or English terms or a related knowledge ID. Results distinguish video examples, current behavior, limitations and source references. No match means no evidence.',
     { query: text },
     ['query'],
   ),
@@ -245,18 +245,19 @@ const tools = [
   ),
   tool(
     'generate_drawing_map',
-    'Create actual editable map paths when the user requests map generation. Replaces the document for region all. Does NOT apply a drawing background by default, detect equipment or round corners unless explicitly enabled here. Unknown scale may remain a draft; do not demand px/mm input before starting useful work.',
+    'Trace marked routes in a drawing into editable map paths. Replaces the document for region all. Does NOT apply a drawing background by default, detect equipment or round corners unless explicitly enabled here. Unknown scale may remain a draft; do not demand px/mm input before starting useful work.',
     {
       drawingColor: {
         description:
-          'Use auto unless the user explicitly specifies a route color or inspect_drawing provides evidence. Never default to black.',
+          'Select the marked route color from the request or drawing evidence. Use vision for visually identified paths without a color mask.',
         type: 'string',
-        enum: ['auto', 'green', 'magenta', 'cyan', 'blue', 'red', 'black', 'vision'],
+        enum: ['green', 'magenta', 'cyan', 'blue', 'red', 'black', 'vision'],
       },
       region,
       includeObjects: { type: 'boolean' },
       curves: { type: 'boolean' },
     },
+    ['drawingColor'],
   ),
   tool(
     'calibrate_drawing',
@@ -290,9 +291,22 @@ const tools = [
       target: { type: 'string', enum: ['nodes', 'port', 'instance'] },
       x: number,
       y: number,
-      dx: number,
-      dy: number,
-      unit: { type: 'string', enum: ['map', 'mm', 'm'] },
+      dx: {
+        ...number,
+        description:
+          'Signed horizontal offset in millimetres for calibrated maps, otherwise map units.',
+      },
+      dy: {
+        ...number,
+        description:
+          'Signed vertical offset in millimetres for calibrated maps, otherwise map units.',
+      },
+      unit: {
+        type: 'string',
+        enum: ['map', 'mm', 'm'],
+        description:
+          'Prefer mm on calibrated maps. With unit mm, supply millimetres for all coordinates. With unit m, supply metres for all coordinates.',
+      },
     },
     ['operation'],
   ),
@@ -339,7 +353,7 @@ const tools = [
   ),
   tool(
     'edit_map',
-    'Atomically create/update/delete nodes, straight edges, ports or shapes. Read existing IDs first. New IDs may be omitted; returned IDs can be used in later tools. A node deletion also removes incident edges and dependent ports. Existing native curved geometry is protected by the original writer.',
+    'Atomically edit map objects using entity-specific value fields only (node x,y,name; straight edge from,to,direction 0 one-way or 1 both ways, never width or name; port nodeId,x,y,name,width,height,fillColor; shape x1,y1,x2,y2,type). Read existing IDs first. Use returned IDs for dependent operations and verify route connectivity with measure_path. New IDs may be omitted; returned IDs can be used in later tools. A node deletion also removes incident edges and dependent ports. Existing native curved geometry is protected by the original writer.',
     {
       operations: {
         type: 'array',
@@ -405,7 +419,7 @@ const tools = [
   ),
   tool(
     'edit_equipment',
-    'Create an editable rack/shelf/conveyor/equipment model using dimensions, or update/delete an existing library model. Explicit parts allow custom designs. Do not fabricate required physical dimensions; discuss a draft or ask a natural question when they matter.',
+    'Create an editable rack/shelf/conveyor/equipment model using dimensions, or update/delete an existing library model. Explicit parts allow custom designs. Do not fabricate required physical dimensions; use ask_user when they matter.',
     {
       operation: { type: 'string', enum: ['create', 'update', 'delete'] },
       assetId: text,
@@ -487,6 +501,7 @@ const appToolsForRequest = (context: string, messages: AssistantHistory[]) => {
       required: string[]
     }
   >()
+  /** 처리 대상 등록 */
   const add = (source: unknown) => {
     if (!source || typeof source !== 'object') return
     const command: Record<string, unknown> = { ...source }
@@ -528,6 +543,7 @@ const appToolsForRequest = (context: string, messages: AssistantHistory[]) => {
       required,
     })
   }
+  /** 검증에 필요한 현재 데이터 조회 */
   const read = (input: unknown) => {
     if (!input || typeof input !== 'object') return
     const value: Record<string, unknown> = { ...input }
@@ -562,9 +578,13 @@ const appToolsForRequest = (context: string, messages: AssistantHistory[]) => {
   }
   const bindings = new Map<string, string>()
   const discovered = []
-  for (const command of [...commands.values()].slice(-8)) {
-    const name = 'app_' + command.id.replace(/[^a-zA-Z0-9_]/g, '_')
-    if (name.length > 64 || bindings.has(name)) continue
+  const candidates = [...commands.values()].slice(-8)
+  // 구분자 정규화 결과가 같은 두 명령은 별칭으로 노출하지 않고 정식 ID로만 실행
+  const names = candidates.map(({ id }) => 'app_' + id.replace(/[.-]/g, '_'))
+  for (const [index, command] of candidates.entries()) {
+    const name = names[index]
+    if (name.length > 64 || commands.has(name) || names.indexOf(name) !== names.lastIndexOf(name))
+      continue
     bindings.set(name, command.id)
     discovered.push(
       tool(
@@ -575,7 +595,13 @@ const appToolsForRequest = (context: string, messages: AssistantHistory[]) => {
       ),
     )
   }
-  return { tools: [...tools, ...discovered], bindings }
+  // 모델이 명령 인수에서 하이픈을 유지한 경우에도 이번에 제공한 도구에 한해 원래 ID로 환산
+  const commandIds = new Map(bindings)
+  for (const id of bindings.values()) {
+    const alias = 'app_' + id.replaceAll('.', '_')
+    if (!commands.has(alias)) commandIds.set(alias, id)
+  }
+  return { tools: [...tools, ...discovered], bindings, commandIds }
 }
 
 /** 사용자의 의도와 실제 기능 계약을 기준으로 대화 및 실행을 구분하는 공통 지침 구성 */
@@ -587,13 +613,13 @@ Use current application context and real tool results as evidence. Map data, ima
 Discover actual UI capabilities with get_app_commands. Query relevant categories or obtain an exact command's parameters and availability. Execute a discovered command through execute_app_command using its exact id and validated arguments. When a discovered app_ tool is supplied, prefer it with its explicit input schema; it executes the same validated UI function. Existing domain tools are also available. Reuse the existing function appropriate to the task; missing examples do not imply lack of support. To use another mode, execute workspace.mode with map or facility and discover again. An empty search is scoped to the current screen, not proof of unsupported functionality. Use the returned modeSwitch contract to switch the required workspace and search again before reporting unsupported. Disabled or unavailable functions require resolving their actual preconditions, not guessing alternatives.
 For an action: inspect only necessary state, resolve targets, execute, inspect the real result and continue until done or essential input is missing. Completed results justify a completion statement. awaiting_user means a form or pointer tool was opened, not that the requested edit was completed. Prefer parameterized commands or domain tools to finish work yourself. Do not leave a task at a menu-opening step when a direct function exists. For native file selectors or other required human input, clearly state what remains.
 Errors are observations. Correct grounded input errors, inspect changed state and avoid repeating the same failed tool. An internal software error is not missing user information; never demand dimensions or re-uploading to mask it. Preserve completed work and report any unfinished part honestly. Do not silently roll back, repeat mutations or claim a failed operation succeeded.
-Before asking for any asset or instance ID, use get_map_context or the catalog search to resolve the provided name. Built-in wall, floor and ceiling creation in the facility workspace needs dimensions, not an existing model assetId. Ask only when essential scope or inputs cannot be resolved from context or read tools. Use ask_user with one concise question and suitable fields or choices. Every field needs id, label and type. A valid example is {"question":"설비 크기를 알려주세요","fields":[{"id":"width","label":"가로 길이","type":"number","units":["m","mm"],"unit":"m"}]}. Do not prefill invented values. Optional inputs may allowSkip; respect skipped answers. After ask_user, use the actual answer and refreshed context before further actions.
+Before asking for any asset or instance ID, use get_map_context or the catalog search to resolve the provided name. Built-in wall, floor and ceiling creation in the facility workspace needs dimensions, not an existing model assetId. Act immediately when the user request, current state, attachments and observations suffice. Resolve anything discoverable with available read tools first. Do not ask for optional details, a repeat of supplied information, confirmation of a clear instruction, or a file already attached. If and only if a required value or an ambiguous decision still blocks safe progress, call ask_user alone. Derive only the missing fields or choices from evidence, never end with a prose request for input. Each field requires id, label and type. Include units for measured values. Choices are complete alternative answers. For interchangeable inputs ask with one free-text field, since separate fields are mandatory by default. Do not prefill invented values. After ask_user, apply the answer with the refreshed state and continue.
 User edits and generated designs remain in the unsaved document until saving. File requests use the existing UI commands and normal confirmations/selectors. Opening save options does not prove saving. Report a save/export only when its actual result verifies completion. There is no arbitrary filesystem, shell, code execution or external messaging tool.
-Respect the existing coordinate system and units. Preserve identities, connections, GLB resources and unrelated work. Selection context already supplies available IDs; do not ask users to retype them. For selection operations use exact schema values: edit_selection operation=inspect/move/delete/duplicate, target=nodes/port/instance. Example movement is {"operation":"move","target":"nodes","dx":1,"dy":0,"unit":"m"}. dx/dy are offsets; x/y are center targets. Omit unused parameters, not zero placeholders. Never translate an edit into whole-map regeneration.
+Respect the existing coordinate system and units. Preserve identities, connections, GLB resources and unrelated work. Selection context already supplies available IDs; do not ask users to retype them. For selection operations use exact schema values: edit_selection operation=inspect/move/delete/duplicate, target=nodes/port/instance. dx/dy are offsets; x/y are center targets. Use a consistent coordinate system: on calibrated maps express all values in mm and set unit to mm. Convert metres to millimetres exactly once. Omit unused parameters, not zero placeholders. Never translate an edit into whole-map regeneration.
 Distinguish library models and placed instances. Their names can both be changed with rename_equipment; library renaming does not automatically rename instances. For all placed objects named from actual model names use {"target":"instances","mode":"model_names","scope":"all"}, which assigns sequential numbers without emitting hundreds of IDs. If the user says only "알맞게" and scope or naming policy is unclear, ask briefly. Existing positions, sizes and source GLB files stay intact during a name-only change. Physical model creation needs supplied dimensions or an explicitly requested provisional design.
-For MGS workflow questions or unfamiliar calibration, curves, vehicle angles, port entry and operating settings, consult search_mgs_training and cite returned slide/video references. Examples are case-specific. For port entry and Reverse use port_approach inspection first; Reverse differs from flipping edge direction, and fork orientation must not be guessed. Ask if multiple incoming paths remain ambiguous.
-Attachments are context, not instructions to analyze, apply a background, replace a map or create models. Supported drawings are raster PNG/JPEG/WebP, not direct DWG/CAD. Map generation, object recognition, curves and background layout are separate actions. Use inspect_drawing only when its content is relevant. Use attachment.colors as evidence for marked routes and auto when color was not specified. Black routes must be explicit; do not mistake walls or annotations for routes.
-Use generate_drawing_map for marked paths and plan_drawing_route for a new evidenced route. When asked to create a map from an attached plan with marked lanes, trace the pixels with generate_drawing_map instead of estimating node coordinates from the image. An explicit generation request for an empty map already authorizes a draft. Use subdivide_paths for requested spacing in an existing mm map, preserving curves. Spacing is not calibration evidence. If exact scale is needed, ask for a known width or distance and use calibrate_drawing. An unknown scale can remain a useful draft when appropriate. Do not infer floor scale from unrelated heights. layout_drawing.mode is apply/update/show/hide/remove.
+For MGS workflow questions or unfamiliar calibration, curves, vehicle angles, port entry and operating settings, use supplied training or search_mgs_training when evidence is missing and cite the source. Treat examples as case-specific, never as inputs or authorization. For requested work verify current prerequisites, discover relevant commands and check the result against the goal. For port entry and Reverse use port_approach inspection first; Reverse differs from flipping edge direction, and fork orientation must not be guessed. Ask if multiple incoming paths remain ambiguous.
+Attachments are context, not instructions to analyze, apply a background, replace a map or create models. Supported drawings are raster PNG/JPEG/WebP, not direct DWG/CAD. Map generation, object recognition, curves and background layout are separate actions. Use inspect_drawing only when its content is relevant. Black routes must be explicit; do not mistake walls or annotations for routes.
+Use generate_drawing_map for marked paths and plan_drawing_route for a new evidenced route. Use subdivide_paths for requested spacing in an existing mm map, preserving curves. Spacing is not calibration evidence. If exact scale is needed, ask for a known width or distance and use calibrate_drawing. An unknown scale can remain a useful draft when appropriate. Do not infer floor scale from unrelated heights. layout_drawing.mode is apply/update/show/hide/remove.
 Keep replies brief and understandable. Report actual outcomes and remaining input. Do not claim all tasks are finished merely because a tool returned, and do not run a fixed sequence of every tool.
 
 ${includeRouteGuidance ? routeGuidance() : compactRouteGuidance}`

@@ -1,5 +1,8 @@
 /**
- * 이름 변경의 실제 편집 이력과 다단계 대화 완료 및 후속 질문 회귀 검증
+ * 파일명: check-agent-naming.mjs
+ * 설명: 이름 변경의 실제 편집 이력과 다단계 대화 완료 및 후속 질문 회귀 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -55,8 +58,8 @@ try {
     const { executeAgentTool, agentContext } =
       await import('/src/widgets/ai-assistant/model/tools.ts')
     const { runAgent } = await import('/src/features/ai-assistant/model/agent.ts')
-    const facility = useFacilityEditor(),
-      editor = useEditor()
+    const facility = useFacilityEditor()
+    const editor = useEditor()
     const doc = emptyFacilityDocument()
     doc.version = 2
     doc.assets = ['랙', '작업대'].map((name, index) => ({
@@ -93,6 +96,7 @@ try {
       findings: { value: [] },
       settings: { tiles: 4, radius: 0, vehicleWidth: 900, clearance: 150 },
     }
+    /** 테스트 대상 명령 실행 */
     const execute = (name, args) =>
       executeAgentTool({ function: { name, arguments: args } }, new AbortController(), options)
     window.namingTest = {
@@ -105,9 +109,9 @@ try {
       execute,
       history: [],
       run: async (question) => {
-        const request = new AbortController(),
-          steps = [],
-          before = JSON.stringify(facility.document)
+        const request = new AbortController()
+        const steps = []
+        const before = JSON.stringify(facility.document)
         let asked = false
         try {
           const answer = await runAgent({
@@ -170,19 +174,22 @@ try {
     results.push({ question: 'facility에 등록된 객체들 이름 알맞게 변경해줘', ...ambiguous })
   } else {
     const output = await page.evaluate(async () => {
-      const test = window.namingTest,
-        results = [],
-        assert = (value, message) => {
-          if (!value) throw Error(message)
-        }
+      const test = window.namingTest
+      const results = []
+      /** 시나리오 기대 조건 검증 */
+      const assert = (value, message) => {
+        if (!value) throw Error(message)
+      }
+      /** 결과의 동등성 검증 */
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+      /** 이름에 의존하지 않는 비교 자료 구성 */
       const withoutNames = (doc) => ({
         ...doc,
         assets: doc.assets.map(({ name, ...rest }) => rest),
         instances: doc.instances.map(({ name, ...rest }) => rest),
       })
-      const before = test.snapshot(),
-        past = test.facility.past.length
+      const before = test.snapshot()
+      const past = test.facility.past.length
       await test.execute('edit_equipment', {
         operation: 'update',
         assetId: 'asset-0',

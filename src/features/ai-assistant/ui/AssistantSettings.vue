@@ -5,6 +5,7 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import {
   mdiBlenderSoftware,
@@ -82,7 +83,7 @@ const canApply = computed(() => {
   if (props.loading || serverBusy.value) return false
 
   if (activeSection.value === 'models') {
-    return !props.modelError && props.models.some(({ name }) => name === draftModel.value)
+    return props.models.some(({ name }) => name === draftModel.value)
   }
 
   if (activeSection.value === 'ollama') {
@@ -145,10 +146,9 @@ const updateServer = async (action: 'load' | 'test' | 'apply') => {
     }
   } catch (cause) {
     // Electron IPC 오류의 내부 접두사 제거 및 사용자 안내
-    const message = cause instanceof Error ? cause.message : String(cause)
 
     serverNotice.value = {
-      text: message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''),
+      text: userMessage(cause, '서버에 연결할 수 없습니다. 서버 주소와 연결 상태를 확인해 주세요.'),
       error: true,
     }
   } finally {
@@ -219,7 +219,7 @@ onMounted(() => {
         <!-- 좌측 설정 메뉴 -->
         <v-col
           cols="3"
-          class="border-e pe-2"
+          class="border-e pe-3"
         >
           <v-list
             tag="nav"
@@ -232,6 +232,7 @@ onMounted(() => {
             <v-list-item
               v-for="section in sections"
               :key="section.id"
+              slim
               :active="activeSection === section.id"
               :disabled="serverBusy"
               :aria-pressed="activeSection === section.id"
@@ -285,6 +286,7 @@ onMounted(() => {
                   >
                     <v-col cols="12">
                       <FormField
+                        layout="auto"
                         label="서버 주소"
                         :label-width="88"
                         :input-id="addressInputId"

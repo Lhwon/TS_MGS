@@ -1,8 +1,8 @@
 /**
-  ● 파일명: transport.ts
-  ● 설명: 데스크톱과 웹 개발 환경의 AI 요청 및 취소를 통합하는 통신
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: transport.ts
+ * 설명: 데스크톱과 웹 개발 환경의 AI 요청 및 취소를 통합하는 통신
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import type { AssistantStatus } from '@/shared/desktop/assistant.d.ts'
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
@@ -15,12 +15,46 @@ export type { AssistantModel, AssistantStatus } from '@/shared/desktop/assistant
  * @param options 요청 본문과 취소 신호
  * @returns 응답 JSON 데이터
  */
-const webRequest = async (path: string, options?: RequestInit): Promise<unknown> => {
+const webRequest = async (
+  path: string,
+  options?: RequestInit,
+  onText?: (text: string) => void,
+): Promise<unknown> => {
   const response = await fetch(`/api/assistant/${path}`, {
     ...options,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(onText ? { Accept: 'application/x-ndjson' } : {}),
+    },
   })
 
+  if (onText && response.headers.get('content-type')?.includes('ndjson')) {
+    if (!response.body) throw Error('응답을 읽을 수 없습니다.')
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        size += value?.length ?? 0
+        if (size > 1500000) throw Error('AI 응답 범위를 초과했습니다.')
+        const lines = (buffer + (value ?? '')).split('\n')
+        buffer = done ? '' : (lines.pop() ?? '')
+        for (const line of lines) {
+          if (!line.trim()) continue
+          const event = JSON.parse(line)
+          if (typeof event?.error === 'string') throw Error(event.error)
+          if (event?.result) return event.result
+          if (typeof event?.text !== 'string') throw Error('잘못된 스트리밍 응답입니다.')
+          onText(event.text)
+        }
+        if (done) throw Error('AI 응답이 중단되었습니다.')
+      }
+    } finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+  }
   if (!response.headers.get('content-type')?.includes('application/json'))
     throw new Error('AI 기능을 사용하려면 데스크톱 앱을 다시 실행해 주세요.')
 
@@ -33,12 +67,60 @@ const webRequest = async (path: string, options?: RequestInit): Promise<unknown>
 
 /** AI 서버와 모델의 사용 가능 상태 확인 */
 export const checkAssistant = async () => {
-  if (window.desktop) {
-    if (!window.desktop.aiStatus) throw new Error('AI 기능을 사용하려면 앱을 다시 실행해 주세요.')
-    return await window.desktop.aiStatus()
-  } else {
-    return (await webRequest('status')) as AssistantStatus
-  }
+  if (window.desktop && !window.desktop.aiStatus)
+    throw new Error('AI 기능을 사용하려면 앱을 다시 실행해 주세요.')
+  const status = window.desktop?.aiStatus
+    ? await window.desktop.aiStatus()
+    : await webRequest('status')
+  if (
+    !status ||
+    typeof status !== 'object' ||
+    !('ready' in status) ||
+    typeof status.ready !== 'boolean' ||
+    !('models' in status) ||
+    !Array.isArray(status.models)
+  )
+    throw new Error('AI 연결 상태와 설치 모델 목록을 확인할 수 없습니다.')
+
+  const defaultModel = 'defaultModel' in status ? status.defaultModel : ''
+  const glbAvailable = 'glbAvailable' in status ? status.glbAvailable : undefined
+  if (
+    typeof defaultModel !== 'string' ||
+    (glbAvailable !== undefined && typeof glbAvailable !== 'boolean')
+  )
+    throw Error('AI 서버의 기본 모델 또는 생성 지원 정보가 올바르지 않습니다.')
+
+  // 모델명만 제공하는 구형 서버의 선택 정보 보완
+  const models = status.models.map((item: unknown) => {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !('name' in item) ||
+      typeof item.name !== 'string' ||
+      !item.name.trim()
+    )
+      throw new Error('설치된 AI 모델 이름을 확인할 수 없습니다.')
+    return {
+      name: item.name,
+      size:
+        'size' in item &&
+        typeof item.size === 'number' &&
+        Number.isFinite(item.size) &&
+        item.size >= 0
+          ? item.size
+          : 0,
+      parameterSize:
+        'parameterSize' in item && typeof item.parameterSize === 'string' ? item.parameterSize : '',
+      quantization:
+        'quantization' in item && typeof item.quantization === 'string' ? item.quantization : '',
+    }
+  })
+  return {
+    ready: status.ready,
+    defaultModel,
+    glbAvailable,
+    models,
+  } satisfies AssistantStatus
 }
 
 /**
@@ -55,6 +137,7 @@ export const requestProposal = async (
   history: AssistantHistory[],
   signal: AbortSignal,
   model?: string,
+  onText?: (text: string) => void,
 ): Promise<unknown> => {
   if (signal.aborted) throw new Error('AI 요청을 취소했습니다.')
 
@@ -64,10 +147,16 @@ export const requestProposal = async (
   )
 
   if (!window.desktop)
-    return webRequest('propose', { method: 'POST', body: JSON.stringify(payload), signal })
+    return webRequest('propose', { method: 'POST', body: JSON.stringify(payload), signal }, onText)
 
   if (!window.desktop.aiPropose) throw new Error('AI 기능을 사용하려면 앱을 다시 실행해 주세요.')
 
+  const unsubscribe = onText
+    ? window.desktop.onAiText?.((event) => {
+        if (event.id === payload.id && !signal.aborted) onText(event.text)
+      })
+    : undefined
+  /** 진행 중인 요청 취소 */
   const cancel = () => window.desktop?.cancelAi?.(payload.id)
 
   signal.addEventListener('abort', cancel, { once: true })
@@ -79,6 +168,7 @@ export const requestProposal = async (
     const message = cause instanceof Error ? cause.message : String(cause)
     throw new Error(message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''))
   } finally {
+    unsubscribe?.()
     signal.removeEventListener('abort', cancel)
   }
 }
@@ -93,8 +183,9 @@ export const analyzeDrawing = async (
   image: string,
   signal: AbortSignal,
   task: 'overview' | 'objects' = 'overview',
+  model?: string,
 ): Promise<DrawingVision> => {
-  const payload = { id: crypto.randomUUID(), image, task }
+  const payload = { id: crypto.randomUUID(), image, task, model }
   if (!window.desktop)
     return (await webRequest('drawing', {
       method: 'POST',
@@ -104,6 +195,7 @@ export const analyzeDrawing = async (
   if (!window.desktop.aiAnalyzeDrawing)
     throw new Error('도면 분석을 사용하려면 앱을 다시 실행하세요.')
   if (signal.aborted) throw new Error('도면 분석을 취소했습니다.')
+  /** 진행 중인 요청 취소 */
   const cancel = () => window.desktop?.cancelAi?.(payload.id)
   signal.addEventListener('abort', cancel, { once: true })
   try {

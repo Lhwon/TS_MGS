@@ -1,8 +1,8 @@
 <!--
-  ● 파일명: AssistantModelPicker.vue
-  ● 설명: 설치된 Ollama 대화 모델을 검색하고 선택하는 설정 콘텐츠
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+  파일명: AssistantModelPicker.vue
+  설명: 설치된 Ollama 대화 모델을 검색하고 선택하는 설정 콘텐츠
+  작성자: 이희원
+  작성일자: 2026-11-17
 -->
 <script setup lang="ts">
 import { computed, ref } from 'vue'
@@ -145,6 +145,7 @@ const modelDetails = (model: AssistantModel): string =>
       <v-list-item
         v-for="model in filtered"
         :key="model.name"
+        slim
         tag="button"
         type="button"
         class="w-100 flex-shrink-0 text-left px-3 py-2"
@@ -153,7 +154,6 @@ const modelDetails = (model: AssistantModel): string =>
         color="primary"
         rounded="lg"
         lines="two"
-        border
         :data-model="model.name"
         :aria-pressed="draftModel === model.name"
         @click="draftModel = model.name"
@@ -161,7 +161,7 @@ const modelDetails = (model: AssistantModel): string =>
         <template #prepend>
           <v-icon
             :icon="[mdiCubeOutline]"
-            size="22"
+            size="20"
           />
         </template>
 

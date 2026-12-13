@@ -1,8 +1,8 @@
 /**
-  ● 파일명: proposal.ts
-  ● 설명: 지도 점검과 제한된 AI 문맥 및 구조화된 편집 제안 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: proposal.ts
+ * 설명: 지도 점검과 제한된 AI 문맥 및 구조화된 편집 제안 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import type { FacilityDocument } from '@bem/map3d'
@@ -32,7 +32,7 @@ export interface AssistantProposal {
   dy: number
   rotation: number
   assetId: string
-  drawingColor?: 'auto' | 'green' | 'magenta' | 'cyan' | 'blue' | 'red' | 'black' | 'vision'
+  drawingColor?: 'green' | 'magenta' | 'cyan' | 'blue' | 'red' | 'black' | 'vision'
   scaleMmPerPixel?: number
   referenceDistanceMm?: number
   region?: 'all' | 'left' | 'right' | 'top' | 'bottom' | 'selection'
@@ -225,8 +225,8 @@ export const validateProposal = (
 
   if (
     plan.action === 'generate_drawing_map' &&
-    (!['auto', 'green', 'magenta', 'cyan', 'blue', 'red', 'black', 'vision'].includes(
-      plan.drawingColor ?? 'auto',
+    (!['green', 'magenta', 'cyan', 'blue', 'red', 'black', 'vision'].includes(
+      plan.drawingColor ?? '',
     ) ||
       !Number.isFinite(plan.scaleMmPerPixel ?? 0) ||
       (plan.scaleMmPerPixel ?? 0) < 0)
@@ -255,7 +255,7 @@ export const validateProposal = (
   ] as const)
     if (
       plan[key] !== undefined &&
-      (!Number.isFinite(plan[key]) || plan[key]! < 0 || plan[key]! > 1000000)
+      (!Number.isFinite(plan[key]) || plan[key] < 0 || plan[key] > 1000000)
     )
       throw new Error('설비와 차량 및 곡선 치수를 확인하세요.')
   if (

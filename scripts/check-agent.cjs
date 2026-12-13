@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-agent.cjs
-  ● 설명: 외부 추론 없이 대화와 도구 호출 및 관찰 응답 계약을 확인하는 점검
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: check-agent.cjs
+ * 설명: 외부 추론 없이 대화와 도구 호출 및 관찰 응답 계약을 확인하는 점검
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 const assert = require('node:assert/strict')
 const { aiPropose, aiStatus } = require('../dist-electron/ai-service.cjs')
@@ -36,7 +36,14 @@ const check = async () => {
   }
   try {
     assert.equal(new Set(tools.map((tool) => tool.function.name)).size, tools.length)
-    assert.ok(tools.some((tool) => tool.function.name === 'subdivide_paths' && tool.function.parameters.required.includes('spacingMm')))
+    assert.ok(
+      tools.some(
+        (tool) =>
+          tool.function.name === 'subdivide_paths' &&
+          tool.function.parameters.required.includes('spacingMm'),
+      ),
+    )
+    /** 대화 시나리오 실행 */
     const ask = (history = []) =>
       aiPropose({ id: crypto.randomUUID(), prompt: '배경만 적용해줘', context: '{}', history })
     const status = await aiStatus()

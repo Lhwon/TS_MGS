@@ -8,6 +8,7 @@ import type {
   AssistantStatus,
   AssistantToolCall,
 } from '../../src/shared/desktop/assistant.d.ts' with { 'resolution-mode': 'import' }
+import { readChatStream } from './chatStream.cjs'
 import { hasCode } from '../file-error.cjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -73,6 +74,7 @@ export type RequestOptions = {
   body?: string
   signal?: AbortSignal
   timeout?: number
+  onText?: (text: string) => void
   address?: string
 }
 export type OllamaFailure = Error & {
@@ -127,7 +129,7 @@ const setAiAddress = (address: string) => {
  */
 const requestJson = async <K extends keyof Responses>(
   pathname: K,
-  { signal, timeout = 120000, address = serverAddress, ...options }: RequestOptions = {},
+  { signal, onText, timeout = 120000, address = serverAddress, ...options }: RequestOptions = {},
 ): Promise<Responses[K]> => {
   const signals = [AbortSignal.timeout(timeout)]
   if (signal) signals.push(signal)
@@ -156,11 +158,18 @@ const requestJson = async <K extends keyof Responses>(
       failure.contextOverflow = readContextOverflow(response.status, detail)
       throw failure
     }
+    if (
+      pathname === '/api/chat' &&
+      onText &&
+      response.headers.get('content-type')?.includes('ndjson')
+    ) {
+      return (await readChatStream(response, onText)) as Responses[K]
+    }
     return await response.json()
   } catch (error) {
     if (signal?.aborted) throw new Error('AI 요청을 취소했습니다.')
     if (!(error instanceof Error)) throw error
-    if (error.name === 'TimeoutError')
+    if (signals[0]?.aborted || error.name === 'TimeoutError')
       throw new Error('AI 응답 시간이 초과되었습니다. 다시 시도해 주세요.')
     if (error.message === 'fetch failed')
       throw new Error('AI 서비스에 연결할 수 없습니다. 연결 상태를 확인해 주세요.')

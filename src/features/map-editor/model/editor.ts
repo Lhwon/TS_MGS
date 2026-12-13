@@ -46,7 +46,7 @@ export const useEditor = defineStore('editor', () => {
     selection,
     transaction.applyDocumentChange,
   )
-  const batch = useBatchCommands(project.state, transaction)
+  const batch = useBatchCommands(project.state, transaction, workspace.drawingOptions)
 
   /** 경로 계획 시작 시 선택과 충돌하는 도구를 해제하고 임시 경로 초기화 */
   const openPathPlan = () => {

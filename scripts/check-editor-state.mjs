@@ -214,6 +214,29 @@ try {
     editor.redo()
     assert.deepEqual(editor.selectedNodeIds, [1, 3])
   })
+  await check('선택한 빈 번호 범위만 정리하고 다른 공백과 참조 보존', () => {
+    const map = JSON.parse(fixture(3))
+    map.nodes[1].id = 4
+    map.nodes[2].id = 9
+    map.edges[0].to = 4
+    map.edges[1].from = 4
+    map.edges[1].to = 9
+    editor.load(JSON.stringify(map), 'gap.json')
+    editor.selectedId = 9
+    editor.renumberNodeIds({ start: 6, end: 7 })
+    assert.deepEqual(
+      editor.document.nodes.map((node) => node.id),
+      [1, 4, 7],
+    )
+    assert.equal(editor.selectedId, 7)
+    assert.equal(editor.document.edges[1].to, 7)
+    assert.throws(() => editor.renumberNodeIds({ start: 2, end: 5 }))
+    assert.throws(() => editor.renumberNodeIds({ start: 8, end: 9 }))
+    editor.undo()
+    assert.equal(editor.selectedId, 9)
+    editor.redo()
+    assert.equal(editor.selectedId, 7)
+  })
   await check('동일 이름의 다른 초안으로 전환', () => {
     const context = editor.captureMapContext()
     const draft = { ...editor.document, name: 'same' }

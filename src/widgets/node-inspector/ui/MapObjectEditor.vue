@@ -12,7 +12,7 @@ import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
-import { createMapShape } from '@/entities/map/model/editing.ts'
+import { createMapShape, createPortGroup, syncPortGroup } from '@/entities/map/model/editing.ts'
 import {
   PORT_SETTINGS,
   PORT_TAIL_FLAGS,
@@ -379,16 +379,7 @@ const apply = () => {
         applyFields(target)
         if (category.value === 'portGroups') {
           const group = target as MapPortGroup
-          const node = map.nodes.find((item) => item.id === group.nodeId)
-          if (!node) throw new Error('포트 그룹의 기준 노드를 확인하세요.')
-          if (changes.offsetX !== undefined && changes.x === undefined)
-            group.x = node.x + Number(changes.offsetX)
-          if (changes.offsetY !== undefined && changes.y === undefined)
-            group.y = node.y + Number(changes.offsetY)
-          group.nodeX = node.x
-          group.nodeY = node.y
-          group.offsetX = group.x - node.x
-          group.offsetY = group.y - node.y
+          syncPortGroup(map, group, changes)
         }
       })
     }
@@ -416,26 +407,7 @@ const add = () => {
     if (category.value === 'ports') {
       selected.value = editor.addPort(node.id, node.x, node.y + 1000, true)
     } else if (category.value === 'portGroups') {
-      let suffix = 1
-      while (editor.document.portGroups?.some((group) => group.id === String(suffix))) suffix++
-      const grouped = new Set(editor.document.portGroups?.flatMap((group) => group.portIds) ?? [])
-      const group: MapPortGroup = {
-        id: String(suffix),
-        nodeId: node.id,
-        nodeX: node.x,
-        nodeY: node.y,
-        offsetX: 0,
-        offsetY: 0,
-        x: node.x,
-        y: node.y,
-        width: 1000,
-        height: 1000,
-        strokeColor: 8421504,
-        fillColor: 16777215,
-        portIds: editor.document.ports
-          .filter((port) => port.nodeId === node.id && !grouped.has(port.id))
-          .map((port) => port.id),
-      }
+      const group = createPortGroup(editor.document, node.id)
       editor.commit((map) => {
         map.portGroups ??= []
         map.portGroups.push(group)

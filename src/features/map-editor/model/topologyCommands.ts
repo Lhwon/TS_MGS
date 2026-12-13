@@ -169,6 +169,28 @@ export const useTopologyCommands = (
   }
 
   /**
+   * 화면 작도와 좌표 미리보기에 동일한 보정 및 중복 규칙 적용
+   * @param x 가로 좌표
+   * @param y 세로 좌표
+   * @param connection 연결 기준 노드 또는 단독 작도 표시
+   * @returns 보정된 입력점과 곡선 계산 결과
+   * @throws 좌표나 연결 대상이 유효하지 않거나 중복 검사에 걸린 경우
+   */
+  const previewNode = (x: number, y: number, connection: number | null) => {
+    const map = document.value
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('노드 좌표를 확인하세요.')
+    if (connection !== null && !map.nodes.some((node) => node.id === connection))
+      throw new Error('연결할 노드가 없습니다.')
+    const point = snapPoint(x, y, connection)
+    if (
+      drawingOptions.checkOverlap &&
+      map.nodes.some((node) => node.x === point.x && node.y === point.y)
+    )
+      throw new Error('같은 좌표에 노드가 있습니다. 기존 노드 연결을 사용하세요.')
+    return { point, curve: calculateCurve(map, connection, point, curveOptions) }
+  }
+
+  /**
    * 사용하지 않는 식별자로 노드를 추가하고 선택적인 연결을 생성하는 지도 확장
    *
    * @param x 지도 또는 모델 기준 가로 좌표
@@ -177,15 +199,9 @@ export const useTopologyCommands = (
    */
   const addNode = (x: number, y: number, connection: number | null = null) => {
     requireEditable()
-    const snapped = snapPoint(x, y, connection)
-    x = snapped.x
-    y = snapped.y
-    if (
-      drawingOptions.checkOverlap &&
-      document.value.nodes.some((node) => node.x === x && node.y === y)
-    )
-      throw new Error('같은 좌표에 노드가 있습니다. 기존 노드 연결을 사용하세요.')
-    const curve = calculateCurve(document.value, connection, { x, y }, curveOptions)
+    const { point, curve } = previewNode(x, y, connection)
+    x = point.x
+    y = point.y
     if (curve && connection !== null) {
       let endpoint = connection
       const sourceMaxUid = getLegacyMaxNodeUid()
@@ -282,9 +298,14 @@ export const useTopologyCommands = (
     applyDocumentChange((map) => {
       const targetNode = map.nodes.find((node) => node.id === id)
       if (!targetNode) return
-      removeMapNode(map, targetNode, () => {
-        if (drawingOptions.autoConnectDelete) reconnectNeighbors(map, id)
-      })
+      removeMapNode(
+        map,
+        targetNode,
+        () => {
+          if (drawingOptions.autoConnectDelete) reconnectNeighbors(map, id)
+        },
+        drawingOptions.forceDeleteCurveStart,
+      )
       repairPortGroups(map)
     })
     selectedId.value = null
@@ -292,6 +313,7 @@ export const useTopologyCommands = (
   }
   return {
     snapPoint,
+    previewNode,
     updateNode,
     moveNodes,
     insertPathNodes,

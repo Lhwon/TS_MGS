@@ -175,20 +175,29 @@ export const useObjectCommands = (
     })
   }
   /**
-   * 대상 경로의 통행 방향을 변경하고 모든 노드의 양방향 상태를 연관 경로에서 재계산
+   * 대상 경로의 통행 방향을 변경하고 영향받은 끝점의 양방향 상태를 연관 경로에서 재계산
    * @param edgeIds 영역 또는 노드 선택에서 확정된 대상 경로
    * @param direction 단방향 또는 양방향 설정
    */
   const setPathDirections = (edgeIds: ReadonlySet<string>, direction: number) =>
     applyDocumentChange((map) => {
-      for (const edge of map.edges) if (edgeIds.has(edge.id)) edge.direction = direction
+      const endpoints = new Set<number>()
+      for (const edge of map.edges) {
+        if (!edgeIds.has(edge.id) || edge.direction === direction) continue
+        edge.direction = direction
+        endpoints.add(edge.from)
+        endpoints.add(edge.to)
+      }
+      if (!endpoints.size) return
+
       const twoWayNodeIds = new Set<number>()
       for (const edge of map.edges)
         if (edge.direction === 1) {
           twoWayNodeIds.add(edge.from)
           twoWayNodeIds.add(edge.to)
         }
-      for (const node of map.nodes) node.direction = twoWayNodeIds.has(node.id) ? 1 : 0
+      for (const node of map.nodes)
+        if (endpoints.has(node.id)) node.direction = twoWayNodeIds.has(node.id) ? 1 : 0
     })
 
   return {

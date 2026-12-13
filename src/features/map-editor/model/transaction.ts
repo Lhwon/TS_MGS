@@ -8,7 +8,7 @@
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 import { serializeLegacySnapshot } from '@/entities/map/model/nativeSnapshot.ts'
 import { remapLegacySource } from '@/entities/map/model/remapLegacy.ts'
-import { renumberMap } from '@/features/map-editor/model/operations.ts'
+import { renumberMap, type BlankRange } from '@/features/map-editor/model/operations.ts'
 import type { useMapProject } from '@/features/map-editor/model/project.ts'
 import type { useMapSelection } from '@/features/map-editor/model/editorSelection.ts'
 
@@ -21,7 +21,7 @@ import type { useMapSelection } from '@/features/map-editor/model/editorSelectio
  */
 export const useMapTransaction = (
   project: ReturnType<typeof useMapProject>,
-  drawingOptions: { autoReverseOrthogonal: boolean },
+  drawingOptions: { autoReverseOrthogonal: boolean; checkOverlap: boolean },
   reconcileSelection: ReturnType<typeof useMapSelection>['reconcileSelection'],
 ) => {
   const { history, state } = project
@@ -80,7 +80,7 @@ export const useMapTransaction = (
    */
   const applyDocumentChange = (
     changeDocument: (map: MapDocument) => void,
-    normalizeIds = false,
+    normalizeIds: boolean | BlankRange = false,
     validateResult?: (map: MapDocument) => void,
   ) => {
     requireEditable()
@@ -100,10 +100,16 @@ export const useMapTransaction = (
         !session.generated &&
         validatedDocument.units === 'mm' &&
         (legacySource.value !== null || sourceName.value.endsWith('.jmapx'))
-      if (legacySnapshot || normalizeIds) {
+      // 기존 공백을 유지한 단순 속성 변경에서는 사용자가 지정하지 않은 번호 재정렬 방지
+      const changedIds =
+        legacySnapshot &&
+        (original.nodes.length !== validatedDocument.nodes.length ||
+          original.nodes.some((node, index) => node.id !== validatedDocument.nodes[index].id))
+      if (changedIds || normalizeIds) {
         const sortedNodeIds = validatedDocument.nodes.map((node) => node.id).sort((a, b) => a - b)
-        if (sortedNodeIds.some((id, index) => id !== index + 1)) {
-          const reordered = renumberMap(validatedDocument)
+        const range = typeof normalizeIds === 'object' ? normalizeIds : undefined
+        if (range || sortedNodeIds.some((id, index) => id !== index + 1)) {
+          const reordered = renumberMap(validatedDocument, range)
           validatedDocument = reordered.map
           references = reordered.references
           if (updatedLegacySource)
@@ -114,6 +120,22 @@ export const useMapTransaction = (
         validatedDocument = serializeLegacySnapshot(validatedDocument, updatedLegacySource, {
           autoReverseOrthogonal: drawingOptions.autoReverseOrthogonal,
         }).map
+      // 기존 중복은 그대로 열 수 있도록 새로 늘어난 중복 좌표만 차단
+      if (drawingOptions.checkOverlap) {
+        const counts = new Map<string, number>()
+        for (const node of original.nodes) {
+          const key = node.x + ',' + node.y
+          counts.set(key, (counts.get(key) ?? 0) + 1)
+        }
+        const used = new Map<string, number>()
+        for (const node of validatedDocument.nodes) {
+          const key = node.x + ',' + node.y
+          const total = (used.get(key) ?? 0) + 1
+          if (total > Math.max(1, counts.get(key) ?? 0))
+            throw new Error('같은 좌표에 노드가 있습니다. 기존 노드 연결을 사용하세요.')
+          used.set(key, total)
+        }
+      }
       validateResult?.(validatedDocument)
       if (JSON.stringify(validatedDocument) === before) return
       requireEditable()
@@ -124,7 +146,7 @@ export const useMapTransaction = (
   }
 
   /** 노드 번호의 빈 구간을 연결 경로와 포트 참조 및 실행 취소 이력과 함께 정리 */
-  const renumberNodeIds = () => applyDocumentChange(() => {}, true)
+  const renumberNodeIds = (range?: BlankRange) => applyDocumentChange(() => {}, range ?? true)
 
   /**
    * 사전 계산한 지도 변경을 현재 문서와 동일한 검증 및 실행 취소 이력에 반영

@@ -31,7 +31,7 @@ export const useMapBulkEdit = (
     insert: boolean
   }>({ start: 1, step: 1, order: 'id', insert: false })
   const automaticAction = ref('spin-junction')
-  const grid = reactive({ rows: 3, columns: 3, spacingX: 1000, spacingY: 1000, x: 0, y: 0 })
+  const grid = editor.gridOptions
   const spacing = ref(1000)
   const dx = ref(0)
   const dy = ref(0)
@@ -83,7 +83,8 @@ export const useMapBulkEdit = (
       if (scope.value === 'selection' && !ids.value.length) throw new Error('노드를 선택하세요.')
       const output = editor.applyPathSpacing(
         Number(spacing.value),
-        scope.value === 'all' ? undefined : ids.value,
+        scope.value === 'all' || editor.selectedEdge ? undefined : ids.value,
+        scope.value === 'selection' && editor.selectedEdge ? [editor.selectedEdge.id] : undefined,
       )
       return `노드 ${output.added}개 추가 · 직선 ${output.changed}개 분할 · 곡선 원형 유지`
     })

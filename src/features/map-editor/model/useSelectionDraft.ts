@@ -6,7 +6,7 @@
  */
 import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, reactive, ref, watch, type Ref } from 'vue'
-import { MAX_NODES, MAX_PORTS } from '@/entities/map/model/map.ts'
+import { MAX_PORTS } from '@/entities/map/model/map.ts'
 import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
 import type { useEditor } from './editor.ts'
 import {
@@ -148,13 +148,7 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
       else {
         if (!String(shift.target).trim() || !Number.isSafeInteger(Number(shift.target)))
           throw new Error('맞출 좌표를 정수로 입력하세요.')
-        const changes = ids.map((id) => ({
-          entity: 'node',
-          operation: 'update',
-          id: String(id),
-          value: { [axis]: Number(shift.target) },
-        }))
-        editor.applyMapEdits(changes, MAX_NODES)
+        editor.alignNodes(ids, axis, Number(shift.target))
       }
       if (shift.clear) editor.clearSelection()
     }, '선택 노드 이동 완료')

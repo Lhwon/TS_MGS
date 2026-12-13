@@ -11,8 +11,63 @@ import {
   type MapEdge,
   type MapNode,
   type MapPort,
+  type MapPortGroup,
   type MapShape,
 } from '@/entities/map/model/map.ts'
+
+/**
+ * 선택한 기준 노드의 미소속 포트를 포함하는 그룹 초안 반환
+ * @param map 작업 문서
+ * @param nodeId 그룹의 기준 노드
+ */
+export const createPortGroup = (map: MapDocument, nodeId: number) => {
+  const node = map.nodes.find((item) => item.id === nodeId)
+  if (!node) throw new Error('포트 그룹의 기준 노드를 확인하세요.')
+  let suffix = 1
+  while (map.portGroups?.some((group) => group.id === String(suffix))) suffix++
+  const grouped = new Set(map.portGroups?.flatMap((group) => group.portIds) ?? [])
+  return {
+    id: String(suffix),
+    nodeId: node.id,
+    nodeX: node.x,
+    nodeY: node.y,
+    offsetX: 0,
+    offsetY: 0,
+    x: node.x,
+    y: node.y,
+    width: 1000,
+    height: 1000,
+    strokeColor: 8421504,
+    fillColor: 16777215,
+    portIds: map.ports
+      .filter((port) => port.nodeId === node.id && !grouped.has(port.id))
+      .map((port) => port.id),
+  } satisfies MapPortGroup
+}
+
+/**
+ * 기준 노드와 입력한 상대 위치를 실제 그룹 좌표로 동기화
+ * @param map 편집 중인 지도
+ * @param group 변경 대상 그룹
+ * @param changes 사용자가 명시한 위치 및 간격
+ */
+export const syncPortGroup = (
+  map: MapDocument,
+  group: MapPortGroup,
+  changes: Record<string, unknown>,
+) => {
+  const node = map.nodes.find((item) => item.id === group.nodeId)
+  if (!node) throw new Error('포트 그룹의 기준 노드를 확인하세요.')
+  if (changes.offsetX !== undefined && changes.x === undefined)
+    group.x = node.x + Number(changes.offsetX)
+  if (changes.offsetY !== undefined && changes.y === undefined)
+    group.y = node.y + Number(changes.offsetY)
+  group.nodeX = node.x
+  group.nodeY = node.y
+  group.offsetX = group.x - node.x
+  group.offsetY = group.y - node.y
+}
+
 // 외부 편집 요청에서 변경할 수 있는 객체 속성 범위
 const editableFields: Record<string, string[]> = {
   node: [
@@ -141,14 +196,36 @@ export const patchMapNode = (
 }
 
 /**
+ * 곡선과 곡선의 접속점은 허용하고 일반 노드에 연결된 곡선 시작점은 보호
+ * @param map 변경 전 연결 관계
+ * @param node 삭제 대상 노드
+ * @throws 강제 삭제를 켜지 않은 상태에서 보호 대상 삭제 시 오류
+ */
+const checkCurveStart = (map: MapDocument, node: MapNode) => {
+  if (!node.curveStart) return
+  const connections = new Set(
+    map.edges.filter((edge) => edge.from === node.id).map((edge) => edge.realConnection ?? edge.to),
+  )
+  if (map.nodes.some((item) => connections.has(item.id) && !item.curveStart))
+    throw Error(`N${node.id}은 곡선 시작 노드입니다. 연결 상태를 확인한 후 강제 삭제를 허용하세요.`)
+}
+
+/**
  * 노드의 삭제 가능 설정 검사와 해당 노드를 참조하는 경로 및 포트 정리
  * 일괄 편집에서는 전체 작업 후 포트 그룹의 최종 소속을 검증하기 위한 참조 정리 위임
  * @param map 변경할 지도
  * @param node 삭제할 노드
  * @param reconnect 삭제 전 이웃을 연결하는 수동 편집 옵션 처리
+ * @param forceCurveStart 곡선 시작점 보호만 해제할지 여부
  */
-export const removeMapNode = (map: MapDocument, node: MapNode, reconnect?: () => void) => {
+export const removeMapNode = (
+  map: MapDocument,
+  node: MapNode,
+  reconnect?: () => void,
+  forceCurveStart = false,
+) => {
   if (node.removable === false) throw new Error(`N${node.id}의 Removable 설정이 해제되어 있습니다.`)
+  if (!forceCurveStart) checkCurveStart(map, node)
   reconnect?.()
   map.nodes = map.nodes.filter((item) => item.id !== node.id)
   map.edges = map.edges.filter((edge) => edge.from !== node.id && edge.to !== node.id)
@@ -220,6 +297,7 @@ export const createMapShape = (
  * @param commands 검증 전 편집 명령 배열
  * @param maximum 한 번에 처리할 수 있는 최대 명령 수
  * @param sourceMaxUid 기존 원본 헤더의 UID 상한
+ * @param forceCurveStart 곡선 시작점 삭제 허용 여부
  * @returns 검증한 지도와 실제 편집 결과
  * @throws 지원하지 않는 명령이나 속성 또는 유효하지 않은 편집 결과
  */
@@ -228,6 +306,7 @@ export const editMapObjects = (
   commands: unknown,
   maximum = 200,
   sourceMaxUid = 0,
+  forceCurveStart = false,
 ) => {
   if (!Array.isArray(commands) || !commands.length || commands.length > maximum)
     throw new Error(`지도 편집 명령은 한 번에 ${maximum}개까지 지원합니다.`)
@@ -255,8 +334,14 @@ export const editMapObjects = (
     if (command.operation !== 'create' && !existingObject)
       throw new Error(`${command.entity} ${id} 객체를 찾지 못했습니다.`)
     if (command.operation === 'delete') {
-      if (key === 'nodes') removeMapNode(map, existingObject as unknown as MapNode)
-      else objects.splice(objects.indexOf(existingObject!), 1)
+      if (key === 'nodes') {
+        // 같은 일괄 요청에서 연결 경로를 먼저 지워도 보호 조건 유지
+        if (!forceCurveStart) {
+          const before = sourceDocument.nodes.find((node) => String(node.id) === id)
+          if (before) checkCurveStart(sourceDocument, before)
+        }
+        removeMapNode(map, existingObject as unknown as MapNode, undefined, forceCurveStart)
+      } else objects.splice(objects.indexOf(existingObject!), 1)
     } else if (command.operation === 'update') {
       if (key === 'nodes') patchMapNode(map, existingObject as unknown as MapNode, attributes)
       else Object.assign(existingObject!, attributes)

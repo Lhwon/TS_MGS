@@ -93,6 +93,7 @@ export const selectionDelta = (
  * @param nodeIds 선택 대상 노드 식별자
  * @param args 작업 종류와 입력 좌표 또는 이동량
  * @param sourceMaxUid 기존 원본 헤더의 UID 상한
+ * @param forceCurveStart 곡선 시작점 삭제 허용 여부
  * @returns 검증한 지도와 수행된 작업 및 변경 전 선택 정보
  */
 export const editSelectedNodes = (
@@ -100,6 +101,7 @@ export const editSelectedNodes = (
   nodeIds: number[],
   args: Record<string, unknown>,
   sourceMaxUid = 0,
+  forceCurveStart = false,
 ) => {
   const anchor = inspectSelectedNodes(map, nodeIds).center
   if (args.operation === 'move') nodeIds = expandCurveSelection(map, nodeIds)
@@ -247,6 +249,6 @@ export const editSelectedNodes = (
           })
     } else throw new Error('선택 작업 종류를 확인하세요.')
   }
-  const result = editMapObjects(map, operations, 45000, sourceMaxUid)
+  const result = editMapObjects(map, operations, 45000, sourceMaxUid, forceCurveStart)
   return { ...result, delta, selection }
 }

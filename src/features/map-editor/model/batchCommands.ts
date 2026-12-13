@@ -5,6 +5,7 @@
  * 작성일자: 2026-12-12
  */
 
+import { MAX_NODES } from '@/entities/map/model/map.ts'
 import { editMapObjects } from '@/entities/map/model/editing.ts'
 import { editSelectedNodes } from '@/entities/map/model/selection.ts'
 
@@ -20,11 +21,13 @@ import type { useMapTransaction } from '@/features/map-editor/model/transaction.
  * 여러 참조를 한 번에 계산하는 편집의 결과와 확정 시점 관리
  * @param project 편집 가능한 지도와 실행 조건
  * @param transaction 검증과 이력 기록을 공유할 변경 명령
+ * @param options 에디터에서 공유하는 곡선 시작점 삭제 정책
  * @returns 일괄 편집 및 경로 처리 명령
  */
 export const useBatchCommands = (
   project: Pick<ReturnType<typeof useMapProject>['state'], 'document' | 'requireEditable'>,
   transaction: ReturnType<typeof useMapTransaction>,
+  options: { forceDeleteCurveStart: boolean },
 ) => {
   const { document, requireEditable } = project
   const { applyComputedMap, getLegacyMaxNodeUid, applyDocumentChange } = transaction
@@ -41,6 +44,7 @@ export const useBatchCommands = (
       operations,
       maximum,
       getLegacyMaxNodeUid() || 0,
+      options.forceDeleteCurveStart,
     )
     applyComputedMap(map)
     return results
@@ -59,6 +63,7 @@ export const useBatchCommands = (
       ids,
       operation,
       getLegacyMaxNodeUid() || 0,
+      options.forceDeleteCurveStart,
     )
     applyComputedMap(map)
     return result
@@ -70,9 +75,9 @@ export const useBatchCommands = (
    * @param ids 구간을 제한할 노드 식별자 또는 전체 범위를 나타내는 생략값
    * @returns 분할된 지도와 추가 노드 및 경로 통계
    */
-  const applyPathSpacing = (spacing: number, ids?: number[]) => {
+  const applyPathSpacing = (spacing: number, ids?: number[], edgeIds?: string[]) => {
     requireEditable()
-    const result = subdividePaths(document.value, spacing, ids)
+    const result = subdividePaths(document.value, spacing, ids, edgeIds)
     applyComputedMap(result.map)
     return result
   }
@@ -108,5 +113,49 @@ export const useBatchCommands = (
     )
     return { changed, before, after }
   }
-  return { applyMapEdits, applyNodeSelectionEdit, applyPathSpacing, applyPortApproachReverse }
+  /**
+   * 지정한 축의 좌표와 연결 포트 위치를 단일 이력으로 갱신
+   * @param ids 대상 노드 목록
+   * @param axis 맞출 좌표 축
+   * @param coordinate 정렬 기준 좌표
+   */
+  const alignNodes = (ids: number[], axis: 'x' | 'y', coordinate: number) => {
+    requireEditable()
+    if (!Number.isSafeInteger(coordinate)) throw new Error('맞출 좌표를 정수로 입력하세요.')
+
+    // 화면과 도구에서 같은 대상 검증을 거치고 좌표 중복 여부는 공통 편집 옵션으로 판단
+    const selected = new Set(ids)
+    const nodes = document.value.nodes.filter((node) => selected.has(node.id))
+    if (!ids.length || nodes.length !== ids.length)
+      throw new Error('정렬할 노드의 중복과 누락을 확인하세요.')
+    const changes = nodes.filter((node) => node[axis] !== coordinate)
+    if (!changes.length) return
+
+    const curved = new Set(
+      document.value.edges
+        .filter((edge) => (edge.radius ?? 0) > 0 || [2, 3].includes(edge.drivingType ?? 1))
+        .flatMap((edge) => [edge.from, edge.to]),
+    )
+    if (
+      changes.some((node) => node.curve || node.virtual || node.curveStart || curved.has(node.id))
+    )
+      throw new Error('곡선의 일부 노드만 정렬할 수 없습니다.')
+
+    applyMapEdits(
+      changes.map(({ id }) => ({
+        entity: 'node',
+        operation: 'update',
+        id: String(id),
+        value: { [axis]: coordinate },
+      })),
+      MAX_NODES,
+    )
+  }
+  return {
+    alignNodes,
+    applyMapEdits,
+    applyNodeSelectionEdit,
+    applyPathSpacing,
+    applyPortApproachReverse,
+  }
 }

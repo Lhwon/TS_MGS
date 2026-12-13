@@ -42,12 +42,17 @@ const readDelimited = (text: string) => {
   return rows
 }
 /** 첫 행을 열 이름으로 사용하며 비어 있는 행을 제외하는 Teaching 시트 구성 */
-const sheet = (name: string, values: string[][]): TeachingSheet => {
+const sheet = (name: string, values: string[][], database: boolean): TeachingSheet => {
   values = values.filter((row) => row.some((value) => value?.trim()))
   const headers = Array.from(values[0] ?? [], (value) => value ?? '')
   if (headers.length > 256) throw new Error('Teaching 열이 256개를 초과했습니다.')
-  if (!headers.some((header) => ['node', 'portid'].includes(key(header))))
-    throw new Error('Teaching 첫 행에 Node 또는 Port ID 열이 필요합니다.')
+  const required = database ? ['nodeid', 'portid'] : ['node', 'portid']
+  if (!headers.some((header) => required.includes(key(header))))
+    throw new Error(
+      database
+        ? '첫 행에 NODE ID 또는 PORT ID 열이 필요합니다.'
+        : 'Teaching 첫 행에 Node 또는 Port ID 열이 필요합니다.',
+    )
   if (new Set(headers.filter(Boolean).map(key)).size !== headers.filter(Boolean).length)
     throw new Error('Teaching 열 이름이 중복되었습니다.')
   return {
@@ -60,10 +65,14 @@ const sheet = (name: string, values: string[][]): TeachingSheet => {
   }
 }
 /** 외부 Excel 실행 없이 제한된 ZIP과 XML을 읽는 XLSX 및 CSV 입력 */
-export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => {
+export const readTeachingFile = async (
+  file: File,
+  purpose: 'teaching' | 'database' = 'teaching',
+): Promise<TeachingSheet[]> => {
+  const database = purpose === 'database'
   if (file.size > 32 * 1024 * 1024) throw new Error('Teaching 파일은 32MB 이하여야 합니다.')
   if (/\.(csv|tsv)$/i.test(file.name))
-    return [sheet(file.name, readDelimited((await file.text()).replace(/^\uFEFF/, '')))]
+    return [sheet(file.name, readDelimited((await file.text()).replace(/^\uFEFF/, '')), database)]
   if (!/\.xlsx$/i.test(file.name)) throw new Error('XLSX 또는 CSV / TSV 파일을 선택하세요.')
   const bytes = new Uint8Array(await file.arrayBuffer())
   const view = new DataView(bytes.buffer)
@@ -161,6 +170,8 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
   if (!workbook || !relations) throw new Error('XLSX 통합 문서 정보를 찾지 못했습니다.')
   const results: TeachingSheet[] = []
   for (const item of elements(workbook, 'sheet')) {
+    const name = item.getAttribute('name') ?? 'Sheet'
+    if (database && !/^SD_O_(NODE|PATH|PORT)$/i.test(name)) continue
     const id = item.getAttributeNS(
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
       'id',
@@ -195,9 +206,14 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
       }
       return values
     })
-    results.push(sheet(item.getAttribute('name') ?? 'Sheet', rows))
+    results.push(sheet(name, rows, database))
   }
-  if (!results.length) throw new Error('Teaching 시트를 찾지 못했습니다.')
+  if (!results.length)
+    throw new Error(
+      database
+        ? 'SD_O_NODE, SD_O_PATH 또는 SD_O_PORT 시트가 필요합니다.'
+        : 'Teaching 시트를 찾지 못했습니다.',
+    )
   return results
 }
 /** 선택한 Teaching 행을 복제 문서에서 검증하고 원본 열의 단위로 반영하는 일괄 적용 */

@@ -1,15 +1,15 @@
 /**
-  ● 파일명: curveSelection.ts
-  ● 설명: 원본 선택 이동처럼 실제 노드에 이어진 곡선 가상 노드를 이동 범위에 포함하는 탐색
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: curveSelection.ts
+ * 설명: 원본 선택 이동처럼 실제 노드에 이어진 곡선 가상 노드를 이동 범위에 포함하는 탐색
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import type { MapDocument } from '@/entities/map/model/map.ts'
 /** 연결 순서를 따라 곡선 보간 노드를 모으고 순환 연결을 차단하는 이동 범위 확장 */
 export const expandCurveSelection = (map: MapDocument, ids: number[]) => {
-  const selected = new Set(ids),
-    nodes = new Map(map.nodes.map((node) => [node.id, node])),
-    outgoing = new Map<number, typeof map.edges>()
+  const selected = new Set(ids)
+  const nodes = new Map(map.nodes.map((node) => [node.id, node]))
+  const outgoing = new Map<number, typeof map.edges>()
   for (const edge of map.edges) {
     if (!outgoing.has(edge.from)) outgoing.set(edge.from, [])
     outgoing.get(edge.from)!.push(edge)

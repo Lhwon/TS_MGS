@@ -1,12 +1,13 @@
 <!--
 /**
-  ● 파일명: ContextDataEditor.vue
-  ● 설명: 우클릭한 노드 또는 포트의 원본 부가 데이터를 편집하고 내보내는 창
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+  파일명: ContextDataEditor.vue
+  설명: 우클릭한 노드 또는 포트의 원본 부가 데이터를 편집하고 내보내는 창
+  작성자: 이희원
+  작성일자: 2026-11-19
  */
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { computed, ref, watch } from 'vue'
@@ -108,34 +109,6 @@ const commandOptions = computed(() =>
   })),
 )
 
-watch(target, () => {
-  previous.value = incoming.value[0]?.value
-  next.value = outgoing.value[0]?.value
-  error.value = ''
-})
-watch([routeKey, content, port, section], () => {
-  error.value = ''
-  try {
-    if (mode.value === 'route') {
-      const stored = routeKey.value ? readRouteSetting(content.value ?? '', routeKey.value) : []
-      routeValues.value =
-        routeType.value === 1
-          ? [stored.slice(1).join(', ')]
-          : routeLabels.value.map((_, index) =>
-              String(stored[index] ?? (routeType.value === 3 ? 1 : 0)),
-            )
-    } else {
-      commands.value =
-        port.value?.uid === undefined
-          ? []
-          : (readScheduleGroups(content.value)[section.value]?.get(port.value.uid) ?? [])
-      commandIndex.value = 0
-    }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  }
-})
-
 /** 기존 원본 부가 파일을 불러와 다른 대상의 설정을 편집 세션에 보존 */
 const importFile = async (event: Event) => {
   const input = event.currentTarget as HTMLInputElement
@@ -149,7 +122,10 @@ const importFile = async (event: Event) => {
     contents.value[kind] = text
     error.value = ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = userMessage(
+      cause,
+      '설정을 변경할 수 없습니다. 선택한 항목과 입력값을 확인해 주세요.',
+    )
   }
 }
 /** 부가 파일이 없는 프로젝트에서 원본 형식의 빈 설정을 준비 */
@@ -208,9 +184,44 @@ const save = (remove = false) => {
     editor.message = `${fileName.value} 내보내기 완료`
     error.value = ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = userMessage(
+      cause,
+      '설정을 변경할 수 없습니다. 선택한 항목과 입력값을 확인해 주세요.',
+    )
   }
 }
+
+watch(target, () => {
+  previous.value = incoming.value[0]?.value
+  next.value = outgoing.value[0]?.value
+  error.value = ''
+})
+
+watch([routeKey, content, port, section], () => {
+  error.value = ''
+  try {
+    if (mode.value === 'route') {
+      const stored = routeKey.value ? readRouteSetting(content.value ?? '', routeKey.value) : []
+      routeValues.value =
+        routeType.value === 1
+          ? [stored.slice(1).join(', ')]
+          : routeLabels.value.map((_, index) =>
+              String(stored[index] ?? (routeType.value === 3 ? 1 : 0)),
+            )
+    } else {
+      commands.value =
+        port.value?.uid === undefined
+          ? []
+          : (readScheduleGroups(content.value)[section.value]?.get(port.value.uid) ?? [])
+      commandIndex.value = 0
+    }
+  } catch (cause) {
+    error.value = userMessage(
+      cause,
+      '설정을 변경할 수 없습니다. 선택한 항목과 입력값을 확인해 주세요.',
+    )
+  }
+})
 </script>
 
 <template>
@@ -219,7 +230,11 @@ const save = (remove = false) => {
     :title="mode === 'route' ? '연결 경로 설정' : '포트 SCMD 그룹'"
     max-width="720"
     apply-label="파일 내보내기"
-    :apply-disabled="editor.readOnly || content === undefined || (mode === 'route' ? !routeKey : port?.uid === undefined)"
+    :apply-disabled="
+      editor.readOnly ||
+      content === undefined ||
+      (mode === 'route' ? !routeKey : port?.uid === undefined)
+    "
     @update:model-value="target = undefined"
     @apply="save()"
   >
@@ -373,10 +388,10 @@ const save = (remove = false) => {
             <v-textarea
               :id="fieldId"
               :model-value="
-                      Array.from({ length: Number(selectedCommand[10]) }, (_, index) =>
-                        selectedCommand!.slice(11 + index * 3, 14 + index * 3).join('\t'),
-                      ).join('\n')
-                    "
+                Array.from({ length: Number(selectedCommand[10]) }, (_, index) =>
+                  selectedCommand!.slice(11 + index * 3, 14 + index * 3).join('\t'),
+                ).join('\n')
+              "
               variant="outlined"
               density="compact"
               hint="한 줄에 기능 ID, 메시지 ID, 응답 여부를 탭으로 구분"

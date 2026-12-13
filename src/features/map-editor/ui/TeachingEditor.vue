@@ -1,10 +1,11 @@
 <!--
-  ● 파일명: TeachingEditor.vue
-  ● 설명: 원본 Teaching 시트의 검증 결과와 선택 행을 지도에 적용하는 가져오기 창
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+  파일명: TeachingEditor.vue
+  설명: 원본 Teaching 시트의 검증 결과와 선택 행을 지도에 적용하는 가져오기 창
+  작성자: 이희원
+  작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { ref, computed, watch } from 'vue'
@@ -14,13 +15,14 @@ import {
   applyTeaching,
   type TeachingSheet,
 } from '@/features/map-editor/model/teaching.ts'
-const editor = useEditor(),
-  sheets = ref<TeachingSheet[]>([]),
-  selected = ref(0),
-  selectedRows = ref<number[]>([]),
-  error = ref(''),
-  loading = ref(false),
-  fileInput = ref<HTMLInputElement>()
+const editor = useEditor()
+const sheets = ref<TeachingSheet[]>([])
+const selected = ref(0)
+const selectedRows = ref<number[]>([])
+const error = ref('')
+const loading = ref(false)
+const fileInput = ref<HTMLInputElement>()
+
 const rows = computed(() => sheets.value[selected.value]?.rows ?? [])
 const checks = computed(() =>
   rows.value.map((row, index) => {
@@ -31,27 +33,35 @@ const checks = computed(() =>
       return {
         index,
         valid: false,
-        message: cause instanceof Error ? cause.message : String(cause),
+        message: userMessage(
+          cause,
+          'Teaching 데이터를 처리할 수 없습니다. 파일과 입력값을 확인해 주세요.',
+        ),
       }
     }
   }),
 )
-watch(selected, () => {
-  selectedRows.value = checks.value.filter((row) => row.valid).map((row) => row.index)
-})
 /** Excel 또는 CSV를 읽고 실제 지도에 적용하기 전 행별 검증을 수행하는 파일 읽기 */
 const load = async (event: Event) => {
-  const input = event.target as HTMLInputElement,
-    file = input.files?.[0]
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
   if (!file) return
   loading.value = true
   error.value = ''
+  const isCurrent = editor.captureMapContext()
   try {
-    sheets.value = await readTeachingFile(file)
+    const result = await readTeachingFile(file)
+    if (!isCurrent() || !editor.teachingOpen) return
+    sheets.value = result
     selected.value = 0
     selectedRows.value = checks.value.filter((row) => row.valid).map((row) => row.index)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    if (isCurrent())
+      error.value = userMessage(
+        cause,
+        'Teaching 데이터를 처리할 수 없습니다. 파일과 입력값을 확인해 주세요.',
+      )
   } finally {
     loading.value = false
     input.value = ''
@@ -65,11 +75,16 @@ const apply = () => {
       editor.document,
       rows.value.filter((_, index) => selectedRows.value.includes(index)),
     )
-    editor.commit((map) => Object.assign(map, result.map))
-    editor.message = `Teaching ${result.results.length}행 적용 · 저장 필요`
+    const changed = editor.applyComputedMap(result.map)
+    editor.message = changed
+      ? `Teaching ${result.results.length}행 적용 · 저장 필요`
+      : '변경할 내용이 없습니다.'
     error.value = ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    error.value = userMessage(
+      cause,
+      'Teaching 데이터를 처리할 수 없습니다. 파일과 입력값을 확인해 주세요.',
+    )
   }
 }
 /** 선택한 행의 적용 여부를 변경하는 행 선택 */
@@ -78,6 +93,21 @@ const selectRow = (index: number, checked: boolean) => {
     ? [...selectedRows.value, index]
     : selectedRows.value.filter((value) => value !== index)
 }
+
+watch(selected, () => {
+  selectedRows.value = checks.value.filter((row) => row.valid).map((row) => row.index)
+})
+
+// 다른 지도로 전환한 뒤 기존 시트에서 선택한 행의 적용 방지
+watch(
+  () => editor.mapRevision,
+  () => {
+    sheets.value = []
+    selectedRows.value = []
+    selected.value = 0
+    error.value = ''
+  },
+)
 </script>
 <template>
   <AppDialog
@@ -86,7 +116,7 @@ const selectRow = (index: number, checked: boolean) => {
     max-width="1100"
     card-test-id="teaching-editor"
     :apply-label="'선택 행 적용 ' + selectedRows.length + '개'"
-    :apply-disabled="loading || editor.readOnly || !selectedRows.length"
+    :apply-disabled="loading || !!editor.editBlockReason || !selectedRows.length"
     apply-test-id="teaching-apply"
     @apply="apply"
   >

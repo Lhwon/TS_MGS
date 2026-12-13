@@ -1,8 +1,8 @@
 /**
-  ● 파일명: realIds.ts
-  ● 설명: 선택 범위의 실제 식별자 정렬과 삽입 및 중복 검증과 Offset 참조 동기화
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: realIds.ts
+ * 설명: 선택 범위의 실제 식별자 정렬과 삽입 및 중복 검증과 Offset 참조 동기화
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 /** 실제 식별자를 순서대로 부여하고 기존 범위 삽입을 지원하는 Real ID 편집 */
@@ -14,9 +14,9 @@ export const assignRealIds = (
   const { start, step, order, insert } = options
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(step) || start < 1 || step < 1)
     throw new Error('시작 Real ID와 간격은 양의 정수여야 합니다.')
-  const map = structuredClone(input),
-    selected = new Set(ids),
-    nodes = map.nodes.filter((node) => selected.has(node.id) && !node.virtual && !node.curve)
+  const map = structuredClone(input)
+  const selected = new Set(ids)
+  const nodes = map.nodes.filter((node) => selected.has(node.id) && !node.virtual && !node.curve)
   if (!nodes.length) throw new Error('실제 노드를 선택하세요.')
   nodes.sort((a, b) =>
     order === 'xy' ? a.x - b.x || b.y - a.y : order === 'yx' ? b.y - a.y || a.x - b.x : a.id - b.id,

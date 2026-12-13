@@ -1,8 +1,8 @@
 /**
-  ● 파일명: createMapLabels.ts
-  ● 설명: 두 지도 화면에서 공유하는 원본 라벨 위치와 글꼴 및 색상 구성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: createMapLabels.ts
+ * 설명: 두 지도 화면에서 공유하는 원본 라벨 위치와 글꼴 및 색상 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import type { MapDocument, MapPort } from '@/entities/map/model/map.ts'
 import {
@@ -39,10 +39,10 @@ export const mapObjectColor = (color: number, theme: ReturnType<typeof mgsTheme>
 
 /** 원본 이름 배치와 인출선에서 공유하는 포트 캡션 기준 좌표 계산 */
 export const portNameAnchor = (port: MapPort) => {
-  const size = port.fontSize || 10,
-    distance = Math.trunc((port.nameDistance ?? 0) / 10)
-  let x = port.x,
-    y = port.y
+  const size = port.fontSize || 10
+  const distance = Math.trunc((port.nameDistance ?? 0) / 10)
+  let x = port.x
+  let y = port.y
   switch (port.namePosition) {
     case 0:
       x += size + distance
@@ -96,7 +96,9 @@ export const createMapLabels = (
         ].join('\n'),
         x: node.x + (mgs2d ? 250 * symbolScale : 0),
         y: node.y - (mgs2d ? 100 : 75) * symbolScale,
-        size: (layers.fontStyle ? theme.nodeFontSize : node.virtual || node.curve ? 70 : 100) * symbolScale,
+        size:
+          (layers.fontStyle ? theme.nodeFontSize : node.virtual || node.curve ? 70 : 100) *
+          symbolScale,
         color:
           node.safetyDistance || node.safetyViewDistance
             ? 0xff0000
@@ -175,8 +177,8 @@ export const createMapLabels = (
   ) {
     const nodes = new Map(map.nodes.map((node) => [node.id, node]))
     for (const edge of map.edges) {
-      const from = nodes.get(edge.from)!,
-        to = nodes.get(edge.to)!
+      const from = nodes.get(edge.from)!
+      const to = nodes.get(edge.to)!
       const controls = edge.controls?.forward ?? edge.controls?.backward
       const text = [
         ...(layers.pathTypes ? [`Type ${edge.drivingType ?? 1}`] : []),

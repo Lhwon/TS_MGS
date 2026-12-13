@@ -1,3 +1,9 @@
+/**
+ * 파일명: ribbonControls.ts
+ * 설명: 리본 입력 컨트롤 정의
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import type { Layers } from '@/entities/map/model/view.ts'
 
 export const viewCommands: Record<string, keyof Layers> = {
@@ -59,12 +65,18 @@ export const icons: Record<string, string> = {
   BT_apply_xlsx: 'target',
 }
 
+/** 리본과 전체 명령 목록에서 공통으로 사용하는 토글 상태 반환 */
+export const ribbonPressed = (state: MapRibbonState, id: string, toggle: boolean) =>
+  toggle ? !!(state.drawingChecks[id] || state.layers[viewCommands[id]]) : undefined
+
 /** 지도 편집 화면에서 헤더로 전달하는 명령 상태 및 실행 계약 */
 export interface MapRibbonState {
+  editSelection?: () => void
   hidden: boolean
   busy: boolean
   layers: Readonly<Layers>
   drawingChecks: Readonly<Record<string, boolean>>
   isSupported: (id: string) => boolean
+  unavailableReason: (id: string) => string | undefined
   run: (id: string) => void
 }

@@ -1,10 +1,14 @@
 /**
-  ● 파일명: legacy.ts
-  ● 설명: 원본 지도 레코드의 원본 토폴로지 해석과 참조 정보 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: legacy.ts
+ * 설명: 원본 지도 레코드의 원본 토폴로지 해석과 참조 정보 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
-import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
+import {
+  PORT_SETTINGS,
+  PORT_RESERVATIONS,
+  PORT_TAIL_FLAGS,
+} from '@/entities/map/model/portSettings.ts'
 import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'
 import {
   emptyDocument,
@@ -12,8 +16,11 @@ import {
   MAX_NODES,
   MAX_PORTS,
   parseDocument,
+  type MapDocument,
+  type MapEdge,
+  type MapNode,
 } from '@/entities/map/model/map.ts'
-import type { MapDocument, MapEdge, MapNode } from '@/entities/map/model/map.ts'
+
 // 원본 지도 파서의 지원 버전 레코드 구성을 기준으로 하는 호환 변환
 // 별도 연결 사용 플래그 대신 연결 대상 식별자로 판정하는 원본 렌더링 기준
 /**
@@ -46,10 +53,10 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
       throw new Error('지도 헤더 개수가 범위를 벗어났습니다.')
     return value
   }
-  const nodeCount = count(0, MAX_NODES),
-    portCount = count(2, MAX_PORTS),
-    pathCount = count(3, MAX_NODES),
-    shapeCount = count(4, MAX_NODES)
+  const nodeCount = count(0, MAX_NODES)
+  const portCount = count(2, MAX_PORTS)
+  const pathCount = count(3, MAX_NODES)
+  const shapeCount = count(4, MAX_NODES)
   if (lines.length < 2 + nodeCount + pathCount + portCount)
     throw new Error('지도 파일이 잘렸습니다.')
   /**
@@ -61,8 +68,8 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
    * @returns 원본 레코드에서 읽은 유한한 수치
    */
   const number = (fields: string[], index: number, line: number) => {
-    const raw = fields[index],
-      value = Number(raw)
+    const raw = fields[index]
+    const value = Number(raw)
     if (!raw?.trim() || !Number.isFinite(value) || Math.abs(value) > 1e9)
       throw new Error(`${line}행 ${index + 1}열: 유효한 숫자가 필요합니다.`)
     return value
@@ -92,8 +99,8 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
   const nodes = new Map<number, MapNode>()
   const connections: MapEdge[] = []
   for (let index = 0; index < nodeCount; index++) {
-    const line = index + 3,
-      fields = lines[index + 2].split('\t')
+    const line = index + 3
+    const fields = lines[index + 2].split('\t')
     /**
      * 원본 레코드의 누락 값과 유한 여부를 확인하는 호환 속성 수치 해석
      *
@@ -161,13 +168,13 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
   }
   // 방향별 계획 경로에 보관된 제어값을 대응하는 도면 연결선으로 해석하는 이관
   for (const line of lines.slice(2 + nodeCount, 2 + nodeCount + pathCount)) {
-    const fields = line.split('\t'),
-      id = Number(fields[0]),
-      count = Number(fields[9])
+    const fields = line.split('\t')
+    const id = Number(fields[0])
+    const count = Number(fields[9])
     let offset = 25
     for (let i = 0; i < count; i++) {
-      const target = Number(fields[offset]),
-        backward = Number(fields[offset + 24]) === 2
+      const target = Number(fields[offset])
+      const backward = Number(fields[offset + 24]) === 2
       const edge = map.edges.find((edge) =>
         backward ? edge.from === id && edge.to === target : edge.from === target && edge.to === id,
       )
@@ -194,8 +201,8 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
   }
   const portUids = new Map<number, string>()
   for (let index = 0; index < portCount; index++) {
-    const line = 3 + nodeCount + pathCount + index,
-      fields = lines[line - 1].split('\t')
+    const line = 3 + nodeCount + pathCount + index
+    const fields = lines[line - 1].split('\t')
     /**
      * 원본 레코드의 누락 값과 유한 여부를 확인하는 호환 속성 수치 해석
      *
@@ -249,10 +256,12 @@ export const previewLegacy = (content: string, name: string, groupContent = ''):
                     : Number(fields[field.column]),
                 ],
               ],
-        ).concat(PORT_TAIL_FLAGS.flatMap((field, index) => {
-          const value = fields[listOffset + bayCount + 1 + index]
-          return value === '1' ? [[field.key, 1]] : []
-        })),
+        ).concat(
+          PORT_TAIL_FLAGS.flatMap((field, index) => {
+            const value = fields[listOffset + bayCount + 1 + index]
+            return value === '1' ? [[field.key, 1]] : []
+          }),
+        ),
       ),
       x: num(9),
       y: num(10),

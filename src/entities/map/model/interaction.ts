@@ -1,8 +1,8 @@
 /**
-  ● 파일명: interaction.ts
-  ● 설명: 원본 지도 조작의 근접 선택과 영역 선택 및 화면 맞춤 규칙
-  ● 작성자: 이희원
-  ● 작성일자: 2026-10-20
+ * 파일명: interaction.ts
+ * 설명: 원본 지도 조작의 근접 선택과 영역 선택 및 화면 맞춤 규칙
+ * 작성자: 이희원
+ * 작성일자: 2026-10-20
  */
 import type { MapDocument, MapLayout, MapNode } from '@/entities/map/model/map.ts'
 export interface MapPoint {
@@ -117,15 +117,19 @@ export const mgsFit = (
     })),
   ]
   if (!points.length) return { x: 0, y: 0, scale: 1 }
-  const xs = points.map((point) => point.x),
-    ys = points.map((point) => point.y)
-  const minX = Math.min(...xs),
-    maxX = Math.max(...xs)
-  const minY = Math.min(...ys),
-    maxY = Math.max(...ys)
+  const xs = points.map((point) => point.x)
+  const ys = points.map((point) => point.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
   const scale = Math.max(
     0.01,
-    Math.min(map.units === 'px' ? 40 : 5, ((width - margin) * 10) / (maxX - minX), ((height - margin) * 10) / (maxY - minY)),
+    Math.min(
+      map.units === 'px' ? 40 : 5,
+      ((width - margin) * 10) / (maxX - minX),
+      ((height - margin) * 10) / (maxY - minY),
+    ),
   )
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 - offsetY * 10, scale }
 }
@@ -160,9 +164,9 @@ export const mapDrawingBackdrop = (map?: MapDocument): MapLayout | undefined => 
 
 /** 회전한 배경 도면의 네 모서리를 지도 좌표로 계산하는 표시 범위 */
 export const layoutCorners = (layout: import('@/entities/map/model/map.ts').MapLayout) => {
-  const radian = (layout.rotation * Math.PI) / 180,
-    cos = Math.cos(radian),
-    sin = Math.sin(radian)
+  const radian = (layout.rotation * Math.PI) / 180
+  const cos = Math.cos(radian)
+  const sin = Math.sin(radian)
   return [
     [0, 0],
     [layout.width, 0],

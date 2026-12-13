@@ -1,8 +1,8 @@
 /**
-  ● 파일명: createMapShapes.ts
-  ● 설명: 원본 사용자 도형의 외곽선과 채움 무늬를 공유하는 지도 도형 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-04
+ * 파일명: createMapShapes.ts
+ * 설명: 원본 사용자 도형의 외곽선과 채움 무늬를 공유하는 지도 도형 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-04
  */
 import * as THREE from 'three'
 import type { MapDocument } from '@/entities/map/model/map.ts'
@@ -74,8 +74,8 @@ export const createMapShapes = (map: MapDocument, theme: ReturnType<typeof mgsTh
   group.name = 'map-shapes'
   for (const item of map.shapes ?? []) {
     const contour = new THREE.Shape()
-    const cx = (item.x1 + item.x2) / 2,
-      cy = (item.y1 + item.y2) / 2
+    const cx = (item.x1 + item.x2) / 2
+    const cy = (item.y1 + item.y2) / 2
     const width = item.type === 3 ? item.width : Math.abs(item.x2 - item.x1)
     const height =
       item.type === 3 ? item.height : item.type === 4 ? width : Math.abs(item.y2 - item.y1)
@@ -85,10 +85,10 @@ export const createMapShapes = (map: MapDocument, theme: ReturnType<typeof mgsTh
       contour.moveTo(item.x1, item.y1)
       contour.lineTo(item.x2, item.y2)
     } else if (item.type < 3) {
-      const left = cx - width / 2,
-        right = cx + width / 2,
-        bottom = cy - height / 2,
-        top = cy + height / 2
+      const left = cx - width / 2
+      const right = cx + width / 2
+      const bottom = cy - height / 2
+      const top = cy + height / 2
       const r = item.type === 2 ? Math.min(width, height) / 10 : 0
       contour.moveTo(left + r, bottom)
       contour.lineTo(right - r, bottom)
@@ -132,14 +132,14 @@ export const createMapShapes = (map: MapDocument, theme: ReturnType<typeof mgsTh
           : []
       // 원본 선 스타일의 두께 배수를 적용하는 점선 구간 분할
       if (dash.length && points.length > 1) {
-        const start = points[0]!,
-          end = points[points.length - 1]!,
-          length = start.distanceTo(end)
+        const start = points[0]
+        const end = points[points.length - 1]
+        const length = start.distanceTo(end)
         const pieces: THREE.Vector2[] = []
-        let offset = 0,
-          index = 0
+        let offset = 0
+        let index = 0
         while (offset < length && pieces.length < 200000) {
-          const next = Math.min(length, offset + dash[index % dash.length]! * item.strokeWidth * 10)
+          const next = Math.min(length, offset + dash[index % dash.length] * item.strokeWidth * 10)
           if (index % 2 === 0) {
             pieces.push(
               start.clone().lerp(end, offset / length),
@@ -152,12 +152,12 @@ export const createMapShapes = (map: MapDocument, theme: ReturnType<typeof mgsTh
         points.splice(0, points.length, ...pieces)
       }
       for (let i = 1; i < points.length; i += dash.length ? 2 : 1) {
-        const a = points[i - 1]!,
-          b = points[i]!,
-          length = a.distanceTo(b)
+        const a = points[i - 1]
+        const b = points[i]
+        const length = a.distanceTo(b)
         if (!length) continue
-        const dx = (-(b.y - a.y) / length) * half,
-          dy = ((b.x - a.x) / length) * half
+        const dx = (-(b.y - a.y) / length) * half
+        const dy = ((b.x - a.x) / length) * half
         vertices.push(
           a.x + dx,
           a.y + dy,

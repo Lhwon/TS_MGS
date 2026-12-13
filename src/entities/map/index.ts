@@ -1,8 +1,8 @@
 /**
-  ● 파일명: index.ts
-  ● 설명: 슬라이스의 컴포넌트와 데이터 및 기능을 외부에 제공하는 공개 진입점
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: index.ts
+ * 설명: 슬라이스의 컴포넌트와 데이터 및 기능을 외부에 제공하는 공개 진입점
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 export {
   demoDocument,
@@ -59,7 +59,11 @@ export type { CurveOptions } from '@/entities/map/model/curve.ts'
 
 export { PATH_CONTROLS, NODE_FLAGS } from '@/entities/map/model/controls.ts'
 export { remapLegacySource } from '@/entities/map/model/remapLegacy.ts'
-export { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
+export {
+  PORT_SETTINGS,
+  PORT_RESERVATIONS,
+  PORT_TAIL_FLAGS,
+} from '@/entities/map/model/portSettings.ts'
 export {
   emptyAreas,
   validateAreas,

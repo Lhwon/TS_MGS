@@ -1,3 +1,9 @@
+/**
+ * 파일명: report.ts
+ * 설명: 보고 자료 구성
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 
 /** 지도 노드 식별자의 누락 구간 계산 */
@@ -9,23 +15,8 @@ export const nodeIdGaps = (map: MapDocument) => {
   })
 }
 
-/** 지도 무결성 검증과 원본 형식의 작업 통계 생성 */
-export const buildMapReport = (
-  map: MapDocument,
-  sourceName: string,
-  selectionCount: number,
-  title: string,
-) => {
-  parseDocument(JSON.stringify(map))
-
-  if (title === 'Check Illegal Node') {
-    const gaps = nodeIdGaps(map).map(({ start, end }) =>
-      start === end ? String(start) : `${start}–${end}`,
-    )
-
-    return gaps.length ? 'Blank Node ID\n' + gaps.join(', ') : 'Blank Node ID · None'
-  }
-
+/** 보고서와 지도 포커스가 공유하는 검증 대상 반환 */
+export const mapIssues = (map: MapDocument) => {
   const positions = new Set<string>()
 
   const duplicatePositions = map.nodes.filter(({ x, y }) => {
@@ -51,6 +42,27 @@ export const buildMapReport = (
     return repeated
   })
 
+  return { duplicatePositions, isolated, noRealId, repeatedPaths }
+}
+
+/** 지도 무결성 검증과 원본 형식의 작업 통계 생성 */
+export const buildMapReport = (
+  map: MapDocument,
+  sourceName: string,
+  selectionCount: number,
+  title: string,
+) => {
+  parseDocument(JSON.stringify(map))
+
+  if (title === 'Check Illegal Node') {
+    const gaps = nodeIdGaps(map).map(({ start, end }) =>
+      start === end ? String(start) : `${start}–${end}`,
+    )
+
+    return gaps.length ? 'Blank Node ID\n' + gaps.join(', ') : 'Blank Node ID · None'
+  }
+
+  const { duplicatePositions, isolated, noRealId, repeatedPaths } = mapIssues(map)
   const nodeDetails = [
     `Duplicate Position : ${duplicatePositions.map((node) => node.id).join(', ') || 'None'}`,
     `Unconnected Node : ${isolated.map((node) => node.id).join(', ') || 'None'}`,

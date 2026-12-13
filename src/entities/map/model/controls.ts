@@ -1,8 +1,8 @@
 /**
-  ● 파일명: controls.ts
-  ● 설명: 원본 JMAPX 계획 경로 블록의 제어 속성과 열 위치 및 표시 이름
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: controls.ts
+ * 설명: 원본 JMAPX 계획 경로 블록의 제어 속성과 열 위치 및 표시 이름
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 export const PATH_CONTROLS = [
   { key: 'spinturnableDegree', column: 8, label: 'Spinturnable Degree' },

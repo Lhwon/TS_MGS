@@ -1,8 +1,8 @@
 /**
-  ● 파일명: remapLegacy.ts
-  ● 설명: 로컬 노드 식별자 변경 시 원본 노드와 계획 경로 및 포트 참조를 동기화하는 변환
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: remapLegacy.ts
+ * 설명: 로컬 노드 식별자 변경 시 원본 노드와 계획 경로 및 포트 참조를 동기화하는 변환
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import { MAX_NODES } from '@/entities/map/model/map.ts'
 import type { LegacySource } from '@/entities/map/model/legacyWriter.ts'
@@ -14,6 +14,7 @@ export const remapLegacySource = (
   const refs = new Map(references.map((item) => [item.before, item.after]))
   let deleted = MAX_NODES
   for (const node of source.baseline.nodes) if (!refs.has(node.id)) refs.set(node.id, ++deleted)
+  /** 변경된 번호가 있는 참조만 치환 */
   const id = (value: number) => refs.get(value) ?? value
   const baseline = structuredClone(source.baseline)
   for (const node of baseline.nodes) {
@@ -28,13 +29,13 @@ export const remapLegacySource = (
   for (const port of baseline.ports) port.nodeId = id(port.nodeId)
   for (const group of baseline.portGroups ?? [])
     if (group.nodeId !== undefined) group.nodeId = id(group.nodeId)
-  const ending = source.content.includes('\r\n') ? '\r\n' : '\n',
-    bom = source.content.startsWith('\uFEFF') ? '\uFEFF' : '',
-    lines = source.content.replace(/^\uFEFF/, '').split(/\r?\n/),
-    header = lines[1].split('\t')
-  const nodeCount = Number(header[0]),
-    pathCount = Number(header[3]),
-    portCount = Number(header[2])
+  const ending = source.content.includes('\r\n') ? '\r\n' : '\n'
+  const bom = source.content.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const lines = source.content.replace(/^\uFEFF/, '').split(/\r?\n/)
+  const header = lines[1].split('\t')
+  const nodeCount = Number(header[0])
+  const pathCount = Number(header[3])
+  const portCount = Number(header[2])
   for (let index = 2; index < 2 + nodeCount; index++) {
     const row = lines[index].split('\t')
     for (const column of [0, 14, 21]) row[column] = String(id(Number(row[column])))

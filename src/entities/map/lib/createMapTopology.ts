@@ -1,14 +1,19 @@
 /**
-  ● 파일명: createMapTopology.ts
-  ● 설명: 평면과 삼차원 화면에서 재사용하는 지도 도형과 선택 식별 정보 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: createMapTopology.ts
+ * 설명: 평면과 삼차원 화면에서 재사용하는 지도 도형과 선택 식별 정보 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import * as THREE from 'three'
 import { createMapShapes } from '@/entities/map/lib/createMapShapes.ts'
 import { portNameAnchor } from '@/entities/map/lib/createMapLabels.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
-import { legacyColor, mgsTheme, displayMapPorts, mapDraftSymbolScale } from '@/entities/map/model/view.ts'
+import {
+  legacyColor,
+  mgsTheme,
+  displayMapPorts,
+  mapDraftSymbolScale,
+} from '@/entities/map/model/view.ts'
 // TS_UI의 원본 좌표 반경과 동일한 노드 치수
 export const MAP_NODE_RADIUS_MM = 25
 // 원형 실제 노드와 곡선 보간점을 구분하는 표시 반경
@@ -83,8 +88,10 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   borders.count = map.nodes.length
   borders.name = 'node-borders'
   const byId = new Map(map.nodes.map((node) => [node.id, node]))
-  const positions: number[] = []
-  const colors: number[] = []
+  // 유효한 연결당 두 삼각형만 기록하고 제외된 연결의 여분은 표시 범위에서 제거
+  const positions = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
+  const colors = new THREE.BufferAttribute(new Float32Array(map.edges.length * 18), 3)
+  let segmentVertex = 0
   const arrowPositions: number[] = []
   const arrowColors: number[] = []
   const arrowIndices: number[] = []
@@ -102,27 +109,13 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     if (!length) return
     const dx = ((-(y2 - y1) / length) * pathWidth) / 2
     const dy = (((x2 - x1) / length) * pathWidth) / 2
-    positions.push(
-      x1 + dx,
-      y1 + dy,
-      0,
-      x1 - dx,
-      y1 - dy,
-      0,
-      x2 + dx,
-      y2 + dy,
-      0,
-      x2 + dx,
-      y2 + dy,
-      0,
-      x1 - dx,
-      y1 - dy,
-      0,
-      x2 - dx,
-      y2 - dy,
-      0,
-    )
-    for (let i = 0; i < 6; i++) colors.push(color.r, color.g, color.b)
+    positions.setXYZ(segmentVertex, x1 + dx, y1 + dy, 0)
+    positions.setXYZ(segmentVertex + 1, x1 - dx, y1 - dy, 0)
+    positions.setXYZ(segmentVertex + 2, x2 + dx, y2 + dy, 0)
+    positions.setXYZ(segmentVertex + 3, x2 + dx, y2 + dy, 0)
+    positions.setXYZ(segmentVertex + 4, x1 - dx, y1 - dy, 0)
+    positions.setXYZ(segmentVertex + 5, x2 - dx, y2 - dy, 0)
+    for (let i = 0; i < 6; i++) colors.setXYZ(segmentVertex++, color.r, color.g, color.b)
   }
   const vehiclePositions: number[] = []
   const vehicleColors: number[] = []
@@ -136,8 +129,8 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     size: number,
     color: THREE.Color,
   ) => {
-    const cos = Math.cos(angle),
-      sin = Math.sin(angle)
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
     for (const [forward, side] of [
       [2 * size, 0],
       [-size, -size],
@@ -168,29 +161,39 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     const ux = Math.cos(angle)
     const uy = Math.sin(angle)
     arrowPositions.push(
-      x + ux * halfLength, y + uy * halfLength, 2,
-      x - uy * halfWidth, y + ux * halfWidth, 2,
-      x - ux * halfLength, y - uy * halfLength, 2,
-      x + uy * halfWidth, y - ux * halfWidth, 2,
+      x + ux * halfLength,
+      y + uy * halfLength,
+      2,
+      x - uy * halfWidth,
+      y + ux * halfWidth,
+      2,
+      x - ux * halfLength,
+      y - uy * halfLength,
+      2,
+      x + uy * halfWidth,
+      y - ux * halfWidth,
+      2,
     )
     arrowIndices.push(first, first + 1, first + 2, first, first + 2, first + 3)
     for (let corner = 0; corner < 4; corner++) arrowColors.push(color.r, color.g, color.b)
   }
   for (const edge of map.edges) {
-    const a = byId.get(edge.from),
-      b = byId.get(edge.to)
+    const a = byId.get(edge.from)
+    const b = byId.get(edge.to)
     if (!a || !b) continue
     const both = edge.direction === 1
     const color = new THREE.Color(both ? theme.bothWays : theme.oneWay)
     addSegment(a.x, a.y, b.x, b.y, color)
-    const dx = b.x - a.x,
-      dy = b.y - a.y,
-      length = Math.hypot(dx, dy)
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
     if (!length) continue
     const angle = Math.atan2(dy, dx)
     /** 기존 MGS와 동일하게 연결 노드 반대쪽을 향하는 노드 중심 표식을 두 화면에 적용 */
     if (theme.arrowSize > 0 && !a.curve) {
-      const side = (mgs2d && map.units === 'px' ? Math.min(theme.arrowSize, 30) : theme.arrowSize) * symbolScale
+      const side =
+        (mgs2d && map.units === 'px' ? Math.min(theme.arrowSize, 30) : theme.arrowSize) *
+        symbolScale
       const fill = new THREE.Color(
         mgsNodeFill({ ...a, direction: edge.direction ?? a.direction }, theme),
       )
@@ -201,9 +204,15 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
         const ux = dx / length
         const uy = dy / length
         arrowPositions.push(
-          a.x + uy * side, a.y - ux * side, 2,
-          a.x - ux * side * 3, a.y - uy * side * 3, 2,
-          a.x - uy * side, a.y + ux * side, 2,
+          a.x + uy * side,
+          a.y - ux * side,
+          2,
+          a.x - ux * side * 3,
+          a.y - uy * side * 3,
+          2,
+          a.x - uy * side,
+          a.y + ux * side,
+          2,
         )
         for (let vertex = 0; vertex < 3; vertex++) arrowColors.push(fill.r, fill.g, fill.b)
         arrowIndices.push(first, first + 1, first + 2)
@@ -242,8 +251,14 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
 
   const edges = new THREE.Mesh(
     new THREE.BufferGeometry()
-      .setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-      .setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)),
+      .setAttribute(
+        'position',
+        new THREE.BufferAttribute(positions.array.subarray(0, segmentVertex * 3), 3),
+      )
+      .setAttribute(
+        'color',
+        new THREE.BufferAttribute(colors.array.subarray(0, segmentVertex * 3), 3),
+      ),
     new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
   )
   edges.name = 'edges'
@@ -289,7 +304,7 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
       : node.curve
         ? MAP_CURVE_NODE_RADIUS_MM
         : MAP_NODE_RADIUS_MM
-    const borderScale = radius * symbolScale / baseRadius
+    const borderScale = (radius * symbolScale) / baseRadius
     matrix.makeScale(borderScale, borderScale, 1).setPosition(node.x, node.y, 4)
     borders.setMatrixAt(index, matrix)
     const color =
@@ -320,9 +335,19 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
   })
   nodeMesh.instanceMatrix.needsUpdate = true
   group.add(borders, nodeMesh)
+  const ports = displayMapPorts(map)
   {
-    const vertices: number[] = [],
-      colors: number[] = []
+    const surfaces: {
+      points: ArrayLike<number>
+      x: number
+      y: number
+      z: number
+      color: number
+      id: string
+    }[] = []
+    let vertexCount = 0
+    // 한 번의 토폴로지 구성 안에서만 규격별 단면 재사용
+    const profiles = new Map<string, ArrayLike<number>>()
     const portFaces: string[] = []
     let currentPort = ''
     /**
@@ -346,42 +371,47 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
       color: number,
     ) => {
       if (w <= 0 || h <= 0) return
-      const left = x - w / 2,
-        bottom = y - h / 2,
-        right = x + w / 2,
-        top = y + h / 2
       const r = Math.max(0, Math.min(radius, w / 2, h / 2))
-      const shape = new THREE.Shape()
-      shape.moveTo(left + r, bottom)
-      shape.lineTo(right - r, bottom)
-      shape.quadraticCurveTo(right, bottom, right, bottom + r)
-      shape.lineTo(right, top - r)
-      shape.quadraticCurveTo(right, top, right - r, top)
-      shape.lineTo(left + r, top)
-      shape.quadraticCurveTo(left, top, left, top - r)
-      shape.lineTo(left, bottom + r)
-      shape.quadraticCurveTo(left, bottom, left + r, bottom)
-      const indexed = new THREE.ShapeGeometry(shape, 5)
-      const geometry = indexed.toNonIndexed()
-      const p = geometry.getAttribute('position'),
-        c = new THREE.Color(color)
-      for (let index = 0; index < p.count; index++) {
-        vertices.push(p.getX(index), p.getY(index), z)
-        colors.push(c.r, c.g, c.b)
+      const key = `${w}:${h}:${r}`
+      const offsetX = mgs2d ? x : 0
+      const offsetY = mgs2d ? y : 0
+      let points = profiles.get(key)
+      if (!points) {
+        // 평면은 중심 기준 단면을 공유하고 설비 바닥은 기존 좌표로 삼각 분할
+        const left = x - offsetX - w / 2
+        const bottom = y - offsetY - h / 2
+        const right = x - offsetX + w / 2
+        const top = y - offsetY + h / 2
+        const shape = new THREE.Shape()
+        shape.moveTo(left + r, bottom)
+        shape.lineTo(right - r, bottom)
+        shape.quadraticCurveTo(right, bottom, right, bottom + r)
+        shape.lineTo(right, top - r)
+        shape.quadraticCurveTo(right, top, right - r, top)
+        shape.lineTo(left + r, top)
+        shape.quadraticCurveTo(left, top, left, top - r)
+        shape.lineTo(left, bottom + r)
+        shape.quadraticCurveTo(left, bottom, left + r, bottom)
+        const indexed = new THREE.ShapeGeometry(shape, 5)
+        const geometry = indexed.toNonIndexed()
+
+        points = geometry.getAttribute('position').array
+        geometry.dispose()
+        indexed.dispose()
+        if (mgs2d) profiles.set(key, points)
       }
-      for (let index = 0; index < p.count / 3; index++) portFaces.push(currentPort)
-      geometry.dispose()
-      indexed.dispose()
+      surfaces.push({ points, x: offsetX, y: offsetY, z, color, id: currentPort })
+      vertexCount += points.length / 3
     }
-    for (const port of displayMapPorts(map)) {
+    for (const port of ports) {
       currentPort = port.id
-      const w = port.width ?? 420,
-        h = port.height ?? 260,
-        stroke = Math.min(theme.portStrokeWidth, Math.min(w, h) * 0.075),
-        outline =
-          port.strokeColor === undefined || port.strokeColor === 0
-            ? theme.portStroke
-            : legacyColor(port.strokeColor)
+      const w = port.width ?? 420
+      const h = port.height ?? 260
+      const stroke = Math.min(theme.portStrokeWidth, Math.min(w, h) * 0.075)
+      const outline =
+        port.strokeColor === undefined || port.strokeColor === 0
+          ? theme.portStroke
+          : legacyColor(port.strokeColor)
       rounded(port.x, port.y, w, h, Math.min(w, h) / (port.radiusRatio ?? 10), 94, outline)
       rounded(
         port.x,
@@ -395,10 +425,22 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
           : legacyColor(port.fillColor),
       )
     }
+    // 면 수가 확정된 다음 최종 버퍼에 직접 기록하여 대형 임시 숫자 배열 복사 방지
+    const vertices = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3)
+    const colors = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3)
+    const tint = new THREE.Color()
+    let cursor = 0
+    for (const { points, x, y, z, color, id } of surfaces) {
+      tint.setHex(color)
+      for (let i = 0; i < points.length; i += 3) {
+        vertices.setXYZ(cursor, points[i] + x, points[i + 1] + y, z)
+        colors.setXYZ(cursor, tint.r, tint.g, tint.b)
+        cursor++
+      }
+      for (let i = 0; i < points.length; i += 9) portFaces.push(id)
+    }
     portMesh = new THREE.Mesh(
-      new THREE.BufferGeometry()
-        .setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-        .setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)),
+      new THREE.BufferGeometry().setAttribute('position', vertices).setAttribute('color', colors),
       new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     )
     portMesh.name = 'ports'
@@ -406,13 +448,13 @@ export const createMapTopology = (document: MapDocument, theme = mgsTheme(), mgs
     group.add(portMesh)
   }
   const captionVertices: number[] = []
-  for (const port of displayMapPorts(map)) {
+  for (const port of ports) {
     if (!port.name) continue
-    const end = portNameAnchor(port),
-      length = Math.hypot(end.x - port.x, end.y - port.y)
+    const end = portNameAnchor(port)
+    const length = Math.hypot(end.x - port.x, end.y - port.y)
     if (!length) continue
-    const dx = (-(end.y - port.y) / length) * 40,
-      dy = ((end.x - port.x) / length) * 40
+    const dx = (-(end.y - port.y) / length) * 40
+    const dy = ((end.x - port.x) / length) * 40
     captionVertices.push(
       port.x + dx,
       port.y + dy,

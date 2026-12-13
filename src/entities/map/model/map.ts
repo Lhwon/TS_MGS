@@ -1,8 +1,8 @@
 /**
-  ● 파일명: map.ts
-  ● 설명: 지도 데이터 계약과 형식 검증 및 초기 문서와 샘플 데이터 구성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: map.ts
+ * 설명: 지도 데이터 계약과 형식 검증 및 초기 문서와 샘플 데이터 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { validateAreas, type AreaData } from '@/entities/map/model/areas.ts'
 import {
@@ -292,7 +292,7 @@ const optionalFlags = (value: Record<string, unknown>, keys: string[]): Record<s
   for (const key of keys) {
     if (value[key] === undefined) continue
     if (typeof value[key] !== 'boolean') throw new Error(`${key}: boolean 값이 필요합니다.`)
-    result[key] = value[key] as boolean
+    result[key] = value[key]
   }
   return result
 }
@@ -373,8 +373,8 @@ export const parseDocument = (content: string): MapDocument => {
       result.controls = {}
       for (const direction of ['forward', 'backward'] as const)
         if (inputControls[direction] !== undefined) {
-          const values = record(inputControls[direction], '방향별 제어 설정'),
-            output: Record<string, number> = {}
+          const values = record(inputControls[direction], '방향별 제어 설정')
+          const output: Record<string, number> = {}
           for (const field of PATH_CONTROLS)
             if (values[field.key] !== undefined) {
               const value = numeric(values[field.key], field.label)
@@ -548,8 +548,8 @@ export const parseDocument = (content: string): MapDocument => {
       image.length > 16000000
     )
       throw new Error('도면 이미지 형식을 확인하세요.')
-    const width = numeric(drawing.width, '도면 폭'),
-      height = numeric(drawing.height, '도면 높이')
+    const width = numeric(drawing.width, '도면 폭')
+    const height = numeric(drawing.height, '도면 높이')
     if (width < 1 || height < 1 || width > 50000 || height > 50000)
       throw new Error('도면 크기를 확인하세요.')
     const scale =

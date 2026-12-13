@@ -1,14 +1,22 @@
 /**
-  ● 파일명: legacyWriter.ts
-  ● 설명: 원본 제어 레코드 보존과 직선 및 커브 경로의 JMAPX 저장 동기화
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: legacyWriter.ts
+ * 설명: 원본 제어 레코드 보존과 직선 및 커브 경로의 JMAPX 저장 동기화
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
-import { PORT_SETTINGS, PORT_RESERVATIONS, PORT_TAIL_FLAGS } from '@/entities/map/model/portSettings.ts'
+import {
+  PORT_SETTINGS,
+  PORT_RESERVATIONS,
+  PORT_TAIL_FLAGS,
+} from '@/entities/map/model/portSettings.ts'
 import { PATH_CONTROLS } from '@/entities/map/model/controls.ts'
 import { previewLegacy } from '@/entities/map/model/legacy.ts'
-import { parseDocument } from '@/entities/map/model/map.ts'
-import type { MapDocument, MapEdge, MapNode } from '@/entities/map/model/map.ts'
+import {
+  parseDocument,
+  type MapDocument,
+  type MapEdge,
+  type MapNode,
+} from '@/entities/map/model/map.ts'
 
 export interface LegacySource {
   content: string
@@ -160,7 +168,7 @@ export const serializeLegacy = (
     throw new Error('도면 기준 거리를 지정해 mm 축척을 확정한 후 JMAPX로 저장하세요.')
   const before = source?.baseline
   if (before && same(before, map) && !options.rebuildControls && !options.autoReverseOrthogonal)
-    return { content: source!.content, groups: source!.groups }
+    return { content: source.content, groups: source.groups }
   const lines = source?.content.replace(/^\uFEFF/, '').split(/\r?\n/) ?? []
   const header = lines[1]?.split('\t') ?? ['0', '-111', '0', '0', '1', '0', '0', '0', '']
   const nodeCount = Number(header[0])
@@ -209,8 +217,8 @@ export const serializeLegacy = (
     })
   )
     throw new Error('기존 커브의 연결 변경은 커브 체인을 함께 편집해야 합니다.')
-  const straightReferences = new Map<number, MapEdge>(),
-    firstConnections = new Map<number, MapEdge>()
+  const straightReferences = new Map<number, MapEdge>()
+  const firstConnections = new Map<number, MapEdge>()
   for (const edge of map.edges) {
     if (!firstConnections.has(edge.from)) firstConnections.set(edge.from, edge)
     const realId = nodes.get(edge.from)!.realId ?? edge.from
@@ -487,12 +495,12 @@ export const serializeLegacy = (
       }
     }
     for (const block of path.blocks) {
-      const target = Number(block[0]),
-        backward = Number(block[24]) === 2
+      const target = Number(block[0])
+      const backward = Number(block[24]) === 2
       const edge = edges.get(backward ? `${node.id}-${target}` : `${target}-${node.id}`)
       if (!edge) continue
-      const linked = nodes.get(target)!,
-        oldLinked = oldNodes.get(target)
+      const linked = nodes.get(target)!
+      const oldLinked = oldNodes.get(target)
       patch(block, oldLinked, linked, {
         realId: 1,
         uid: 26,
@@ -503,17 +511,17 @@ export const serializeLegacy = (
         noSendGoalLoaded: 13,
       })
       const direction = backward ? 'backward' : 'forward'
-      const control = edge.controls?.[direction],
-        oldControl = oldEdges.get(`${edge.from}-${edge.to}`)?.controls?.[direction]
+      const control = edge.controls?.[direction]
+      const oldControl = oldEdges.get(`${edge.from}-${edge.to}`)?.controls?.[direction]
       for (const field of PATH_CONTROLS)
         if (control?.[field.key] !== undefined && control[field.key] !== oldControl?.[field.key])
           block[field.column] = integer(control[field.key])
     }
     path.blocks = path.blocks.map((block) => {
-      const target = Number(block[0]),
-        backward = Number(block[24]) === 2,
-        key = backward ? `${node.id}-${target}` : `${target}-${node.id}`,
-        edge = edges.get(key)
+      const target = Number(block[0])
+      const backward = Number(block[24]) === 2
+      const key = backward ? `${node.id}-${target}` : `${target}-${node.id}`
+      const edge = edges.get(key)
       if (edge?.bays !== undefined && !same(edge.bays, oldEdges.get(key)?.bays))
         return [...block.slice(0, 54), String(edge.bays.length), ...edge.bays.map(String)]
       return block
@@ -730,7 +738,12 @@ export const serializeLegacy = (
     if (port.bays !== undefined && !same(port.bays, oldPorts.get(port.id)?.bays)) {
       if (!Number.isSafeInteger(bayCount) || bayCount < 0)
         throw new Error('포트 Bay 개수를 확인하세요.')
-      row.splice(reservationOffset, 1 + bayCount, String(port.bays.length), ...port.bays.map(String))
+      row.splice(
+        reservationOffset,
+        1 + bayCount,
+        String(port.bays.length),
+        ...port.bays.map(String),
+      )
       bayCount = port.bays.length
     }
     for (const [index, field] of PORT_TAIL_FLAGS.entries()) {

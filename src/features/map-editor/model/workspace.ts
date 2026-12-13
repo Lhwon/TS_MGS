@@ -1,0 +1,209 @@
+/**
+ * 파일명: workspace.ts
+ * 설명: 지도 작업 도구와 표시 상태 및 설정창 생명주기 관리
+ * 작성자: 이희원
+ * 작성일자: 2026-12-12
+ */
+
+import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import { mgsTheme, type PortDisplayType } from '@/entities/map/model/view.ts'
+import { emptyAreas, type AreaData } from '@/entities/map/model/areas.ts'
+import type { CurveOptions } from '@/entities/map/model/curve.ts'
+import type { MapDocument } from '@/entities/map/model/map.ts'
+
+export type Tool = 'select' | 'add' | 'connect' | 'pan' | 'measure'
+
+/**
+ * 문서 이력에 포함하지 않는 도구와 화면 표시 상태 구성
+ * @param document 현재 원본과 필터 표시 범위의 기준
+ * @param themeSource 열린 지도에 연결된 테마
+ * @param message 편집 대상 유효성 안내
+ * @returns 작업 영역 공개 상태와 문서 교체용 초기화 함수
+ */
+export const useMapWorkspace = (
+  document: Readonly<Ref<MapDocument>>,
+  themeSource: Readonly<Ref<string>>,
+  message: Ref<string>,
+) => {
+  const tool = ref<Tool>('select')
+  const renderPaused = ref(false)
+  const curveOptions = reactive<CurveOptions>({
+    force: false,
+    autoSelect: false,
+    reverse: false,
+    dynamicRadius: false,
+    radius: 1000,
+    angle: 90,
+    divide: 15,
+    direction: 0,
+  })
+  const curveSettingsOpen = ref(false)
+  const drawingOptions = reactive({
+    rightAngle: false,
+    xMagnet: false,
+    yMagnet: false,
+    checkOverlap: false,
+    autoPrevious: true,
+    autoConnectDelete: false,
+    autoReverseOrthogonal: false,
+  })
+
+  const portMode = ref(false)
+  const portDisplayType = ref<PortDisplayType>('')
+  const viewTurns = ref(0)
+  const showCrosshair = ref(true)
+  const vehiclePreviewMode = ref(false)
+  const pathPlanOpen = ref(false)
+  const pathPlanTargets = ref<number[]>([])
+  const pathPlanPreview = ref<number[]>([])
+
+  const shapeTool = ref<number | null>(null)
+  const nodeEditorOpen = ref(false)
+  const objectEditor = ref<'ports' | 'edges' | 'shapes' | 'portGroups' | null>(null)
+  const objectEditorTarget = ref<{ id?: string; nodeId?: number; add?: boolean }>()
+
+  /**
+   * 저장소 사용이 가능한 실행 환경에서 이전 밝기 설정을 복원하는 초기 테마 조회
+   * @returns 저장한 밝기 모드 또는 기본 라이트 모드
+   */
+  const readColorMode = (): 'light' | 'dark' => {
+    try {
+      return typeof window !== 'undefined' &&
+        window.localStorage.getItem('mgs-color-mode') === 'dark'
+        ? 'dark'
+        : 'light'
+    } catch {
+      return 'light'
+    }
+  }
+
+  const colorMode = ref<'light' | 'dark'>(readColorMode())
+
+  const theme = computed(() => mgsTheme(themeSource.value, colorMode.value))
+
+  /**
+   * 화면과 지도에 공통 적용할 밝기 모드를 전환하는 테마 변경
+   */
+  const toggleColorMode = () => {
+    colorMode.value = colorMode.value === 'light' ? 'dark' : 'light'
+    try {
+      window.localStorage.setItem('mgs-color-mode', colorMode.value)
+    } catch {
+      // 저장소 사용이 제한된 환경에서 메모리의 테마 상태를 유지하는 대체 처리
+    }
+  }
+
+  const operationsOpen = ref(false)
+  const operationTab = ref('nodes')
+  const areaEditorOpen = ref(false)
+  const teachingOpen = ref(false)
+  const areaCategory = ref<keyof AreaData>('bays')
+  // 파일 참조 번호와 분리한 현재 문서의 원본 행
+  const areaTarget = shallowRef<AreaData[keyof AreaData][number]>()
+
+  /**
+   * 원본 행이 유효할 때만 설정창 열기
+   * @param category 영역 분류
+   * @param row 목록에서 선택한 원본 행 또는 메뉴 진입 시 생략
+   */
+  const openAreaEditor = (category: keyof AreaData, row?: AreaData[keyof AreaData][number]) => {
+    if (
+      !Object.hasOwn(emptyAreas(), category) ||
+      (row !== undefined && !document.value.areas?.[category]?.some((item) => item === row))
+    ) {
+      message.value = '선택한 영역이 현재 지도에 없습니다.'
+      return
+    }
+    areaCategory.value = category
+    areaTarget.value = row
+    areaEditorOpen.value = true
+  }
+  watch(
+    areaEditorOpen,
+    (open) => {
+      if (!open) areaTarget.value = undefined
+    },
+    { flush: 'sync' },
+  )
+  const bayFilter = ref<number[]>([])
+  const availableBays = computed(() =>
+    [
+      ...new Set([
+        ...document.value.edges.flatMap((edge) => edge.bays ?? []),
+        ...document.value.ports.flatMap((port) => port.bays ?? []),
+        ...(document.value.areas?.bays.map((_, index) => index + 1) ?? []),
+      ]),
+    ].sort((a, b) => a - b),
+  )
+  const visibleDocument = computed(() => {
+    if (!bayFilter.value.length) return document.value
+    const selected = new Set(bayFilter.value)
+    const edges = document.value.edges.filter((edge) => edge.bays?.some((bay) => selected.has(bay)))
+    const ids = new Set(edges.flatMap((edge) => [edge.from, edge.to]))
+    return {
+      ...document.value,
+      nodes: document.value.nodes.filter((node) => ids.has(node.id)),
+      edges,
+      ports: document.value.ports.filter((port) => ids.has(port.nodeId)),
+      portGroups: document.value.portGroups?.filter(
+        (group) => group.nodeId !== undefined && ids.has(group.nodeId),
+      ),
+    }
+  })
+
+  /** 기존 표시 기본값을 유지하고 문서에 종속된 도구와 작업 대상만 초기화 */
+  const resetWorkspace = () => {
+    bayFilter.value = []
+    renderPaused.value = false
+    operationsOpen.value = false
+    areaEditorOpen.value = false
+    areaTarget.value = undefined
+    teachingOpen.value = false
+    objectEditor.value = null
+    objectEditorTarget.value = undefined
+    nodeEditorOpen.value = false
+    portMode.value = false
+    vehiclePreviewMode.value = false
+    pathPlanOpen.value = false
+    pathPlanTargets.value = []
+    pathPlanPreview.value = []
+    shapeTool.value = null
+    tool.value = 'select'
+  }
+
+  return {
+    state: {
+      tool,
+      renderPaused,
+      curveOptions,
+      curveSettingsOpen,
+      drawingOptions,
+      portMode,
+      portDisplayType,
+      viewTurns,
+      showCrosshair,
+      vehiclePreviewMode,
+      pathPlanOpen,
+      pathPlanTargets,
+      pathPlanPreview,
+      shapeTool,
+      nodeEditorOpen,
+      objectEditor,
+      objectEditorTarget,
+      colorMode,
+      theme,
+      toggleColorMode,
+      operationsOpen,
+      operationTab,
+      areaEditorOpen,
+      teachingOpen,
+      areaCategory,
+      areaTarget,
+      openAreaEditor,
+      bayFilter,
+      availableBays,
+      visibleDocument,
+    },
+    resetWorkspace,
+  }
+}

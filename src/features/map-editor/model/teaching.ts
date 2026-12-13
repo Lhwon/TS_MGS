@@ -1,8 +1,8 @@
 /**
-  ● 파일명: teaching.ts
-  ● 설명: 원본 Teaching 열 이름과 Real ID 기준으로 좌표 및 경로 제어와 포트 설정을 적용하는 편집
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: teaching.ts
+ * 설명: 원본 Teaching 열 이름과 Real ID 기준으로 좌표 및 경로 제어와 포트 설정을 적용하는 편집
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
 export interface TeachingSheet {
@@ -16,9 +16,9 @@ const key = (value: string) => value.replace(/\s+/g, '').toLowerCase()
 const readDelimited = (text: string) => {
   const separator = text.split(/\r?\n/)[0].includes('\t') ? '\t' : ','
   const rows: string[][] = []
-  let row: string[] = [],
-    cell = '',
-    quoted = false
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
     if (char === '"') {
@@ -65,9 +65,9 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
   if (/\.(csv|tsv)$/i.test(file.name))
     return [sheet(file.name, readDelimited((await file.text()).replace(/^\uFEFF/, '')))]
   if (!/\.xlsx$/i.test(file.name)) throw new Error('XLSX 또는 CSV / TSV 파일을 선택하세요.')
-  const bytes = new Uint8Array(await file.arrayBuffer()),
-    view = new DataView(bytes.buffer),
-    entries = new Map<string, { offset: number; size: number; method: number }>()
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const view = new DataView(bytes.buffer)
+  const entries = new Map<string, { offset: number; size: number; method: number }>()
   let end = -1
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--)
     if (view.getUint32(i, true) === 0x06054b50) {
@@ -77,19 +77,19 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
   if (end < 0) throw new Error('XLSX ZIP 정보를 찾지 못했습니다.')
   const count = view.getUint16(end + 10, true)
   if (count > 10000) throw new Error('XLSX 항목이 너무 많습니다.')
-  let offset = view.getUint32(end + 16, true),
-    total = 0
+  let offset = view.getUint32(end + 16, true)
+  let total = 0
   for (let i = 0; i < count; i++) {
     if (view.getUint32(offset, true) !== 0x02014b50)
       throw new Error('XLSX 디렉터리가 손상되었습니다.')
-    const flags = view.getUint16(offset + 8, true),
-      method = view.getUint16(offset + 10, true),
-      size = view.getUint32(offset + 20, true),
-      raw = view.getUint32(offset + 24, true),
-      length = view.getUint16(offset + 28, true),
-      extra = view.getUint16(offset + 30, true),
-      comment = view.getUint16(offset + 32, true),
-      local = view.getUint32(offset + 42, true)
+    const flags = view.getUint16(offset + 8, true)
+    const method = view.getUint16(offset + 10, true)
+    const size = view.getUint32(offset + 20, true)
+    const raw = view.getUint32(offset + 24, true)
+    const length = view.getUint16(offset + 28, true)
+    const extra = view.getUint16(offset + 30, true)
+    const comment = view.getUint16(offset + 32, true)
+    const local = view.getUint32(offset + 42, true)
     if (
       flags & 1 ||
       ![0, 8].includes(method) ||
@@ -104,23 +104,24 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
     })
     offset += 46 + length + extra + comment
   }
+  /** 티칭 자료의 XML 변환 */
   const xml = async (name: string) => {
     const entry = entries.get(name)
     if (!entry) return undefined
     if (view.getUint32(entry.offset, true) !== 0x04034b50)
       throw new Error('XLSX 항목이 손상되었습니다.')
     const start =
-        entry.offset +
-        30 +
-        view.getUint16(entry.offset + 26, true) +
-        view.getUint16(entry.offset + 28, true),
-      data = bytes.slice(start, start + entry.size)
+      entry.offset +
+      30 +
+      view.getUint16(entry.offset + 26, true) +
+      view.getUint16(entry.offset + 28, true)
+    const data = bytes.slice(start, start + entry.size)
     let result: Uint8Array
     if (entry.method === 0) result = data
     else {
       const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-      const reader = stream.getReader(),
-        chunks: Uint8Array[] = []
+      const reader = stream.getReader()
+      const chunks: Uint8Array[] = []
       let length = 0
       while (true) {
         const part = await reader.read()
@@ -144,38 +145,41 @@ export const readTeachingFile = async (file: File): Promise<TeachingSheet[]> => 
     if (doc.getElementsByTagName('parsererror').length) throw new Error('XLSX XML을 확인하세요.')
     return doc
   }
+  /** 대상 요소 목록 조회 */
   const elements = (root: Document | Element, name: string) =>
-      Array.from(root.getElementsByTagNameNS('*', name)),
-    strings = await xml('xl/sharedStrings.xml'),
-    shared = strings
-      ? elements(strings, 'si').map((item) =>
-          elements(item, 't')
-            .map((text) => text.textContent ?? '')
-            .join(''),
-        )
-      : [],
-    workbook = await xml('xl/workbook.xml'),
-    relations = await xml('xl/_rels/workbook.xml.rels')
+    Array.from(root.getElementsByTagNameNS('*', name))
+  const strings = await xml('xl/sharedStrings.xml')
+  const shared = strings
+    ? elements(strings, 'si').map((item) =>
+        elements(item, 't')
+          .map((text) => text.textContent ?? '')
+          .join(''),
+      )
+    : []
+  const workbook = await xml('xl/workbook.xml')
+  const relations = await xml('xl/_rels/workbook.xml.rels')
   if (!workbook || !relations) throw new Error('XLSX 통합 문서 정보를 찾지 못했습니다.')
   const results: TeachingSheet[] = []
   for (const item of elements(workbook, 'sheet')) {
     const id = item.getAttributeNS(
-        'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-        'id',
-      ),
-      relation = elements(relations, 'Relationship').find((row) => row.getAttribute('Id') === id)
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+      'id',
+    )
+    const relation = elements(relations, 'Relationship').find(
+      (row) => row.getAttribute('Id') === id,
+    )
     if (!relation || relation.getAttribute('TargetMode') === 'External') continue
     const target = new URL(
-        relation.getAttribute('Target') ?? '',
-        'https://local/xl/',
-      ).pathname.slice(1),
-      doc = await xml(target)
+      relation.getAttribute('Target') ?? '',
+      'https://local/xl/',
+    ).pathname.slice(1)
+    const doc = await xml(target)
     if (!doc) continue
     const rows = elements(doc, 'row').map((row) => {
       const values: string[] = []
       for (const cell of elements(row, 'c')) {
-        const address = cell.getAttribute('r') ?? '',
-          letters = /^[A-Z]+/.exec(address)?.[0] ?? 'A'
+        const address = cell.getAttribute('r') ?? ''
+        const letters = /^[A-Z]+/.exec(address)?.[0] ?? 'A'
         let column = 0
         for (const char of letters) column = column * 26 + char.charCodeAt(0) - 64
         const value = elements(cell, 'v')[0]?.textContent ?? ''
@@ -205,35 +209,37 @@ export const applyTeaching = (
   if (input.units !== 'mm')
     throw new Error('Teaching 좌표는 mm입니다. 도면 축척을 먼저 확정하세요.')
   if (rows.length > 15000) throw new Error('Teaching 행이 너무 많습니다.')
-  const map = validateOnly ? input : structuredClone(input),
-    results: string[] = [],
-    moved = new Set<number>()
+  const map = validateOnly ? input : structuredClone(input)
+  const results: string[] = []
+  const moved = new Set<number>()
   for (const [index, source] of rows.entries()) {
     const row = Object.fromEntries(
-        Object.entries(source).map(([name, value]) => [key(name), String(value).trim()]),
-      ),
-      get = (name: string) => {
-        const value = row[key(name)]
-        return value && value !== '-' ? value : undefined
-      },
-      number = (name: string, min = -1e9, max = 1e9) => {
-        const value = get(name)
-        if (value === undefined) return undefined
-        const parsed = Number(value.replaceAll(',', ''))
-        if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max)
-          throw new Error(`${index + 2}행 ${name} 값을 확인하세요.`)
-        return parsed
-      }
-    const real = number('Node'),
-      found = map.nodes.filter((node) => node.realId === real && !node.virtual),
-      node = real === undefined ? undefined : found[0]
+      Object.entries(source).map(([name, value]) => [key(name), String(value).trim()]),
+    )
+    /** 티칭 필드 조회 */
+    const get = (name: string) => {
+      const value = row[key(name)]
+      return value && value !== '-' ? value : undefined
+    }
+    /** 허용 범위 안의 티칭 정수값 검증 */
+    const number = (name: string, min = -1e9, max = 1e9) => {
+      const value = get(name)
+      if (value === undefined) return undefined
+      const parsed = Number(value.replaceAll(',', ''))
+      if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max)
+        throw new Error(`${index + 2}행 ${name} 값을 확인하세요.`)
+      return parsed
+    }
+    const real = number('Node')
+    const found = map.nodes.filter((node) => node.realId === real && !node.virtual)
+    const node = real === undefined ? undefined : found[0]
     if (real !== undefined && (found.length !== 1 || !node))
       throw new Error(`${index + 2}행 Real ID ${real}가 없거나 중복되었습니다.`)
     if (node) {
-      const x = (number('X(mm)') ?? node.x) + (number('XOffset(mm)') ?? 0),
-        y = (number('Y(mm)') ?? node.y) + (number('YOffset(mm)') ?? 0),
-        dx = x - node.x,
-        dy = y - node.y
+      const x = (number('X(mm)') ?? node.x) + (number('XOffset(mm)') ?? 0)
+      const y = (number('Y(mm)') ?? node.y) + (number('YOffset(mm)') ?? 0)
+      const dx = x - node.x
+      const dy = y - node.y
       if (Math.abs(x) > 1e9 || Math.abs(y) > 1e9)
         throw new Error('Teaching 좌표 범위를 초과했습니다.')
       if (!validateOnly) {
@@ -291,8 +297,8 @@ export const applyTeaching = (
           throw new Error('Reverse는 Y 또는 N입니다.')
         control.reverse = reverse.toUpperCase() === 'Y' ? 1 : 0
       }
-      const speed = number('Speed(cm/sec)', 0, 255) ?? number('Speed(cm/s)', 0, 255),
-        metres = number('Speed(m/min)', 0, 153)
+      const speed = number('Speed(cm/sec)', 0, 255) ?? number('Speed(cm/s)', 0, 255)
+      const metres = number('Speed(m/min)', 0, 153)
       if (speed !== undefined || metres !== undefined)
         control.controlSpeed = speed ?? Math.trunc((metres! * 100) / 60)
       if (!validateOnly) {
@@ -322,8 +328,8 @@ export const applyTeaching = (
   const nodes = new Map(map.nodes.map((node) => [node.id, node]))
   for (const edge of map.edges)
     if (moved.has(edge.from) || moved.has(edge.to)) {
-      const a = nodes.get(edge.from)!,
-        b = nodes.get(edge.to)!
+      const a = nodes.get(edge.from)!
+      const b = nodes.get(edge.to)!
       edge.distance = Math.trunc(Math.hypot(b.x - a.x, b.y - a.y))
     }
   return { map: parseDocument(JSON.stringify(map)), results }

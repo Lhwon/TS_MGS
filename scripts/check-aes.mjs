@@ -1,17 +1,15 @@
 /**
-  ● 파일명: check-aes.mjs
-  ● 설명: AES 경로 순서와 현재 및 다음 위치 충돌 차이 및 원본 파일 형식의 회귀 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: check-aes.mjs
+ * 설명: AES 경로 순서와 현재 및 다음 위치 충돌 차이 및 원본 파일 형식의 회귀 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 import path from 'node:path'
 const require = createRequire(import.meta.url)
-const {
-  chromium,
-} = require('./playwright.cjs')
+const { chromium } = require('./playwright.cjs')
 const server = await createServer({
   root: path.resolve(import.meta.dirname, '..'),
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
@@ -64,8 +62,8 @@ try {
       ])
     )
       throw Error('AES planning order or PRE/NEXT/BOTH: ' + JSON.stringify(lines))
-    const native = serializeLegacy(map),
-      baseline = previewLegacy(native.content, 'aes.jmapx')
+    const native = serializeLegacy(map)
+    const baseline = previewLegacy(native.content, 'aes.jmapx')
     const restored = makeAesData(baseline, vehicle, { ...native, baseline })
     if (restored.content !== output.content) throw Error('AES native reference mismatch')
     const read = readAesVehicle(

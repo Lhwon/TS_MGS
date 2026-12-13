@@ -1,8 +1,8 @@
 /**
-  ● 파일명: nativeSnapshot.ts
-  ● 설명: 저장 결과의 UID와 자동 차량 각도 및 연결 거리와 기본값을 편집 문서에도 반영하는 원본 동기화
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: nativeSnapshot.ts
+ * 설명: 저장 결과의 UID와 자동 차량 각도 및 연결 거리와 기본값을 편집 문서에도 반영하는 원본 동기화
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import {
   serializeLegacy,
@@ -17,12 +17,12 @@ export const serializeLegacySnapshot = (
   source?: LegacySource | null,
   options: LegacyWriteOptions = {},
 ) => {
-  const output = serializeLegacy(map, source, options),
-    native = previewLegacy(output.content, map.name, output.groups),
-    nodes = new Map(native.nodes.map((node) => [node.id, node])),
-    edges = new Map(native.edges.map((edge) => [`${edge.from}-${edge.to}`, edge])),
-    ports = new Map(native.ports.map((port) => [port.id, port])),
-    groups = new Map(native.portGroups?.map((group) => [group.id, group]) ?? [])
+  const output = serializeLegacy(map, source, options)
+  const native = previewLegacy(output.content, map.name, output.groups)
+  const nodes = new Map(native.nodes.map((node) => [node.id, node]))
+  const edges = new Map(native.edges.map((edge) => [`${edge.from}-${edge.to}`, edge]))
+  const ports = new Map(native.ports.map((port) => [port.id, port]))
+  const groups = new Map(native.portGroups?.map((group) => [group.id, group]) ?? [])
   return {
     ...output,
     map: {

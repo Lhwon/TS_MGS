@@ -1,8 +1,8 @@
 /**
-  ● 파일명: aes.ts
-  ● 설명: 원본 차량 외곽 표본과 경로 순서로 현재 및 다음 위치의 AES 충돌 데이터를 구성하는 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: aes.ts
+ * 설명: 원본 차량 외곽 표본과 경로 순서로 현재 및 다음 위치의 AES 충돌 데이터를 구성하는 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { serializeLegacy, type LegacySource } from '@/entities/map/model/legacyWriter.ts'
 import { type MapDocument } from '@/entities/map/model/map.ts'
@@ -80,8 +80,8 @@ export const readAesVehicle = (content: string): AesVehicle => {
       if (field) values[field[1].toLowerCase()] = Number(field[2].trim())
     }
   }
-  const width = values.width ?? 1370,
-    height = values.height ?? 900
+  const width = values.width ?? 1370
+  const height = values.height ?? 900
   return validateAesVehicle({
     width,
     height,
@@ -95,13 +95,13 @@ export const readAesVehicle = (content: string): AesVehicle => {
 
 /** 정수 각도로 회전한 차량의 원본 모서리 순서를 구성하는 외곽 좌표 계산 */
 const corners = (vehicle: AesVehicle, degree: number, expansion: number): Point[] => {
-  const left = vehicle.leftWidth + expansion,
-    right = vehicle.width - vehicle.leftWidth + expansion,
-    top = vehicle.topHeight + expansion,
-    bottom = vehicle.height - vehicle.topHeight + expansion,
-    radian = (degree * Math.PI) / 180,
-    cos = Math.cos(radian),
-    sin = Math.sin(radian)
+  const left = vehicle.leftWidth + expansion
+  const right = vehicle.width - vehicle.leftWidth + expansion
+  const top = vehicle.topHeight + expansion
+  const bottom = vehicle.height - vehicle.topHeight + expansion
+  const radian = (degree * Math.PI) / 180
+  const cos = Math.cos(radian)
+  const sin = Math.sin(radian)
   return [
     { x: -left * cos - bottom * sin, y: -left * sin + bottom * cos },
     { x: right * cos - bottom * sin, y: right * sin + bottom * cos },
@@ -112,12 +112,14 @@ const corners = (vehicle: AesVehicle, degree: number, expansion: number): Point[
 
 /** 원본 정수 나눗셈에 따른 변별 표본을 차례대로 구성하는 차량 외곽 분할 */
 const sampleContour = (vehicle: AesVehicle, degree: number) => {
-  const vertices = corners(vehicle, degree, 0),
-    samples: Point[] = []
+  const vertices = corners(vehicle, degree, 0)
+  const samples: Point[] = []
   for (let side = 0; side < 4; side++) {
-    const start = vertices[side],
-      end = vertices[(side + 1) % 4],
-      count = Math.trunc((side % 2 === 0 ? vehicle.width : vehicle.height) / vehicle.sampleLength)
+    const start = vertices[side]
+    const end = vertices[(side + 1) % 4]
+    const count = Math.trunc(
+      (side % 2 === 0 ? vehicle.width : vehicle.height) / vehicle.sampleLength,
+    )
     for (let index = 0; index < count; index++)
       samples.push({
         x: start.x + ((end.x - start.x) / count) * index,
@@ -130,12 +132,12 @@ const sampleContour = (vehicle: AesVehicle, degree: number) => {
 /** 원본 수평 반직선 교점 규칙으로 표본의 장애물 내부 포함을 확인하는 충돌 판정 */
 const collides = (samples: Point[], obstacle: Point[], delta: Point) => {
   for (const sample of samples) {
-    const x = sample.x + delta.x,
-      y = sample.y + delta.y
+    const x = sample.x + delta.x
+    const y = sample.y + delta.y
     let crosses = 0
     for (let index = 0; index < 4; index++) {
-      const start = obstacle[index],
-        end = obstacle[(index + 1) % 4]
+      const start = obstacle[index]
+      const end = obstacle[(index + 1) % 4]
       if (
         start.y > y !== end.y > y &&
         x < ((end.x - start.x) * (y - start.y)) / (end.y - start.y) + start.x
@@ -149,11 +151,11 @@ const collides = (samples: Point[], obstacle: Point[], delta: Point) => {
 
 /** 저장 대상과 동일한 계획 경로의 인덱스 및 수동각과 후진각을 해석하는 AES 입력 구성 */
 const planningConnections = (map: MapDocument, source?: LegacySource | null) => {
-  const content = serializeLegacy(map, source).content,
-    lines = content.replace(/^\uFEFF/, '').split(/\r?\n/),
-    header = lines[1].split('\t'),
-    nodes = new Map(map.nodes.map((node) => [node.id, node])),
-    connections: Connection[] = []
+  const content = serializeLegacy(map, source).content
+  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/)
+  const header = lines[1].split('\t')
+  const nodes = new Map(map.nodes.map((node) => [node.id, node]))
+  const connections: Connection[] = []
   const sorted = [...nodes.keys()].sort((a, b) => a - b)
   if (sorted.some((id, index) => id !== index + 1))
     throw new Error('AES 생성 전에 연속 노드 ID를 적용하세요.')
@@ -162,13 +164,13 @@ const planningConnections = (map: MapDocument, source?: LegacySource | null) => 
     .map((line) => line.split('\t'))
     .sort((a, b) => Number(a[0]) - Number(b[0]))
   for (const row of rows) {
-    const head = Number(row[0]),
-      pre = nodes.get(head)
+    const head = Number(row[0])
+    const pre = nodes.get(head)
     if (!pre) throw new Error('계획 경로의 기준 노드가 없습니다.')
     let offset = 25
     for (let index = 0; index < Number(row[9]); index++) {
-      const target = Number(row[offset]),
-        next = nodes.get(target)
+      const target = Number(row[offset])
+      const next = nodes.get(target)
       if (!next) throw new Error('계획 경로의 연결 노드가 없습니다.')
       let angle = Math.fround(Number(row[offset + 15]) / 1000)
       if (Number(row[offset + 16]) === 1) angle = (((angle - 180) % 360) + 360) % 360
@@ -192,12 +194,12 @@ const planningConnections = (map: MapDocument, source?: LegacySource | null) => 
 
 /** 경로별 현재와 다음 위치의 충돌 인덱스 및 노드 목록을 원본 AESX 형식으로 구성하는 데이터 생성 */
 export const makeAesData = (map: MapDocument, input: AesVehicle, source?: LegacySource | null) => {
-  const vehicle = validateAesVehicle(input),
-    connections = planningConnections(map, source),
-    radius = vehicle.width * vehicle.searchRatio,
-    cellSize = Math.max(1, radius + 1),
-    cells = new Map<string, Connection[]>(),
-    contours = new Map<number, { vehicle: Point[]; obstacle: Point[] }>()
+  const vehicle = validateAesVehicle(input)
+  const connections = planningConnections(map, source)
+  const radius = vehicle.width * vehicle.searchRatio
+  const cellSize = Math.max(1, radius + 1)
+  const cells = new Map<string, Connection[]>()
+  const contours = new Map<number, { vehicle: Point[]; obstacle: Point[] }>()
   for (const connection of connections) {
     const key = `${Math.floor(connection.pre.x / cellSize)},${Math.floor(connection.pre.y / cellSize)}`
     if (!cells.has(key)) cells.set(key, [])
@@ -208,8 +210,8 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
         obstacle: corners(vehicle, connection.degree, vehicle.detectionDistance),
       })
   }
-  const pathRows: string[] = [],
-    nodeRows: string[] = []
+  const pathRows: string[] = []
+  const nodeRows: string[] = []
   const review: {
     index: number
     head: number
@@ -219,9 +221,9 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
   }[] = []
   let collisionCount = 0
   for (const connection of connections) {
-    const x = Math.floor(connection.pre.x / cellSize),
-      y = Math.floor(connection.pre.y / cellSize),
-      candidates: Connection[] = []
+    const x = Math.floor(connection.pre.x / cellSize)
+    const y = Math.floor(connection.pre.y / cellSize)
+    const candidates: Connection[] = []
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
         for (const other of cells.get(`${x + dx},${y + dy}`) ?? [])
@@ -232,8 +234,8 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
           )
             candidates.push(other)
     candidates.sort((a, b) => a.index - b.index)
-    const paths: number[][] = [[], [], [], []],
-      nodes: number[][] = [[], [], [], []]
+    const paths: number[][] = [[], [], [], []]
+    const nodes: number[][] = [[], [], [], []]
     for (const [index, position] of ['pre', 'next'].entries()) {
       for (const other of candidates)
         if (

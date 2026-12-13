@@ -1,8 +1,8 @@
 /**
-  ● 파일명: areas.ts
-  ● 설명: 원본 Bay와 Zone 및 그룹과 Offset 및 Port Limit 데이터의 해석과 검증 및 저장
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: areas.ts
+ * 설명: 원본 Bay와 Zone 및 그룹과 Offset 및 Port Limit 데이터의 해석과 검증 및 저장
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 export interface AreaData {
   bays: { name: string; zone: string }[]
@@ -18,6 +18,7 @@ export interface AreaData {
   offsets: { name: string; realId: number; offset: number; groups: number[] }[]
   limits: { name: string; loadLimit: number; unloadLimit: number }[]
 }
+/** 빈 영역 자료 초기화 */
 export const emptyAreas = (): AreaData => ({
   bays: [],
   groups: [],
@@ -29,18 +30,21 @@ export const emptyAreas = (): AreaData => ({
 export const validateAreas = (input: unknown, strict = false): AreaData => {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('영역 데이터 형식을 확인하세요.')
-  const value = input as Record<string, unknown>,
-    result = emptyAreas()
+  const value = input as Record<string, unknown>
+  const result = emptyAreas()
+  /** 영역 파일의 문자열 필드 해석 */
   const text = (value: unknown) => {
     if (typeof value !== 'string' || !value.trim() || value.length > 300 || /[\t\r\n]/.test(value))
       throw new Error('영역 이름을 확인하세요.')
     return value
   }
+  /** 영역 파일의 숫자 필드 해석 */
   const number = (value: unknown) => {
     if (!Number.isSafeInteger(value) || Math.abs(Number(value)) > 1e9)
       throw new Error('영역 설정은 정수로 입력하세요.')
     return Number(value)
   }
+  /** 허용 길이 안에서 목록 해석 */
   const list = (value: unknown, maximum: number) => {
     if (!Array.isArray(value) || value.length > 10000) throw new Error('영역 목록을 확인하세요.')
     const result = value.map(number)
@@ -95,13 +99,15 @@ export const validateAreas = (input: unknown, strict = false): AreaData => {
 }
 /** 원본 DATA 폴더의 명명 규칙과 가변 길이 목록으로 영역 파일을 해석하는 입력 */
 export const parseAreaFiles = (files: Record<string, string>): AreaData => {
-  const data = emptyAreas(),
-    lines = (name: string) =>
-      (files[name] ?? '')
-        .replace(/^\uFEFF/, '')
-        .split(/\r?\n/)
-        .filter((line) => line.trim())
-        .map((line) => line.split('\t'))
+  const data = emptyAreas()
+  /** 영역 파일의 줄 단위 변환 */
+  const lines = (name: string) =>
+    (files[name] ?? '')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .filter((line) => line.trim())
+      .map((line) => line.split('\t'))
+  /** 허용 길이 안에서 목록 해석 */
   const list = (row: string[], offset: number) => {
     const count = Number(row[offset])
     if (
@@ -138,9 +144,10 @@ export const parseAreaFiles = (files: Record<string, string>): AreaData => {
 }
 /** 원본과 같은 탭 구분 및 한 기반 참조로 영역 데이터 파일을 구성하는 저장 */
 export const serializeAreas = (input: AreaData): Record<string, string> => {
-  const data = validateAreas(input, true),
-    rows = (values: (string | number)[][]) =>
-      values.map((row) => row.join('\t') + '\t').join('\r\n') + (values.length ? '\r\n' : '')
+  const data = validateAreas(input, true)
+  /** 영역 레코드 변환 */
+  const rows = (values: (string | number)[][]) =>
+    values.map((row) => row.join('\t') + '\t').join('\r\n') + (values.length ? '\r\n' : '')
   return {
     bay: rows(data.bays.map((row) => [row.name, row.zone])),
     bay_group: rows(

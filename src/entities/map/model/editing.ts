@@ -1,8 +1,8 @@
 /**
-  ● 파일명: editing.ts
-  ● 설명: 지도 객체 생성과 연결 참조 변경 및 일괄 편집 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: editing.ts
+ * 설명: 지도 객체 생성과 연결 참조 변경 및 일괄 편집 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
 import {
@@ -103,7 +103,9 @@ export const createMapNode = (
   realId:
     Math.max(
       0,
-      ...map.nodes.filter((node) => !node.virtual && !node.curve).map((node) => node.realId ?? node.id),
+      ...map.nodes
+        .filter((node) => !node.virtual && !node.curve)
+        .map((node) => node.realId ?? node.id),
     ) + 1,
   direction: 1,
   ...attributes,
@@ -115,7 +117,11 @@ export const createMapNode = (
  * @param node 변경 대상 노드
  * @param patch 변경할 노드 속성
  */
-export const patchMapNode = (map: MapDocument, node: MapNode, patch: Partial<Omit<MapNode, 'id'>>) => {
+export const patchMapNode = (
+  map: MapDocument,
+  node: MapNode,
+  patch: Partial<Omit<MapNode, 'id'>>,
+) => {
   const { x: previousX, y: previousY } = node
   Object.assign(node, patch)
   const dx = node.x - previousX
@@ -142,8 +148,7 @@ export const patchMapNode = (map: MapDocument, node: MapNode, patch: Partial<Omi
  * @param reconnect 삭제 전 이웃을 연결하는 수동 편집 옵션 처리
  */
 export const removeMapNode = (map: MapDocument, node: MapNode, reconnect?: () => void) => {
-  if (node.removable === false)
-    throw new Error(`N${node.id}의 Removable 설정이 해제되어 있습니다.`)
+  if (node.removable === false) throw new Error(`N${node.id}의 Removable 설정이 해제되어 있습니다.`)
   reconnect?.()
   map.nodes = map.nodes.filter((item) => item.id !== node.id)
   map.edges = map.edges.filter((edge) => edge.from !== node.id && edge.to !== node.id)
@@ -263,20 +268,19 @@ export const editMapObjects = (
         created = createMapEdge(id || `E-${crypto.randomUUID()}`, attributes)
       else if (key === 'ports')
         created = createMapPort(id || `P-${crypto.randomUUID().slice(0, 8)}`, attributes)
-      else
-        created = createMapShape(map, attributes, id ? Number(id) : undefined)
+      else created = createMapShape(map, attributes, id ? Number(id) : undefined)
       id = String(created.id)
       if (objects.some((item) => String(item.id) === id))
         throw new Error(`중복 객체 ${id} 생성 요청입니다.`)
-      objects.push(created as Record<string, unknown>)
+      objects.push(created)
     }
     results.push({ entity: command.entity, id, operation: command.operation })
   }
   repairPortGroups(map)
   const nodes = new Map(map.nodes.map((node) => [node.id, node]))
   for (const edge of map.edges) {
-    const a = nodes.get(edge.from),
-      b = nodes.get(edge.to)
+    const a = nodes.get(edge.from)
+    const b = nodes.get(edge.to)
     if (a && b) edge.distance = Math.round(Math.hypot(a.x - b.x, a.y - b.y))
   }
   return { map: parseDocument(JSON.stringify(map)), results }

@@ -1,16 +1,16 @@
 /**
-  ● 파일명: selection.ts
-  ● 설명: 선택 노드와 연결 정보를 요약하고 위치 계산 및 복제와 삭제를 원자적으로 적용하는 편집
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: selection.ts
+ * 설명: 선택 노드와 연결 정보를 요약하고 위치 계산 및 복제와 삭제를 원자적으로 적용하는 편집
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { expandCurveSelection } from '@/entities/map/model/curveSelection.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import { editMapObjects } from '@/entities/map/model/editing.ts'
 /** 실제 선택 노드의 좌표와 연결 경계 및 중심을 계산하는 선택 조회 */
 export const inspectSelectedNodes = (map: MapDocument, nodeIds: number[]) => {
-  const ids = new Set(nodeIds),
-    nodes = map.nodes.filter((node) => ids.has(node.id))
+  const ids = new Set(nodeIds)
+  const nodes = map.nodes.filter((node) => ids.has(node.id))
   const connected = map.edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to))
   const bounds = nodes.length
     ? {
@@ -106,8 +106,8 @@ export const editSelectedNodes = (
   const selection = inspectSelectedNodes(map, nodeIds)
   if (!selection.count || selection.count !== new Set(nodeIds).size)
     throw new Error('선택 노드를 다시 확인하세요.')
-  const ids = new Set(nodeIds),
-    operation = String(args.operation)
+  const ids = new Set(nodeIds)
+  const operation = String(args.operation)
   const operations: {
     entity: string
     operation: string

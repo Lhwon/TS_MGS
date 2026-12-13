@@ -1,14 +1,17 @@
 /**
-  ● 파일명: operations.ts
-  ● 설명: 원본 연결과 포트 참조를 유지하는 경로 분할과 식별자 재정렬 및 좌표 변환
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-17
+ * 파일명: operations.ts
+ * 설명: 원본 연결과 포트 참조를 유지하는 경로 분할과 식별자 재정렬 및 좌표 변환
+ * 작성자: 이희원
+ * 작성일자: 2026-11-17
  */
 import { parseDocument, MAX_NODES, type MapDocument } from '@/entities/map/model/map.ts'
 /** 원본 UID와 실제 연결을 유지하며 불연속 로컬 식별자를 연속 번호로 바꾸는 재정렬 */
 export const renumberMap = (input: MapDocument) => {
-  const map = structuredClone(input),
-    refs = new Map([...map.nodes].sort((a, b) => a.id - b.id).map((node, i) => [node.id, i + 1]))
+  const map = structuredClone(input)
+  const refs = new Map(
+    [...map.nodes].sort((a, b) => a.id - b.id).map((node, i) => [node.id, i + 1]),
+  )
+  /** 변경된 번호가 있는 참조만 치환 */
   const id = (value: number) => refs.get(value) ?? value
   for (const node of map.nodes) {
     node.id = id(node.id)
@@ -41,23 +44,23 @@ export const subdividePaths = (input: MapDocument, spacing: number, nodeIds?: nu
     )
   if (!Number.isSafeInteger(spacing) || spacing < 1 || spacing > 1e8)
     throw new Error('노드 간격은 양의 정수 mm로 지정하세요.')
-  const map = structuredClone(input),
-    selected = nodeIds ? new Set(nodeIds) : null,
-    nodes = new Map(map.nodes.map((node) => [node.id, node])),
-    edges: MapDocument['edges'] = []
-  let nextId = Math.max(0, ...map.nodes.map((node) => node.id)),
-    uid = Math.max(0, ...map.nodes.map((node) => node.uid ?? node.id)),
-    realId = Math.max(
-      0,
-      ...map.nodes.filter((node) => !node.virtual).map((node) => node.realId ?? node.id),
-    )
-  let added = 0,
-    changed = 0
+  const map = structuredClone(input)
+  const selected = nodeIds ? new Set(nodeIds) : null
+  const nodes = new Map(map.nodes.map((node) => [node.id, node]))
+  const edges: MapDocument['edges'] = []
+  let nextId = Math.max(0, ...map.nodes.map((node) => node.id))
+  let uid = Math.max(0, ...map.nodes.map((node) => node.uid ?? node.id))
+  let realId = Math.max(
+    0,
+    ...map.nodes.filter((node) => !node.virtual).map((node) => node.realId ?? node.id),
+  )
+  let added = 0
+  let changed = 0
   const created = new Map<string, { id: number; x: number; y: number }[]>()
   for (const edge of map.edges) {
-    const a = nodes.get(edge.from)!,
-      b = nodes.get(edge.to)!,
-      length = Math.hypot(b.x - a.x, b.y - a.y)
+    const a = nodes.get(edge.from)!
+    const b = nodes.get(edge.to)!
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
     if ((selected && (!selected.has(a.id) || !selected.has(b.id))) || length <= spacing) {
       edges.push(edge)
       continue
@@ -70,8 +73,8 @@ export const subdividePaths = (input: MapDocument, spacing: number, nodeIds?: nu
     let middle = created.get(key)
     if (!middle) {
       middle = []
-      const first = a.id < b.id ? a : b,
-        last = a.id < b.id ? b : a
+      const first = a.id < b.id ? a : b
+      const last = a.id < b.id ? b : a
       const count = Math.ceil(length / spacing) - 1
       if (map.nodes.length + count > MAX_NODES)
         throw new Error('분할 후 노드가 15,000개를 초과합니다. 간격이나 범위를 조정하세요.')
@@ -96,8 +99,8 @@ export const subdividePaths = (input: MapDocument, spacing: number, nodeIds?: nu
     }
     const chain = [a, ...(a.id < b.id ? middle : [...middle].reverse()), b]
     for (let i = 1; i < chain.length; i++) {
-      const from = chain[i - 1],
-        to = chain[i]
+      const from = chain[i - 1]
+      const to = chain[i]
       edges.push({
         ...edge,
         id: `${edge.id}-S${i}`,
@@ -131,22 +134,23 @@ export const shortestMapPath = (
   for (const node of map.nodes) adjacency.set(node.id, [])
   const assignedBays = new Set(vehicleBays)
   for (const edge of map.edges) {
-    if (assignedBays.size && edge.bays?.length && !edge.bays.some((id) => assignedBays.has(id))) continue
-    const a = nodes.get(edge.from)!,
-      b = nodes.get(edge.to)!,
-      distance =
-        edge.distance !== undefined && edge.distance >= 0
-          ? edge.distance
-          : Math.hypot(b.x - a.x, b.y - a.y)
+    if (assignedBays.size && edge.bays?.length && !edge.bays.some((id) => assignedBays.has(id)))
+      continue
+    const a = nodes.get(edge.from)!
+    const b = nodes.get(edge.to)!
+    const distance =
+      edge.distance !== undefined && edge.distance >= 0
+        ? edge.distance
+        : Math.hypot(b.x - a.x, b.y - a.y)
     adjacency.get(a.id)!.push({ to: b.id, distance })
     if ((edge.direction ?? 1) === 1) adjacency.get(b.id)!.push({ to: a.id, distance })
   }
-  const distances = new Map<number, number>([[start, 0]]),
-    previous = new Map<number, number>(),
-    visited = new Set<number>()
+  const distances = new Map<number, number>([[start, 0]])
+  const previous = new Map<number, number>()
+  const visited = new Set<number>()
   while (true) {
-    let current: number | undefined,
-      best = Infinity
+    let current: number | undefined
+    let best = Infinity
     for (const [id, distance] of distances)
       if (!visited.has(id) && distance < best) {
         best = distance

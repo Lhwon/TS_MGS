@@ -1,8 +1,8 @@
 /**
-  ● 파일명: view.ts
-  ● 설명: 지도 표시 옵션과 식별 라벨 및 원본 색상과 테마 설정 해석
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: view.ts
+ * 설명: 지도 표시 옵션과 식별 라벨 및 원본 색상과 테마 설정 해석
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { systemPalette } from '@/shared/theme/palette.ts'
 import type { MapNode, MapDocument, MapPort } from '@/entities/map/model/map.ts'
@@ -75,7 +75,7 @@ export const mapDraftSymbolScale = (map?: MapDocument): number => {
   const drawing = map.drawing
   const width = drawing?.width ?? 1500
   const height = drawing?.height ?? 1500
-  return Math.max(0.005, Math.max(width, height) * (drawing?.workingScale ?? 1) / 15000)
+  return Math.max(0.005, (Math.max(width, height) * (drawing?.workingScale ?? 1)) / 15000)
 }
 
 export const DEFAULT_LAYERS: Layers = {
@@ -171,7 +171,7 @@ export const mgsTheme = (content = '', mode?: 'light' | 'dark') => {
     } else {
       const pair = /^([^=;]+)=(-?\d+(?:\.\d+)?)\s*(?:;.*)?$/.exec(line)
       if (pair && current && Number.isFinite(Number(pair[2])))
-        sections[current]![pair[1]!.trim().toLowerCase()] = Number(pair[2])
+        sections[current][pair[1].trim().toLowerCase()] = Number(pair[2])
     }
   }
   const selected = sections.theme?.selected_theme ?? 0

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: automaticControls.ts
-  ● 설명: 원본 Control Map Data의 회전과 목표 전송 및 명령 유지 플래그를 계산하는 일괄 설정
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: automaticControls.ts
+ * 설명: 원본 Control Map Data의 회전과 목표 전송 및 명령 유지 플래그를 계산하는 일괄 설정
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { serializeLegacySnapshot } from '@/entities/map/model/nativeSnapshot.ts'
 import { type LegacySource } from '@/entities/map/model/legacyWriter.ts'
@@ -31,8 +31,8 @@ export const applyAutomaticControls = (
 ) => {
   if (!MAP_CONTROL_ACTIONS.some((item) => item.value === action))
     throw new Error('자동 제어 설정 명령을 확인하세요.')
-  const map = rebuildPathControls(input, source),
-    nodes = new Map(map.nodes.map((node) => [node.id, node]))
+  const map = rebuildPathControls(input, source)
+  const nodes = new Map(map.nodes.map((node) => [node.id, node]))
   if (action === 'spin-off' || action === 'spin-on') {
     for (const node of map.nodes)
       if (action === 'spin-off' || (!node.curve && !node.curveStart))
@@ -49,8 +49,8 @@ export const applyAutomaticControls = (
     for (const edge of map.edges)
       if ((edge.direction ?? 0) === 1) nodes.get(edge.from)!.dontRemoveCmd = true
   } else if (action === 'goal-auto') {
-    const incoming = new Map<number, number>(),
-      outgoing = new Map<number, number>()
+    const incoming = new Map<number, number>()
+    const outgoing = new Map<number, number>()
     for (const edge of map.edges)
       if ((edge.direction ?? 0) === 0) {
         outgoing.set(edge.from, (outgoing.get(edge.from) ?? 0) + 1)
@@ -63,19 +63,15 @@ export const applyAutomaticControls = (
     const planning = new Map<number, { target: number; degree: number }[]>()
     for (const node of map.nodes) planning.set(node.id, [])
     for (const edge of map.edges) {
-      planning
-        .get(edge.to)!
-        .push({
-          target: edge.from,
-          degree: Math.fround((edge.controls?.forward?.vehicleDegree ?? -1) / 1000),
-        })
+      planning.get(edge.to)!.push({
+        target: edge.from,
+        degree: Math.fround((edge.controls?.forward?.vehicleDegree ?? -1) / 1000),
+      })
       if ((edge.direction ?? 0) === 1)
-        planning
-          .get(edge.from)!
-          .push({
-            target: edge.to,
-            degree: Math.fround((edge.controls?.backward?.vehicleDegree ?? -1) / 1000),
-          })
+        planning.get(edge.from)!.push({
+          target: edge.to,
+          degree: Math.fround((edge.controls?.backward?.vehicleDegree ?? -1) / 1000),
+        })
     }
     for (const [head, connections] of planning) {
       if (nodes.get(head)!.virtual) continue

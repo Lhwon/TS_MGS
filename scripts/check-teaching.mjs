@@ -1,23 +1,21 @@
 /**
-  ● 파일명: check-teaching.mjs
-  ● 설명: 실제 XLSX 압축 읽기와 원본 Teaching 열의 검증 및 지도와 제어값 적용 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: check-teaching.mjs
+ * 설명: 실제 XLSX 압축 읽기와 원본 Teaching 열의 검증 및 지도와 제어값 적용 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 import path from 'node:path'
-const require = createRequire(import.meta.url),
-  {
-    chromium,
-  } = require('./playwright.cjs')
-const root = path.resolve(import.meta.dirname, '..'),
-  server = await createServer({
-    root,
-    server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
-  })
+const require = createRequire(import.meta.url)
+const { chromium } = require('./playwright.cjs')
+const root = path.resolve(import.meta.dirname, '..')
+const server = await createServer({
+  root,
+  server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
+})
 await server.listen()
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 try {

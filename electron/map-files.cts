@@ -93,6 +93,52 @@ const timestamp = (name: string) => {
     return null
   return date.getTime()
 }
+
+/**
+ * 프로젝트 열기와 통계 조회에서 동일한 지도 버전 정렬 기준 사용
+ * @param directory 프로젝트 지도 폴더
+ * @param allowEmpty 아직 생성되지 않은 지도 폴더 허용 여부
+ */
+const listVersions = async (directory: string, allowEmpty: boolean) => {
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error) => {
+    if (allowEmpty && hasCode(error, 'ENOENT')) return []
+    throw error
+  })
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => ({ name: entry.name, time: timestamp(entry.name) }))
+    .filter((entry): entry is { name: string; time: number } => entry.time !== null)
+    .sort((a, b) => b.time - a.time)
+}
+
+/**
+ * 현재 프로젝트의 저장 순번만 허용하는 읽기 전용 표본 조회
+ * @param directory 메인 프로세스에서 확인한 활성 지도 폴더
+ * @param offset 최신 파일부터 시작하는 상대 순번
+ * @returns 로컬 지도 해석용 본문과 전체 버전 수
+ */
+export const readMapSample = async (directory: string, offset: number) => {
+  if (
+    path.basename(directory).toLowerCase() !== 'map' ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0
+  )
+    throw Error('프로젝트와 지도 버전 순번을 확인하세요.')
+
+  const versions = await listVersions(directory, true)
+  const file = versions[offset]
+  if (!file) return { versions: versions.length }
+
+  // 부가 파일이나 외부 경로를 읽지 않고 선택된 일반 파일만 허용
+  const target = path.join(directory, file.name)
+  const info = await fs.lstat(target)
+  if (!info.isFile() || info.size > MAX_BYTES)
+    throw Error('지도 표본의 형식 또는 크기를 확인하세요.')
+  const content = await fs.readFile(target, 'utf8')
+  if (Buffer.byteLength(content) > MAX_BYTES) throw Error('지도 표본 용량을 초과했습니다.')
+  return { versions: versions.length, content }
+}
+
 /**
  * 지정 폴더의 지도 파일명을 비교하여 가장 최근 원본 지도를 선택하는 폴더 열기
  *
@@ -112,15 +158,7 @@ const openMapFolder = async (folder: string, allowEmpty = false) => {
       if (!hasCode(error, 'ENOENT')) throw error
     }
   }
-  const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error) => {
-    if (allowEmpty && hasCode(error, 'ENOENT')) return []
-    throw error
-  })
-  const maps = entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => ({ name: entry.name, time: timestamp(entry.name) }))
-    .filter((entry): entry is { name: string; time: number } => entry.time !== null)
-    .sort((a, b) => b.time - a.time)
+  const maps = await listVersions(directory, allowEmpty)
   if (!maps.length && allowEmpty) return { directory }
   if (!maps.length)
     throw new Error('MAP 폴더 또는 RCS 폴더를 선택하세요. YYYYMMDD_HHmmss.jmapx 파일이 필요합니다.')

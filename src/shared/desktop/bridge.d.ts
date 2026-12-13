@@ -13,6 +13,18 @@ import type {
   CadDrawingSummary,
 } from './assistant.d.ts'
 import type { GlbTurn, GlbResult, GlbPreview, BlenderStatus, GlbStep } from './glb.d.ts'
+export type ProjectIni = 'agv' | 'grid' | 'draw'
+export type MapDataKind =
+  'vla' | 'pof' | 'scmd' | 'schedule' | 'carrier' | 'contour' | 'ods' | 'fmd' | 'blk' | ProjectIni
+export interface RouteMeasurement {
+  largestConnectedPercent: number
+  meanBandPixels: number
+  color: string
+  pixels: number
+  components: number
+  segments: number
+  junctions: number
+}
 export interface MapProjectSelection {
   project: string
   agv: string
@@ -80,6 +92,8 @@ export interface DesktopBridge {
     id: string
     image: string
     task?: 'overview' | 'objects'
+    measurements?: RouteMeasurement[]
+    instruction?: string
   }): Promise<DrawingVision>
   aiReadCad?(file: File): Promise<CadDrawingSummary>
   cancelAi?(id: string): void
@@ -102,10 +116,23 @@ export interface DesktopBridge {
   listMapProjects?(): Promise<MapProjectList>
   openMapFolder(selection?: MapProjectSelection): Promise<DesktopMapProject | null>
   restoreMapProject?(): Promise<DesktopMapProject | null>
+  readMapSample?(token: string, offset: number): Promise<{ versions: number; content?: string }>
   readMapOperation?(token: string): Promise<MapOperation>
   selectSaveProject?(selection?: MapProjectSelection | 'recent'): Promise<string | null>
   showProjectFolder(token: string): Promise<void>
   readProjectBayFilter?(token: string): Promise<number[]>
+  readMapData?(
+    token: string,
+    name: string,
+    kind: MapDataKind,
+  ): Promise<{ content: string; version: string | null }>
+  writeMapData?(
+    token: string,
+    name: string,
+    kind: MapDataKind,
+    content: string,
+    version: string | null,
+  ): Promise<string>
   saveProjectBayFilter?(token: string, list: number[]): Promise<void>
   readProjectBlockData?(
     token: string,
@@ -164,6 +191,7 @@ export interface IpcRequests {
   'map:select-save-project': DesktopApi['selectSaveProject']
   'map:create-folder': DesktopApi['createMapFolder']
   'map:list-projects': DesktopApi['listMapProjects']
+  'map:read-sample': DesktopApi['readMapSample']
   'map:open-folder': DesktopApi['openMapFolder']
   'map:show-folder': DesktopApi['showProjectFolder']
   'map:save': DesktopApi['saveMap']
@@ -186,6 +214,8 @@ export interface IpcRequests {
   'ai:blender-select': DesktopApi['blenderSelect']
   'ai:blender-test': DesktopApi['blenderTest']
   'map:read-bay-filter': DesktopApi['readProjectBayFilter']
+  'map:read-data': DesktopApi['readMapData']
+  'map:write-data': DesktopApi['writeMapData']
   'map:save-bay-filter': DesktopApi['saveProjectBayFilter']
   'map:read-block-data': DesktopApi['readProjectBlockData']
   'scene:read-resource': DesktopApi['readSceneResource']

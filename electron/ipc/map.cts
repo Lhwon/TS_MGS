@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, mkdir, rename, unlink } from 'node:fs/promises'
 import {
   readMapFile,
+  readMapSample,
   openMapFolder,
   readProjectBayFilter,
   saveProjectBayFilter,
@@ -25,6 +26,7 @@ import {
   MAX_BYTES,
 } from '../map-files.cjs'
 import { readOperation } from '../map-save-settings.cjs'
+import { readMapData, writeMapData } from '../map-data.cjs'
 import { saveMapVersion, backupMapVersion } from '../save-map.cjs'
 
 /** 창별 지도 세션을 등록하고 장면 저장에 필요한 위치 조회만 제공 */
@@ -37,17 +39,21 @@ export const registerMap = (
 ) => {
   const mapLocations = new Map<string, string>()
   let destination: { token: string; selection?: MapProjectSelection } | undefined
-  let activeProject: { directory: string; token: string } | undefined
+  let activeProject: { directory: string; token: string; agv?: string } | undefined
   /** 등록된 프로젝트 위치 반환 */
   const lookup = (token: string) =>
     typeof token === 'string' ? mapLocations.get(token) : undefined
   /** 실제 지도 폴더에 연결된 편집 세션 반환 */
-  const activateProject = (directory: string) => {
-    if (activeProject && path.relative(activeProject.directory, directory) === '')
+  const activateProject = (directory: string, agv?: string) => {
+    if (
+      activeProject &&
+      path.relative(activeProject.directory, directory) === '' &&
+      (!agv || agv === activeProject.agv)
+    )
       return activeProject.token
     const token = randomUUID()
     mapLocations.set(token, directory)
-    activeProject = { directory, token }
+    activeProject = { directory, token, agv }
     return token
   }
   /** 다음 실행에서 복원할 프로젝트 폴더 저장 */
@@ -68,7 +74,7 @@ export const registerMap = (
   ) => {
     const { directory, ...data } = await openMapFolder(folder, true)
     if (remember) await rememberProject(folder, selection)
-    const token = activateProject(directory)
+    const token = activateProject(directory, selection?.agv)
     return { ...data, token, project: path.basename(path.dirname(directory)) }
   }
   /** 최근 폴더 경로만 읽어 사용자 선택 전 지도 로딩 방지 */
@@ -86,6 +92,17 @@ export const registerMap = (
     }
   }
   handle('map:create-folder', (_event, request) => createMapFolder(request))
+  handle('map:read-sample', async (_event, token, offset) => {
+    const session = activeProject
+    if (!session || session.token !== token) throw Error('활성 프로젝트를 다시 확인하세요.')
+    try {
+      const sample = await readMapSample(session.directory, offset)
+      if (session !== activeProject) throw Error('프로젝트 변경')
+      return sample
+    } catch {
+      throw Error('활성 프로젝트의 지도 표본을 읽을 수 없습니다.')
+    }
+  })
   handle('map:list-projects', async () => listMapProjects(await recentFolder()))
   handle('map:restore-project', async () => {
     const folder = (await recentFolder())?.folder
@@ -155,6 +172,16 @@ export const registerMap = (
     destination = { token, selection: selection === 'recent' ? undefined : selection }
     mapLocations.set(token, directory)
     return token
+  })
+  handle('map:read-data', async (_event, token, name, kind) => {
+    const directory = lookup(token)
+    if (!directory || activeProject?.token !== token) throw Error('먼저 프로젝트를 선택하세요.')
+    return readMapData(directory, name, kind, activeProject.agv)
+  })
+  handle('map:write-data', async (_event, token, name, kind, content, version) => {
+    const directory = lookup(token)
+    if (!directory || activeProject?.token !== token) throw Error('먼저 프로젝트를 선택하세요.')
+    return writeMapData(directory, name, kind, content, version, activeProject.agv)
   })
   handle('map:read-bay-filter', async (_event, token) => {
     const directory = lookup(token)
@@ -234,7 +261,7 @@ export const registerMap = (
         }
       }
       if (target) {
-        activeProject = { directory, token: target.token }
+        activeProject = { directory, token: target.token, agv: target.selection?.agv }
         destination = undefined
       }
       const token = activateProject(directory)

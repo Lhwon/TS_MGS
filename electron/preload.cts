@@ -55,6 +55,7 @@ const desktop: DesktopApi = {
   },
   openMap: () => invoke('map:open'),
   restoreMapProject: () => invoke('map:restore-project'),
+  readMapSample: (token, offset) => invoke('map:read-sample', token, offset),
   readMapOperation: (token) => invoke('map:operation', token),
   selectSaveProject: (selection) => invoke('map:select-save-project', selection),
   createMapFolder: (request) => invoke('map:create-folder', request),
@@ -62,6 +63,9 @@ const desktop: DesktopApi = {
   openMapFolder: (selection) => invoke('map:open-folder', selection),
   showProjectFolder: (token) => invoke('map:show-folder', token),
   readProjectBayFilter: (token) => invoke('map:read-bay-filter', token),
+  readMapData: (token, name, kind) => invoke('map:read-data', token, name, kind),
+  writeMapData: (token, name, kind, content, version) =>
+    invoke('map:write-data', token, name, kind, content, version),
   saveProjectBayFilter: (token, list) => invoke('map:save-bay-filter', token, list),
   readProjectBlockData: (token, name, type) => invoke('map:read-block-data', token, name, type),
   saveMap: (content, name, options) => invoke('map:save', content, name, options),

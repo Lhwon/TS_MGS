@@ -138,6 +138,31 @@ try {
   const restored = await page.evaluate(() => window.desktop.restoreMapProject())
   assert.equal(restored.name, '20261102_010101.jmapx')
 
+  // 실제 Preload 경유 프로젝트 자료 저장 경로와 동일 자료 변경 충돌 및 임의 경로 거부 검증
+  const traffic = '0\t\n\r\n'
+  for (const [kind, target] of [
+    ['vla', path.join(initial, '../DATA/20261102_010101.vla')],
+    ['ods', path.join(base, '현장 A/GS/AGV A/DATA/ods_field_area.bem')],
+  ]) {
+    const record = { token: restored.token, name: restored.name, kind, body: traffic }
+    /** 현재 문서의 허용 형식만 쓰도록 제한한 데스크톱 경로 호출 */
+    const write = ({ token, name, kind, body }) =>
+      window.desktop.writeMapData(token, name, kind, body, null)
+    const version = await page.evaluate(write, record)
+    assert.equal(await readFile(target, 'utf8'), traffic)
+    assert.deepEqual(
+      await page.evaluate(
+        ({ token, name, kind }) => window.desktop.readMapData(token, name, kind),
+        record,
+      ),
+      { content: traffic, version },
+    )
+    await assert.rejects(page.evaluate(write, record), /파일이 변경/)
+    await assert.rejects(page.evaluate(write, { ...record, name: '../outside.jmapx' }))
+    await assert.rejects(page.evaluate(write, { ...record, token: 'invalid' }))
+  }
+  console.log('RCS and AGV project IPC, stale writes and path checks OK')
+
   /** 원본의 New 및 Copy 대화상자로 이름을 입력하고 생성 항목 자동 선택 확인 */
   const create = async (key, name, copy = false) => {
     await page.getByTestId((copy ? 'copy-' : 'new-') + key).click()

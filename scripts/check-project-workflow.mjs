@@ -14,7 +14,7 @@ import { createServer } from 'vite'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
-const { openMapFolder } = require('../dist-electron/map-files.cjs')
+const { openMapFolder, readMapSample } = require('../dist-electron/map-files.cjs')
 const { saveMapVersion, backupMapVersion } = require('../dist-electron/save-map.cjs')
 const root = path.resolve(import.meta.dirname, '..')
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'ts-mgs-project-'))
@@ -99,6 +99,21 @@ try {
         routeIndex: i + 1,
         levels: 4,
       })),
+      ports: [
+        { id: 'IN_01', routeIndex: 0, floor: 1, width: 250, height: 450 },
+        ...[728, 660, 592, 524].flatMap((y, rackIndex) =>
+          Array.from({ length: 4 }, (_, i) => ({
+            id: `ST_0${rackIndex + 1}_${i + 1}F`,
+            routeIndex: rackIndex + 1,
+            rackIndex,
+            position: normal(296 + i * 12, y),
+            floor: i + 1,
+            width: 250,
+            height: 450,
+          })),
+        ),
+        { id: 'OUT_01', routeIndex: 7, floor: 1, width: 250, height: 450 },
+      ],
       spacingMm: 1200,
       radiusMm: 900,
       applyBackground: true,
@@ -169,6 +184,11 @@ try {
   )
   const opened = await openMapFolder(temporary, true)
   assert.equal(opened.name, name)
+  const sample = await readMapSample(empty.directory, 0)
+  assert.equal(sample.content, opened.content)
+  assert.deepEqual(await readMapSample(empty.directory, 1), { versions: 1 })
+  await assert.rejects(readMapSample(empty.directory, -1))
+  await assert.rejects(readMapSample(temporary, 0))
   if (process.platform === 'win32') {
     await backupMapVersion(empty.directory, name)
     const archive = path.join(temporary, '!COMPRESSED', name.replace('.jmapx', '.zip'))

@@ -1,5 +1,5 @@
 /**
- * 파일명: map-blocks.cts
+ * 파일명: map-blocks.ts
  * 설명: 저장할 JMAPX 계획 경로를 이용한 Feature Map 구간 분리와 연결 정보 계산
  * 작성자: 이희원
  * 작성일자: 2026-12-11

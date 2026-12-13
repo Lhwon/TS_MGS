@@ -11,7 +11,7 @@ import type { MapOperation, MapSaveParts } from '../src/shared/desktop/bridge.d.
 }
 import { readMapSettings, MAX_BYTES } from './map-files.cjs'
 import { hasCode } from './file-error.cjs'
-import { makeTraffic } from './map-traffic.cjs'
+import { makeTraffic } from './map-traffic.js'
 
 type Settings = Awaited<ReturnType<typeof readMapSettings>>
 export interface SaveContext {

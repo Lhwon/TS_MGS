@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.electron.json",
+  "compilerOptions": {
+    "rootDir": "src/entities/map/model",
+    "declaration": true,
+    "rewriteRelativeImportExtensions": true,
+    "types": []
+  },
+  "include": ["src/entities/map/model/map-blocks.ts", "src/entities/map/model/map-traffic.ts"]
+}

@@ -1,10 +1,10 @@
 /**
- * 파일명: map-traffic.cts
+ * 파일명: map-traffic.ts
  * 설명: 양방향 구간 그룹과 노드 UID 기반 선점 자료 생성
  * 작성자: 이희원
  * 작성일자: 2026-12-11
  */
-import { makeBlocks, featureMap, table, type Block } from './map-blocks.cjs'
+import { makeBlocks, featureMap, table, type Block } from './map-blocks.ts'
 
 /** 순번 변경과 무관하게 같은 노드로 구성된 Blocking 판별 */
 const signature = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',')
@@ -89,6 +89,39 @@ const blocking = (blocks: Block[], previous: string, pushDistance: number) => {
   return { blk: table(rows), occupied }
 }
 
+/** 경로의 부분집합 또는 상위집합인 첫 미배정 구간을 이전 번호에 배정하고 삭제된 번호 보존 */
+const restoreOccupationOrder = (
+  previous: Set<string>[],
+  rows: number[][],
+  groups: Set<string>[],
+) => {
+  const available = new Set(rows.keys())
+  const byPath = new Map<string, number[]>()
+  for (const [i, paths] of groups.entries()) {
+    for (const path of paths) {
+      const indexes = byPath.get(path) ?? []
+      indexes.push(i)
+      byPath.set(path, indexes)
+    }
+  }
+  const ordered = previous.map((paths) => {
+    const counts = new Map<number, number>()
+    for (const path of paths) {
+      for (const i of byPath.get(path) ?? []) {
+        if (available.has(i)) counts.set(i, (counts.get(i) ?? 0) + 1)
+      }
+    }
+    let match = Infinity
+    for (const [i, count] of counts) {
+      if (count === Math.min(paths.size, groups[i].size)) match = Math.min(i, match)
+    }
+    if (!available.delete(match)) return [1, 0]
+    return rows[match]
+  })
+  for (const i of available) ordered.push(rows[i])
+  return ordered
+}
+
 /** 보호된 수동 선점 구간을 유지하고 연결 방향별 UID 쌍에서 자동 구간 재생성 */
 const occupation = (lines: string[], groups: number[][], previous: string) => {
   const records = new Map<number, number[][]>()
@@ -103,6 +136,8 @@ const occupation = (lines: string[], groups: number[][], previous: string) => {
     pairs.add([row[30], row[29]].join(','))
     if (row[3] === 1) pairs.add([row[29], row[30]].join(','))
   }
+  const previousGroups: Set<string>[] = []
+  const pathsByRow: Set<string>[] = []
   const saved = new Set<string>()
   const rows: number[][] = []
   /** 처리 순서에 따른 결과 누적 */
@@ -110,18 +145,32 @@ const occupation = (lines: string[], groups: number[][], previous: string) => {
     const key = [...paths].sort().join(';')
     if (!key || saved.has(key)) return
     saved.add(key)
+    pathsByRow.push(paths)
     rows.push([manual, paths.size, ...[...paths].flatMap((pair) => pair.split(',').map(Number))])
   }
-  for (const line of previous.trimEnd().split(/\r?\n/).slice(1)) {
+  const existing = previous
+    .replace(/^\uFEFF/, '')
+    .trimEnd()
+    .split(/\r?\n/)
+  if (previous && Number(existing[0].trim()) !== existing.length - 1)
+    throw Error('기존 선점 구간 수를 확인하세요.')
+  for (const line of existing.slice(1)) {
     const data = line.trimEnd().split('\t').map(Number)
-    if (data[0] !== 1) continue
+    if (
+      ![0, 1].includes(data[0]) ||
+      data[1] * 2 !== data.length - 2 ||
+      !data.every(Number.isSafeInteger)
+    )
+      throw Error('기존 선점 경로 형식을 확인하세요.')
     const paths = new Set<string>()
     for (let i = 2; i < data.length; i += 2) {
       const key = data.slice(i, i + 2).join(',')
-      if (!pairs.has(key)) throw new Error('수동 선점 구간에 삭제된 경로가 있습니다. ' + key)
+      if (data[0] === 1 && !pairs.has(key))
+        throw new Error('수동 선점 구간에 삭제된 경로가 있습니다. ' + key)
       paths.add(key)
     }
-    append(1, paths)
+    previousGroups.push(paths)
+    if (data[0] === 1) append(1, paths)
   }
   for (const group of groups) {
     const ids = new Set(group)
@@ -142,7 +191,8 @@ const occupation = (lines: string[], groups: number[][], previous: string) => {
     }
     append(0, paths)
   }
-  return [[rows.length], ...rows].map((row) => row.join('\t') + '\t\n').join('') + '\r\n'
+  const ordered = restoreOccupationOrder(previousGroups, rows, pathsByRow)
+  return [[ordered.length], ...ordered].map((row) => row.join('\t') + '\t\n').join('') + '\r\n'
 }
 
 /** 동일한 방향별 계획 경로를 기준으로 세 가지 교통 자료 생성 */

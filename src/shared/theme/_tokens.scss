@@ -1,0 +1,70 @@
+// 파일명: _tokens.scss
+// 설명: 팔레트의 의미별 연결과 공통 작업 화면 규격 정의
+// 작성자: 이희원
+// 작성일자: 2026-12-12
+
+// 애플리케이션 전역 색상과 타이포그래피 기준
+:root {
+  --text-size: 13px;
+  --studio-body: 12px;
+  --studio-caption: 11px;
+  --studio-title: 14px;
+  --dialog-title: 15px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-radius: 6px;
+  --dialog-radius: 10px;
+  --studio-header: 44px;
+  --studio-strip: 32px;
+  --studio-rail: 44px;
+  --rail-button: 36px;
+  --rail-icon: 20px;
+  --studio-ribbon: 80px;
+  --ribbon-icon: 22px;
+  --ribbon-cell: 86px;
+  --tray-height: 160px;
+  --studio-toolbar: 46px;
+  --studio-status: 26px;
+  --studio-button: 32px;
+  --studio-icon: 18px;
+  --field-height: 36px;
+  --control-duration: 140ms;
+  font-family: 'Pretendard', sans-serif;
+  font-size: var(--text-size);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  color-scheme: light;
+  color: var(--text);
+  background: var(--surface-muted);
+  --font-mono: 'Pretendard', sans-serif;
+  --text: var(--app-text);
+  --text-secondary: var(--app-secondary);
+  --text-muted: var(--app-muted);
+  --accent: var(--app-accent-text);
+  --accent-fill: var(--app-accent);
+  --accent-soft: var(--app-selected);
+  --border: var(--app-border-subtle);
+  --surface: var(--app-surface);
+  --surface-muted: var(--app-surface-alt);
+  --input-bg: var(--app-input);
+  --hover: var(--app-hover);
+  --header: var(--app-surface);
+  --canvas: #ffffff;
+  --notice-bg: color-mix(in srgb, var(--app-warning) 12%, var(--surface));
+  --notice-text: var(--app-warning);
+  --notice-border: color-mix(in srgb, var(--app-warning) 40%, var(--border));
+  --shadow: 0 8px 20px #10223824;
+  --control-selected: var(--accent-soft);
+  --control-disabled: color-mix(in srgb, var(--surface-muted) 90%, var(--text-muted));
+  --field-readonly: color-mix(in srgb, var(--surface-muted) 72%, var(--surface));
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #00092d;
+  --shadow: 0 8px 20px #00000050;
+}

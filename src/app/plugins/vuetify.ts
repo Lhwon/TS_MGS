@@ -1,14 +1,21 @@
 /**
-  ● 파일명: vuetify.ts
-  ● 설명: 공통 컴포넌트 기본값과 프로젝트 색상을 정의하는 화면 테마 구성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: vuetify.ts
+ * 설명: 공통 컴포넌트 기본값과 프로젝트 색상을 정의하는 화면 테마 구성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { mgsIcons } from '@/shared/ui/mgsIcons.ts'
 import { vuetifyColors } from '@/shared/theme/palette.ts'
 import { createVuetify } from 'vuetify'
 import {
   VApp,
+  VMenu,
+  VTooltip,
+  VVirtualScroll,
+  VExpansionPanels,
+  VExpansionPanel,
+  VExpansionPanelTitle,
+  VExpansionPanelText,
   VBtn,
   VIcon,
   VSheet,
@@ -23,13 +30,19 @@ import {
   VSelect,
   VBtnToggle,
   VSpacer,
+  VSnackbar,
   VAlert,
   VAutocomplete,
   VCheckbox,
+  VCombobox,
+  VDataTable,
+  VNumberInput,
+  VRadio,
+  VRadioGroup,
+  VSwitch,
   VChip,
   VCol,
   VContainer,
-  VDefaultsProvider,
   VFileInput,
   VImg,
   VList,
@@ -46,13 +59,31 @@ import {
   VTabs,
   VTextarea,
 } from 'vuetify/components'
-import { aliases } from 'vuetify/iconsets/mdi-svg'
+import { aliases, mdi } from 'vuetify/iconsets/mdi-svg'
+
+// 오류나 도움말이 있을 때만 상세 영역을 확보하는 공통 입력 규격
+const field = {
+  variant: 'outlined',
+  density: 'compact',
+  hideDetails: 'auto',
+  color: 'primary',
+}
+
+const selection = { density: 'compact', color: 'primary', hideDetails: 'auto' }
+const table = { density: 'compact', hover: true }
 
 /** 공통 스타일과 팔레트를 사용하는 Vuetify 기본 구성 정의 */
 export const vuetify = createVuetify({
-  icons: { aliases, sets: { mgs: mgsIcons } },
+  icons: { aliases, sets: { mdi, mgs: mgsIcons } },
   components: {
     VApp,
+    VMenu,
+    VTooltip,
+    VVirtualScroll,
+    VExpansionPanels,
+    VExpansionPanel,
+    VExpansionPanelTitle,
+    VExpansionPanelText,
     VBtn,
     VIcon,
     VSheet,
@@ -67,13 +98,19 @@ export const vuetify = createVuetify({
     VSelect,
     VBtnToggle,
     VSpacer,
+    VSnackbar,
     VAlert,
     VAutocomplete,
     VCheckbox,
+    VCombobox,
+    VDataTable,
+    VNumberInput,
+    VRadio,
+    VRadioGroup,
+    VSwitch,
     VChip,
     VCol,
     VContainer,
-    VDefaultsProvider,
     VFileInput,
     VImg,
     VList,
@@ -92,10 +129,27 @@ export const vuetify = createVuetify({
   },
   defaults: {
     VBtn: { variant: 'text', size: 'small', minWidth: 0 },
-    VCheckbox: { color: 'primary' },
-    VSelect: { variant: 'outlined', density: 'compact', hideDetails: true, color: 'primary' },
+    VTextField: field,
+    VNumberInput: field,
+    VSelect: field,
+    VAutocomplete: field,
+    VCombobox: field,
+    VTextarea: field,
+    VFileInput: field,
+    VCheckbox: selection,
+    VSwitch: selection,
+    VRadioGroup: selection,
+    VRadio: { density: 'compact', color: 'primary' },
+    VList: { density: 'compact' },
+    VListItem: { density: 'compact' },
     VCard: { elevation: 0 },
-    VTextField: { variant: 'outlined', density: 'compact', hideDetails: true, color: 'primary' },
+    VTable: table,
+    VDataTable: table,
+    VTabs: { density: 'compact' },
+    VTab: { ripple: false },
+    VExpansionPanel: { elevation: 0 },
+    VAlert: { variant: 'tonal', density: 'compact' },
+    VTooltip: { location: 'bottom', openDelay: 350 },
   },
   theme: {
     defaultTheme: 'mgs',

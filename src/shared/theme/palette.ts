@@ -1,9 +1,12 @@
 /**
-  ● 파일명: palette.ts
-  ● 설명: TS_UI 팔레트와 같은 색상을 화면과 Vuetify에서 공유하는 테마 공개 진입점
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-04
+ * 파일명: palette.ts
+ * 설명: TS_UI 팔레트와 같은 색상을 화면과 Vuetify에서 공유하는 테마 공개 진입점
+ * 작성자: 이희원
+ * 작성일자: 2026-11-04
  */
+// 강조 배경의 공통 전경색
+const onAccent = '#201200'
+
 // TS_UI styles/palette.scss의 네이비와 주황색 및 상태 색상 기준
 const dark = {
   background: '#00092d',
@@ -62,7 +65,7 @@ export const vuetifyColors = (mode: keyof typeof systemPalette) => {
     surface: palette.surface,
     'on-surface': palette.text,
     'on-background': palette.text,
-    'on-primary': '#201200',
+    'on-primary': onAccent,
     error: palette.danger,
     info: palette.info,
     success: palette.success,
@@ -76,6 +79,7 @@ export const vuetifyColors = (mode: keyof typeof systemPalette) => {
  */
 export const applySystemPalette = (mode: keyof typeof systemPalette) => {
   document.documentElement.dataset.theme = mode
+  document.documentElement.style.setProperty('--on-accent', onAccent)
   for (const [name, value] of Object.entries(systemPalette[mode])) {
     document.documentElement.style.setProperty(`--app-${name}`, value)
   }

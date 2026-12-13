@@ -1,8 +1,8 @@
 <!--
-  ● 파일명: AppDialog.vue
-  ● 설명: 팝업 제목, 콘텐츠 및 취소·적용 버튼을 제공하는 공통 대화상자
-  ● 작성자: 이희원
-  ● 작성일자: 2026-12-04
+  파일명: AppDialog.vue
+  설명: 팝업 제목, 콘텐츠 및 취소·적용 버튼을 제공하는 공통 대화상자
+  작성자: 이희원
+  작성일자: 2026-12-04
 -->
 <script setup lang="ts">
 import { useId, type Component } from 'vue'
@@ -10,9 +10,15 @@ import { useId, type Component } from 'vue'
 interface AppDialogProps {
   // 팝업 제목 및 버튼 표시 문구
   title: string
+  blocking?: boolean
+  titleIcon?: string
+  danger?: boolean
+  errorIcon?: boolean
+  hideCancel?: boolean
   closeLabel?: string
   cancelLabel?: string
   applyLabel?: string
+  applyIcon?: string
 
   // 버튼 표시 여부 및 실행 상태
   closeDisabled?: boolean
@@ -83,22 +89,32 @@ const apply = () => {
     v-bind="$attrs"
     :model-value="open"
     :aria-labelledby="titleId"
-    :scrim="false"
+    :scrim="!!blocking"
     persistent
     no-click-animation
     scrollable
     @keydown.esc.stop.prevent="close"
   >
     <v-card
-      class="pa-0"
+      class="app-dialog pa-0"
       :data-testid="cardTestId"
     >
       <!-- 팝업 제목 및 닫기 버튼 -->
       <v-card-item class="popup-drag-handle px-4 py-2">
+        <template
+          v-if="titleIcon"
+          #prepend
+        >
+          <v-icon
+            :icon="titleIcon"
+            :color="danger || errorIcon ? 'error' : 'primary'"
+            size="20"
+          />
+        </template>
         <v-card-title
           :id="titleId"
           :title="title"
-          class="app-dialog-title text-overline font-weight-bold"
+          class="app-dialog-title font-weight-bold"
         >
           {{ title }}
         </v-card-title>
@@ -106,11 +122,11 @@ const apply = () => {
         <template #append>
           <slot name="title-actions" />
           <v-btn
+            v-if="!blocking || !closeDisabled"
             type="button"
             icon="mgs:close"
-            variant="plain"
-            size="small"
-            density="compact"
+            variant="text"
+            class="studio-icon"
             :ripple="false"
             :title="closeLabel"
             :aria-label="closeLabel"
@@ -123,7 +139,7 @@ const apply = () => {
       <v-divider />
 
       <!-- 동적 컴포넌트 또는 기본 슬롯 콘텐츠 -->
-      <v-card-text class="pa-2">
+      <v-card-text class="pa-4">
         <component
           :is="bodyComponent"
           v-if="bodyComponent"
@@ -133,10 +149,13 @@ const apply = () => {
         <slot v-else />
       </v-card-text>
 
-      <v-divider v-if="showFooter" class="mt-2" />
+      <v-divider v-if="showFooter" />
 
       <!-- 공통 하단 버튼 및 추가 사용자 정의 액션 -->
-      <v-card-actions v-if="showFooter" class="flex-shrink-0 flex-wrap justify-end ga-2 pa-2">
+      <v-card-actions
+        v-if="showFooter"
+        class="flex-shrink-0 flex-wrap justify-end ga-2 px-4 py-3"
+      >
         <v-spacer />
 
         <slot name="actions" />
@@ -144,21 +163,26 @@ const apply = () => {
         <v-btn
           type="button"
           variant="text"
+          v-if="!hideCancel"
           :text="cancelLabel"
+          min-width="72"
           :disabled="closeDisabled"
           :data-testid="cancelTestId"
           @click="close"
         />
 
+        <slot name="secondary" />
         <v-btn
           v-if="showApply"
           :type="applyForm ? 'submit' : 'button'"
           :form="applyForm"
           :text="applyLabel"
+          :prepend-icon="applyIcon"
+          min-width="72"
           :disabled="applyDisabled || applyLoading"
           :loading="applyLoading"
           :data-testid="applyTestId"
-          color="primary"
+          :color="danger ? 'error' : 'primary'"
           variant="flat"
           @click="apply"
         />
@@ -167,8 +191,16 @@ const apply = () => {
   </v-dialog>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+.app-dialog.v-card {
+  border: 1px solid var(--border);
+  border-radius: var(--dialog-radius);
+  box-shadow: var(--shadow);
+}
+
 .app-dialog-title {
+  font-size: var(--dialog-title);
+  letter-spacing: normal;
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.4;

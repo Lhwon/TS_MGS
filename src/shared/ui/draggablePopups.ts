@@ -1,8 +1,8 @@
 /**
-  ● 파일명: draggablePopups.ts
-  ● 설명: 팝업 제목 표시줄 드래그와 앱 화면 경계 처리
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: draggablePopups.ts
+ * 설명: 팝업 제목 표시줄 드래그와 앱 화면 경계 처리
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 
 const headingSelector = '.popup-drag-handle'
@@ -13,7 +13,14 @@ const clampOffset = (offset: number, start: number, end: number, viewport: numbe
   Math.max(-start, Math.min(offset, viewport - end))
 
 /** 기존 팝업 위치에 화면 경계를 적용한 이동량을 더하는 처리 */
-const movePopup = (popup: HTMLElement, bounds: DOMRect, dx: number, dy: number, x: number, y: number) => {
+const movePopup = (
+  popup: HTMLElement,
+  bounds: DOMRect,
+  dx: number,
+  dy: number,
+  x: number,
+  y: number,
+) => {
   const viewport = document.documentElement
   const nextX = x + clampOffset(dx, bounds.left, bounds.right, viewport.clientWidth)
   const nextY = y + clampOffset(dy, bounds.top, bounds.bottom, viewport.clientHeight)

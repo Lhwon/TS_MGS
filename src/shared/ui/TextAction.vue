@@ -1,9 +1,9 @@
 <!--
 /**
-  ● 파일명: TextAction.vue
-  ● 설명: 선택한 텍스트 색상과 키보드 조작을 제공하는 메뉴 항목
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+  파일명: TextAction.vue
+  설명: 선택한 텍스트 색상과 키보드 조작을 제공하는 메뉴 항목
+  작성자: 이희원
+  작성일자: 2026-11-16
  */
 -->
 <script setup lang="ts">
@@ -22,8 +22,9 @@ const emit = defineEmits<{ activate: [] }>()
     @click="emit('activate')"
     @keydown.enter.prevent="emit('activate')"
     @keydown.space.prevent="emit('activate')"
-    ><slot
-  /></span>
+  >
+    <slot />
+  </span>
 </template>
 
 <style scoped lang="scss">
@@ -42,7 +43,9 @@ const emit = defineEmits<{ activate: [] }>()
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--control-duration) ease, color var(--control-duration) ease;
+  transition:
+    background-color var(--control-duration) ease,
+    color var(--control-duration) ease;
 }
 
 .text-action:hover {

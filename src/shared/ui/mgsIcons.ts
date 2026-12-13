@@ -1,3 +1,9 @@
+/**
+ * 파일명: mgsIcons.ts
+ * 설명: 작업 화면 아이콘 매핑
+ * 작성자: 확인 불가
+ * 작성일자: 확인 불가
+ */
 import { h } from 'vue'
 import type { IconSet } from 'vuetify'
 

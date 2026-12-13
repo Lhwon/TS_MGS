@@ -1,11 +1,16 @@
 /**
- * 화면 기능의 실행 계약과 가용 상태를 사용자 인터페이스 및 에이전트에 공통 제공
+ * 파일명: commands.ts
+ * 설명: 화면 기능의 실행 계약과 가용 상태를 사용자 인터페이스 및 에이전트에 공통 제공
+ * 작성자: hwlee
+ * 작성일자: 2026-11-26
  */
 
 /** 화면 기능의 입력값 검증과 도구 안내에 공유하는 매개변수 규격 정의 */
 export interface CommandParameter {
   type: 'string' | 'number' | 'boolean' | 'array'
   description?: string
+  // 명령 실행 전 입력 근거를 확인할 실측 단위
+  unit?: 'mm'
   enum?: readonly (string | number | boolean)[]
   minimum?: number
   maximum?: number
@@ -118,12 +123,13 @@ export const listAppCommands = (
     if (related.length === 1)
       return {
         requestedId: options.id,
-        command: describe(related[0]!),
+        command: describe(related[0]),
         note: '실행 시 command의 정확한 id 사용 필요',
       }
   }
   const query = (options.query || options.id || '').toLowerCase()
   const category = (options.category ?? '').toLowerCase()
+  /** 명령의 소속 분류 판정 */
   const inCategory = (command: AppCommand) =>
     !category ||
     command.category.toLowerCase() === category ||
@@ -194,16 +200,20 @@ const validateParameter = (value: unknown, parameter: CommandParameter, name: st
     throw new Error(`${name} 입력 길이를 확인하세요.`)
 }
 
+/** 실행 조건 미충족을 실행 중 오류와 구분하는 공통 거부 사유 반환 */
+export const commandRejected = (message: string) =>
+  Object.assign(new Error(message), { code: 'COMMAND_REJECTED' as const })
+
 /** 조회 시점 이후의 가용 상태와 입력을 다시 검증하여 기존 화면 기능 실행 */
 export const executeAppCommand = async (id: string, args: Record<string, unknown> = {}) => {
   const previous = currentCommands()
   const command = previous.find((item) => item.id === id)
   if (!command)
-    throw new Error('현재 화면에서 사용할 수 없는 기능입니다. 기능 목록을 다시 조회하세요.')
+    throw commandRejected('현재 화면에서 사용할 수 없는 기능입니다. 기능 목록을 다시 조회하세요.')
   let result: unknown
   try {
     if (command.available === false)
-      throw new Error(command.unavailableReason || '현재 상태에서 사용할 수 없는 기능입니다.')
+      throw commandRejected(command.unavailableReason || '현재 상태에서 사용할 수 없는 기능입니다.')
     if (!args || typeof args !== 'object' || Array.isArray(args))
       throw new Error('기능 입력값을 확인하세요.')
     for (const required of command.required ?? [])
@@ -226,7 +236,10 @@ export const executeAppCommand = async (id: string, args: Record<string, unknown
       ? result.commandStatus
       : undefined
   const status =
-    reported === 'completed' || reported === 'cancelled' || reported === 'awaiting_user'
+    reported === 'completed' ||
+    reported === 'cancelled' ||
+    reported === 'awaiting_user' ||
+    reported === 'noop'
       ? reported
       : command.effect === 'dialog' || command.effect === 'interactive'
         ? 'awaiting_user'

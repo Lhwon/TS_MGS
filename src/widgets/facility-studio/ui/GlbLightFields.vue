@@ -1,6 +1,17 @@
+<!--
+  파일명: GlbLightFields.vue
+  설명: GLB 광원 속성 입력
+  작성자: hwlee
+  작성일자: 2026-11-25
+-->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
-import { maxLightTemperature, minLightTemperature, type FacilityLight, type FacilityLightAngles } from '@bem/map3d'
+import {
+  maxLightTemperature,
+  minLightTemperature,
+  type FacilityLight,
+  type FacilityLightAngles,
+} from '@bem/map3d'
 
 const kind = defineModel<FacilityLight['kind']>('kind', { required: true })
 const temperature = defineModel<string>('temperature', { required: true })
@@ -10,6 +21,7 @@ defineProps<{ error: string; anglesOnly?: boolean }>()
 
 <template>
   <FormField
+    layout="auto"
     v-if="!anglesOnly"
     label="조명 종류"
     v-slot="{ id: fieldId }"
@@ -26,6 +38,7 @@ defineProps<{ error: string; anglesOnly?: boolean }>()
     />
   </FormField>
   <FormField
+    layout="auto"
     v-if="!anglesOnly"
     label="색온도 (K)"
     v-slot="{ id: fieldId }"
@@ -44,8 +57,13 @@ defineProps<{ error: string; anglesOnly?: boolean }>()
     />
   </FormField>
   <!-- 조명 모델 기본값과 개별 배치에서 재사용하는 각도 편집 영역 구성 -->
-  <div v-if="angles" class="d-flex flex-column ga-2" data-testid="light-angle-fields">
+  <div
+    v-if="angles"
+    class="d-flex flex-column ga-2"
+    data-testid="light-angle-fields"
+  >
     <FormField
+      layout="auto"
       v-for="field in [
         { key: 'direction', label: '수평 방향 °', max: 360, min: 0 },
         { key: 'tilt', label: '기울기 °', max: 90, min: 0 },
@@ -70,6 +88,7 @@ defineProps<{ error: string; anglesOnly?: boolean }>()
       />
     </FormField>
     <FormField
+      layout="auto"
       label="경계 부드러움"
       v-slot="{ id: fieldId }"
     >
@@ -84,7 +103,15 @@ defineProps<{ error: string; anglesOnly?: boolean }>()
         data-testid="light-penumbra"
       />
     </FormField>
-    <small>경계 부드러움 {{ Math.round(angles.penumbra * 100) }}% · 기울기 0° 아래 방향, 90° 수평 방향</small>
-    <v-alert v-if="anglesOnly && error" type="error" density="compact">{{ error }}</v-alert>
+    <small>
+      경계 부드러움 {{ Math.round(angles.penumbra * 100) }}% · 기울기 0° 아래 방향, 90° 수평 방향
+    </small>
+    <v-alert
+      v-if="anglesOnly && error"
+      type="error"
+      density="compact"
+    >
+      {{ error }}
+    </v-alert>
   </div>
 </template>

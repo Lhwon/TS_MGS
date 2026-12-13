@@ -5,6 +5,7 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
+import { computed } from 'vue'
 import FormField from '@/shared/ui/FormField.vue'
 import FloorAreaEditor from '@/widgets/facility-studio/ui/FloorAreaEditor.vue'
 import FacilityPlacementForm from '@/widgets/facility-studio/ui/FacilityPlacementForm.vue'
@@ -63,13 +64,24 @@ const {
   focusedOpening,
   applyWallDoors,
 } = props.model
+
+// 선택 해제 시 장면 전체의 실제 배치와 연결 현황 표시
+const sceneSummary = computed(() => {
+  const instances = studio.document.instances
+  return [
+    ['배치 객체', instances.length],
+    ['사용 모델', new Set(instances.map((item) => item.assetId)).size],
+    ['포트 연결', instances.filter((item) => item.portId).length],
+    ['구조물 부착', instances.filter((item) => item.attachedTo).length],
+  ] as const
+})
 </script>
 
 <template>
   <v-sheet
     v-show="!catalogOpen"
     tag="section"
-    class="facility-inspector overflow-auto"
+    class="facility-inspector app-form-stack app-panel overflow-auto pa-3"
     aria-label="Inspector"
   >
     <h2>Inspector</h2>
@@ -92,7 +104,7 @@ const {
       />
     </div>
     <div
-      v-if="openingWallTargets"
+      v-if="openingWallTargets && (openingWallTargets.length || workspace === 'building')"
       class="d-flex flex-column ga-2 mb-3"
     >
       <FormField
@@ -196,7 +208,7 @@ const {
     </div>
     <form
       v-if="multiSelected"
-      class="facility-form"
+      class="facility-form d-flex flex-column ga-2 mb-5"
       data-testid="facility-batch-move"
       @submit.prevent="applyBatchOffset"
     >
@@ -227,7 +239,8 @@ const {
       </div>
       <v-btn
         type="submit"
-        class="facility-primary"
+        color="primary"
+        variant="flat"
         text="일괄 이동 적용"
         data-testid="facility-batch-apply"
       />
@@ -251,8 +264,29 @@ const {
       @detach="attachSelected('')"
       @focus="focusSelection"
       @duplicate="studio.duplicate()"
-      @remove="studio.remove"
+      @remove="studio.requestRemoval"
     />
+    <section
+      v-if="
+        !studio.selected && !multiSelected && !selectedFloor && studio.document.instances.length
+      "
+    >
+      <h3 class="mb-2">장면 정보</h3>
+      <p
+        class="text-truncate mb-2"
+        :title="map.document.name"
+      >
+        {{ map.document.name }}
+      </p>
+      <dl
+        v-for="[label, value] in sceneSummary"
+        :key="label"
+        class="d-flex justify-space-between py-1"
+      >
+        <dt>{{ label }}</dt>
+        <dd>{{ value }}</dd>
+      </dl>
+    </section>
     <p
       v-if="!studio.selected && !multiSelected && !selectedFloor"
       class="facility-muted ma-0"
@@ -281,71 +315,9 @@ const {
 
 <style scoped lang="scss">
 .facility-inspector {
-  container-type: inline-size;
   min-width: 0;
   min-height: 0;
-  padding: 12px;
   scrollbar-width: thin;
-  background: var(--surface);
-}
-
-/* 좁은 속성 패널에서 입력창의 숫자 표시 너비 확보 */
-@container (max-width: 340px) {
-  .facility-inspector :deep(.app-form-field) {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 4px;
-  }
-  .facility-inspector :deep(.app-form-field > :not(.app-form-field-label)) {
-    grid-column: 1;
-  }
-}
-
-@container (max-width: 280px) {
-  .facility-inspector :deep(.facility-fields) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.facility-inspector {
   border-block-start: 1px solid var(--border);
-}
-.facility-form {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 22px;
-}
-.facility-form label {
-  display: grid;
-  gap: 5px;
-  font-size: 11px;
-}
-.facility-form input:not([type='range']):not(:where(.v-field *)) {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius);
-  padding: 7px;
-  background: var(--surface);
-  color: var(--text);
-}
-.facility-form select {
-  width: 100%;
-  min-width: 0;
-  padding: 7px;
-}
-.facility-form input[type='color'] {
-  height: 34px;
-  padding: 3px;
-}
-.facility-form small {
-  font-size: 11px;
-  line-height: 1.65;
-  color: var(--text-secondary);
-  margin: 0;
-}
-.facility-form p {
-  font-size: 11px;
-  line-height: 1.65;
-  color: var(--text-secondary);
-  margin: 0;
 }
 </style>

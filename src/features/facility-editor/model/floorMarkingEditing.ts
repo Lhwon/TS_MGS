@@ -1,3 +1,9 @@
+/**
+ * 파일명: floorMarkingEditing.ts
+ * 설명: 바닥 표식 편집 규칙
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import { floorMarkingLabels, type FacilityDocument, type FloorMarkingDraft } from '@bem/map3d'
 import type { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 

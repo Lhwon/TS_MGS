@@ -1,8 +1,8 @@
 /**
-  ● 파일명: facilityRulers.ts
-  ● 설명: 카메라 투영을 기준으로 3D 지도 상단과 좌측에 좌표 눈금 표시
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-24
+ * 파일명: facilityRulers.ts
+ * 설명: 카메라 투영을 기준으로 3D 지도 상단과 좌측에 좌표 눈금 표시
+ * 작성자: 이희원
+ * 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
 import { viewStep } from '@/entities/map/model/view.ts'
@@ -47,6 +47,7 @@ export const drawFacilityRulers = (
   const corner = groundAt(rulerSize, rulerSize)
   const upperRight = groundAt(width, rulerSize)
   const lowerLeft = groundAt(rulerSize, height)
+  /** 지면 인접 여부 판정 */
   const nearGround = (point: THREE.Vector3 | null) =>
     point !== null && camera.position.distanceTo(point) <= distanceLimit
   const [rightX, rightY] = camera.matrixWorld.elements
@@ -99,7 +100,10 @@ export const drawFacilityRulers = (
       let previousHalfWidth = 0
       for (let index = first; index <= last && span >= 1; index++) {
         const value = index * step
-        projected.copy(start).lerp(end, (value - from) / (to - from)).project(camera)
+        projected
+          .copy(start)
+          .lerp(end, (value - from) / (to - from))
+          .project(camera)
         const pixel = (((horizontal ? projected.x : projected.y) + 1) * length) / 2
         const coordinate = formatCoordinate.format(value === 0 ? 0 : value)
         const halfWidth = context.measureText(coordinate).width / 2
@@ -107,7 +111,8 @@ export const drawFacilityRulers = (
           pixel - halfWidth < minPixel ||
           pixel + halfWidth > maxPixel ||
           Math.abs(pixel - previousPixel) < Math.max(66, halfWidth + previousHalfWidth + 10)
-        ) continue
+        )
+          continue
         context.beginPath()
         context.moveTo(pixel, rulerSize - 6)
         context.lineTo(pixel, rulerSize)
@@ -127,6 +132,11 @@ export const drawFacilityRulers = (
     topAtEdge ? corner : groundAt(rulerSize, height / 2),
     topAtEdge ? upperRight : groundAt(width, height / 2),
   )
-  drawAxis(leftAxis, false, nearGround(corner) ? corner : groundAt(rulerSize, height / 2), lowerLeft)
+  drawAxis(
+    leftAxis,
+    false,
+    nearGround(corner) ? corner : groundAt(rulerSize, height / 2),
+    lowerLeft,
+  )
   context.restore()
 }

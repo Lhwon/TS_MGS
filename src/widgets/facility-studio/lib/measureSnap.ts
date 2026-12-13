@@ -1,8 +1,8 @@
 /**
-  ● 파일명: measureSnap.ts
-  ● 설명: 줄자 포인터 가까이의 삼차원 객체 가장자리와 꼭짓점에 측정 위치 보정
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-20
+ * 파일명: measureSnap.ts
+ * 설명: 줄자 포인터 가까이의 삼차원 객체 가장자리와 꼭짓점에 측정 위치 보정
+ * 작성자: 이희원
+ * 작성일자: 2026-11-20
  */
 import * as THREE from 'three'
 
@@ -55,13 +55,19 @@ export const snapMeasureHit = (
   const matrix = new THREE.Matrix4()
   mesh.getMatrixAt(hit.instanceId, matrix)
   matrix.premultiply(mesh.matrixWorld)
-  const cursorPixels = new THREE.Vector2(cursor.x * viewport.width / 2, cursor.y * viewport.height / 2)
+  const cursorPixels = new THREE.Vector2(
+    (cursor.x * viewport.width) / 2,
+    (cursor.y * viewport.height) / 2,
+  )
   const vertices = [hit.face.a, hit.face.b, hit.face.c].map((index) => {
     const local = new THREE.Vector3().fromBufferAttribute(positions, index)
     const world = local.clone().applyMatrix4(matrix)
     const depth = -world.clone().applyMatrix4(camera.matrixWorldInverse).z
     const projected = world.clone().project(camera)
-    const pixels = new THREE.Vector2(projected.x * viewport.width / 2, projected.y * viewport.height / 2)
+    const pixels = new THREE.Vector2(
+      (projected.x * viewport.width) / 2,
+      (projected.y * viewport.height) / 2,
+    )
     return { local, world, depth, pixels }
   })
   let nearest: THREE.Vector3 | undefined
@@ -79,8 +85,9 @@ export const snapMeasureHit = (
   const edges = hardEdges(mesh.geometry)
   let result: MeasurementSnap | undefined
   for (const [index, a] of vertices.entries()) {
-    const b = vertices[(index + 1) % vertices.length]!
-    if (a.depth <= camera.near || b.depth <= camera.near || !edges.has(edgeKey(a.local, b.local))) continue
+    const b = vertices[(index + 1) % vertices.length]
+    if (a.depth <= camera.near || b.depth <= camera.near || !edges.has(edgeKey(a.local, b.local)))
+      continue
     const segment = b.pixels.clone().sub(a.pixels)
     const length = segment.lengthSq()
     if (!length) continue

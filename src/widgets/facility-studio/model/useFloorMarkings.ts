@@ -1,3 +1,9 @@
+/**
+ * 파일명: useFloorMarkings.ts
+ * 설명: 바닥 표식 작성 상태와 입력 처리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
   MAX_MARKING_POINTS,
@@ -34,18 +40,21 @@ export const useFloorMarkings = (
     points: points.value,
   }))
   const canFinish = computed(() => canDrawFloorMarking(draft.value))
+  /** 작성 중인 표식 입력 초기화 */
   const reset = () => {
     points.value = []
   }
 
   watch(() => style.value.shape, reset)
 
+  /** 진행 중인 작업 마무리 */
   const finish = (boundary = points.value) => {
     selectedId.value = saveFloorMarking(studio, reference(), { ...draft.value, points: boundary })
     reset()
     studio.message = '바닥 페인트를 적용했습니다.'
   }
 
+  /** 표식 경로에 점 추가 */
   const addPoint = (point: FloorPoint) => {
     const last = points.value.at(-1)
     if (last?.x === point.x && last.y === point.y) return
@@ -56,10 +65,12 @@ export const useFloorMarkings = (
     else points.value = boundary
   }
 
+  /** 마지막 입력 좌표 취소 */
   const removeLastPoint = () => {
     points.value = points.value.slice(0, -1)
   }
 
+  /** 바닥 표식 외형 속성 반영 */
   const applyAppearance = (appearance: FloorMarkingStyle) => {
     if (!selected.value) return
     saveFloorMarking(
@@ -75,6 +86,7 @@ export const useFloorMarkings = (
     studio.message = '바닥 페인트 설정을 적용했습니다.'
   }
 
+  /** 선택 항목과 연관 자원 해제 */
   const remove = () => {
     if (!selected.value) return
     deleteFloorMarking(studio, selectedId.value)

@@ -1,3 +1,9 @@
+<!--
+  파일명: FacilityStatus.vue
+  설명: 설비 작업 상태 표시
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 import type { MapDocument } from '@/entities/map/model/map.ts'
 
@@ -14,7 +20,7 @@ const platformLabel = window.desktop ? 'DESKTOP' : 'WEB'
 
 <template>
   <footer
-    class="facility-status"
+    class="facility-status studio-status"
     :class="{ error: !!error }"
   >
     <strong>{{ modeLabel }}</strong>
@@ -41,21 +47,10 @@ const platformLabel = window.desktop ? 'DESKTOP' : 'WEB'
 </template>
 
 <style scoped lang="scss">
-/** 현재 작업과 문서 상태를 표시하는 고정 높이 상태 표시줄 구성 */
 .facility-status {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 24px;
-  flex: 0 0 24px;
   min-width: 0;
-  padding: 0 10px;
-  border-block-start: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: thin;
-  white-space: nowrap;
-  font-size: 11px;
-  background: var(--surface-muted);
 }
 .facility-status strong {
   color: var(--accent);

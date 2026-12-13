@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { createInteriorModel } from '@/entities/facility/interiorModels.ts'
 import type { useFacilityEditor } from './studio.ts'
 import {
   ceilingPlacement,
@@ -27,6 +28,43 @@ export const placeWall = (
   const asset = studio.document.assets.find(({ id }) => id === preset.id) ?? preset
   const { x, y, transform } = wallPlacement(asset, start, end, size)
   return studio.place(x, y, undefined, transform, { asset, mapRef })
+}
+
+/**
+ * 도면에서 확인한 벽체를 전부 검증한 뒤 하나의 실행 이력으로 배치
+ * @param studio 현재 설비 편집기
+ * @param segments 지도 좌표의 벽체 중심선
+ * @param size 벽 두께와 높이
+ * @param mapRef 현재 지도의 참조 정보
+ * @returns 배치한 벽체 목록
+ */
+export const placeDrawingWalls = (
+  studio: Studio,
+  segments: { start: FloorPoint; end: FloorPoint }[],
+  size: { height: number; thickness: number },
+  mapRef: SceneReference,
+) => {
+  if (studio.busy || !segments.length || segments.length > 64)
+    throw Error('편집 상태와 벽체 개수를 확인하세요.')
+  const preset = createInteriorModel('wall')
+  const asset = studio.document.assets.find((item) => item.id === preset.id) ?? preset
+  const placements = segments.map(({ start, end }) => wallPlacement(asset, start, end, size))
+  const existing = studio.document.instances.filter(
+    (item) => item.assetId === asset.id && item.position.z === 0,
+  )
+  for (const { x, y, transform } of placements) {
+    if (
+      existing.some(
+        (item) =>
+          item.position.x === x &&
+          item.position.y === y &&
+          (item.rotation - transform.rotation) % 180 === 0 &&
+          (item.scale?.x ?? 1) === transform.scale.x,
+      )
+    )
+      throw Error('같은 위치에 이미 벽이 있습니다. 중복 배치를 중단했습니다.')
+  }
+  return studio.placeInstances(asset, placements, mapRef)
 }
 
 /** 모서리와 높이에서 계산된 천장 패널 편집 적용 */

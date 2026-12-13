@@ -1,3 +1,9 @@
+/**
+ * 파일명: browserSceneProject.ts
+ * 설명: 브라우저 장면 파일 선택 및 저장
+ * 작성자: hwlee
+ * 작성일자: 2026-12-04
+ */
 import {
   decodeEmbeddedGlb,
   embeddedGlbPartCount,
@@ -24,8 +30,10 @@ type SceneTarget = FileSystemDirectoryHandle | 'download'
 type Bytes = Uint8Array<ArrayBuffer>
 type OpenedScene = { file: SceneFile; reader: SceneResourceReader }
 const encoder = new TextEncoder()
+/** 파일 부재 오류 구분 */
 const isMissing = (cause: unknown) =>
   cause instanceof DOMException && cause.name === 'NotFoundError'
+/** 파일 선택 취소 여부 판정 */
 const isCancellation = (cause: unknown) =>
   cause instanceof DOMException && cause.name === 'AbortError'
 
@@ -56,6 +64,7 @@ const accessFile = async (root: FileSystemDirectoryHandle, path: string, create 
   for (const part of parts) directory = await directory.getDirectoryHandle(part, { create })
   return directory.getFileHandle(filename, { create })
 }
+/** 파일 핸들의 본문 읽기 */
 const readFile = async (root: FileSystemDirectoryHandle, path: string) => {
   try {
     return await (await accessFile(root, path)).getFile()
@@ -64,6 +73,7 @@ const readFile = async (root: FileSystemDirectoryHandle, path: string) => {
   }
 }
 
+/** 파일 크기 한도 검증 */
 const checkBytes = async (path: string, bytes: ArrayBuffer, expected: string) => {
   const limit = /\.(json|bak)$/i.test(path) ? MAX_SCENE_BYTES : MAX_GLB_BYTES
   if (
@@ -100,6 +110,7 @@ const checkBytes = async (path: string, bytes: ArrayBuffer, expected: string) =>
   }
 }
 
+/** 선택한 파일에 내용 기록 */
 const writeFile = async (root: FileSystemDirectoryHandle, path: string, bytes: Bytes) => {
   const writable = await (await accessFile(root, path, true)).createWritable()
   try {
@@ -111,6 +122,7 @@ const writeFile = async (root: FileSystemDirectoryHandle, path: string, bytes: B
   }
 }
 
+/** 장면 파일 본문 해석 */
 const readJson = async (file: File) => {
   if (file.size > MAX_SCENE_BYTES) throw new Error('삼차원 설계 파일은 32MB 이하여야 합니다.')
   return file.text()
@@ -133,12 +145,14 @@ const readCatalog = async (
   return new TextDecoder().decode(bytes)
 }
 
+/** 장면 및 부속 파일 선택 */
 const pickSceneFiles = () =>
   new Promise<File[]>((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
     input.webkitdirectory = true
     input.hidden = true
+    /** 진행 중인 작업 마무리 */
     const finish = () => {
       const files = [...(input.files ?? [])]
       input.remove()
@@ -154,7 +168,7 @@ const pickSceneFiles = () =>
 export const openBrowserSceneFolder = async (): Promise<OpenedScene | null> => {
   const files = await pickSceneFiles()
   if (!files.length) return null
-  const root = files[0]!.webkitRelativePath.split('/')[0]!.toLowerCase()
+  const root = files[0].webkitRelativePath.split('/')[0].toLowerCase()
   const paths = new Map(files.map((file) => [file.webkitRelativePath.toLowerCase(), file]))
   for (const prefix of [root + '/3d/', root + '/map/3d/', root + '/']) {
     const project = paths.get(prefix + 'project.map3d.json') ?? paths.get(prefix + 'map3d.json')
@@ -176,6 +190,13 @@ export const openBrowserSceneFolder = async (): Promise<OpenedScene | null> => {
   throw new Error('project.map3d.json이 들어 있는 MAP 또는 3D 폴더를 선택하세요.')
 }
 
+/** 디렉터리 저장을 선택한 경우에만 기존 설계 또는 운영 파일의 변경 기준 조회 */
+export const sceneFileVersion = async (target: SceneTarget, deployment: boolean) => {
+  if (target === 'download') return
+  const file = await readFile(target, deployment ? 'map3d.json' : 'project.map3d.json')
+  return file ? file.lastModified + '-' + file.size : undefined
+}
+
 /** 같은 리소스를 재사용하고 매니페스트를 마지막에 기록하거나 동일한 폴더를 ZIP으로 전달 */
 export const saveBrowserSceneProject = async (
   target: SceneTarget,
@@ -185,6 +206,7 @@ export const saveBrowserSceneProject = async (
   const name = deployment ? 'map3d.json' : 'project.map3d.json'
   const folder = target === 'download' ? undefined : target
   const zipEntries: Record<string, Bytes> = {}
+  /** 참조 파일 존재 여부 확인 */
   const has = async (uri: string, hash: string) => {
     const file = folder && (await readFile(folder, uri))
     if (!file?.size) return false
@@ -193,6 +215,7 @@ export const saveBrowserSceneProject = async (
     await checkBytes(uri, await file.arrayBuffer(), hash)
     return true
   }
+  /** 저장 대상 파일 등록 */
   const put = async (uri: string, hash: string, provide: () => Bytes | Promise<Bytes>) => {
     if (await has(uri, hash)) return
     const bytes = await provide()
@@ -243,6 +266,7 @@ export const saveBrowserSceneProject = async (
   }
   const catalog = await readCatalog(JSON.parse(content), (uri) => readFile(folder, uri))
   await writeFile(folder, name, manifest)
+  /** 파일 참조 조회 함수 구성 */
   const reader: SceneResourceReader = async (reference) => {
     const { uri, hash } = parseSceneResource(reference, reference.uri.startsWith('textures/'), true)
     const file = await readFile(folder, uri)

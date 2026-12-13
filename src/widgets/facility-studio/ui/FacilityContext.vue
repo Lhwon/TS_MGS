@@ -48,7 +48,7 @@ const {
 
 <template>
   <v-sheet
-    class="facility-tools-panel overflow-auto"
+    class="facility-tools-panel app-form-stack app-panel overflow-auto h-100 pa-3"
     aria-label="3D 작업 설정"
     data-testid="facility-tools-panel"
   >
@@ -157,7 +157,8 @@ const {
         <v-btn
           v-if="floorDraft.shape === 'polygon'"
           :disabled="floorDraft.points.length < 3"
-          class="floor-drawing-apply"
+          color="primary"
+          variant="flat"
           text="바닥 적용"
           data-testid="floor-finish"
           @click="finishFloor"
@@ -177,49 +178,10 @@ const {
 </template>
 
 <style scoped lang="scss">
-.facility-tools-panel {
-  height: 100%;
-  min-width: 0;
-  padding: 12px;
-}
-/* 좁은 작업 패널에서 라벨과 입력창을 세로로 배치 */
-.facility-tools-panel :deep(.app-form-field) {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-}
-.facility-tools-panel :deep(.app-form-field > :not(.app-form-field-label)) {
-  grid-column: 1;
-}
-.facility-tools-panel :deep(label select) {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
-  padding: 5px 7px;
-}
-.facility-tools-panel :deep(input:not([type='checkbox']):not(:where(.v-field *))) {
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  font: inherit;
-}
 :deep(input[type='checkbox']) {
   accent-color: var(--accent);
   width: 14px;
   height: 14px;
   cursor: pointer;
-}
-.floor-drawing-tools select {
-  appearance: auto;
-  padding: 5px 7px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text);
-}
-.floor-drawing-tools .floor-drawing-apply:not(:disabled) {
-  background: var(--accent-fill);
-  border-color: var(--accent-fill);
-  color: var(--on-accent);
 }
 </style>

@@ -1,44 +1,76 @@
 /**
-  ● 파일명: FacilityScene.ts
-  ● 설명: 기준 지도와 설비 모델 및 포트 선택과 변환 핸들을 관리하는 렌더러
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-18
+ * 파일명: FacilityScene.ts
+ * 설명: 기준 지도와 설비 모델 및 포트 선택과 변환 핸들을 관리하는 렌더러
+ * 작성자: 이희원
+ * 작성일자: 2026-11-18
  */
 import { readSceneResource } from '@/entities/facility/api/sceneResources.ts'
-import { createMapLabels, paintMapLabel } from '@/entities/map/lib/createMapLabels.ts'
+import {
+  createMapLabels,
+  paintMapLabel,
+  MIN_MAP_LABEL_PIXELS,
+} from '@/entities/map/lib/createMapLabels.ts'
 import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
 import * as THREE from 'three'
-import { createFacilityLights, facilityEmitterMaterial, glbDoorOpenMatrix, GlbModelCache, prepareFacilityEmitter, validateLoadedFacilityBudget, type FacilityEmitter } from '@bem/map3d/glb'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { releaseLookup } from '@/entities/facility/lib/rendererLookup.ts'
+import { GlbModelCache, validateLoadedFacilityBudget } from '@bem/map3d/glb'
+import { createFacilityBatches, placementTransform } from './facilityBatches.ts'
+import { createFacilityCamera } from './facilityCamera.ts'
+import { createFacilityLighting } from './facilityLighting.ts'
+import { createFacilityPicking } from './facilityPicking.ts'
 import { FloorReflection, applyFloorReflection } from './floorReflection'
-import type { FacilityAsset, FacilityDocument, FacilityInstance, FacilityPart, Point3 } from '@bem/map3d'
-import { carryAttachedInstance, facilityCutawayRole, resolveFacilityInstance, wallLocalPoint, wallMountFrame, wallWorldPoint } from '@bem/map3d'
+
+import {
+  type FacilityAsset,
+  type FacilityDocument,
+  type FacilityInstance,
+  type Point3,
+  carryAttachedInstance,
+  facilityCutawayRole,
+  resolveFacilityInstance,
+  wallLocalPoint,
+  wallMountFrame,
+  wallWorldPoint,
+  facilityScaleLimits,
+  wallBody,
+  wallDoorLimits,
+  canDrawFloorMarking,
+  floorMarkingPointCount,
+  type FloorMarkingDraft,
+  type FloorPoint,
+} from '@bem/map3d'
 import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
 import { wallEndPoints } from '@/entities/facility/model/buildingPlacement.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 import { DEFAULT_LAYERS, type Layers, mgsTheme } from '@/entities/map/model/view.ts'
 import { layoutCorners } from '@/entities/map/model/interaction.ts'
-import { MIN_MAP_LABEL_PIXELS } from '@/entities/map/lib/createMapLabels.ts'
+
 import type { MapDocument } from '@/entities/map/model/map.ts'
-import { FACILITY_CYLINDER_SEGMENTS, facilityPartMatrix } from '@/entities/facility/facilityDimensions.ts'
-import { facilityScaleLimits } from '@bem/map3d'
-import { instanceParts, surfaceForPart, surfaceMaterials, wallBody, wallDoorLimits } from '@bem/map3d'
+
 import { getWallOverlapPass } from '@/widgets/facility-studio/lib/wallOverlapPass.ts'
 import { createFloorMarkingMesh, createFloorSurfaces } from '@bem/map3d/floor-surfaces'
 import { drawFacilityRulers } from '@/widgets/facility-studio/lib/facilityRulers.ts'
-import { createMinorGrid } from '@/widgets/facility-studio/lib/createMinorGrid.ts'
+
 import { snapMeasureHit } from '@/widgets/facility-studio/lib/measureSnap.ts'
 import { createDirectTransform } from '@/widgets/facility-studio/lib/directTransform.ts'
 import { createSelectionOutline } from '@/widgets/facility-studio/lib/selectionOutline.ts'
-import { defaultTransformSnap, roundPosition, snapToStep, type TransformSnapStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
-import { canDrawFloorMarking, floorMarkingPointCount, type FloorMarkingDraft, type FloorPoint } from '@bem/map3d'
-import { resizeFacilitySelection, selectionResizeTargets } from '@/features/facility-editor/model/selectionResize.ts'
+import {
+  defaultTransformSnap,
+  roundPosition,
+  snapToStep,
+  type TransformSnapStep,
+} from '@/widgets/facility-studio/lib/transformSnap.ts'
+
+import {
+  resizeFacilitySelection,
+  selectionResizeTargets,
+} from '@/features/facility-editor/model/selectionResize.ts'
 
 type BuildingRole = 'wall' | 'ceiling'
 
-type FacilitySceneTool = 'select' | 'paint' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount'
+type FacilitySceneTool =
+  'select' | 'paint' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount'
 
 /** 확정 좌표와 동일한 벽 윤곽 및 모델 배치 미리보기 정보 */
 export type WallMountPreview = {
@@ -64,7 +96,12 @@ export const createFacilityScene = (
     finishFloor(): void
     placeAtPort(id: string): void
     attachOpening(id: string | undefined, point: Point3, free: boolean): void
-    mountWall(id: string, point: Point3, free: boolean, commit: boolean): WallMountPreview | undefined
+    mountWall(
+      id: string,
+      point: Point3,
+      free: boolean,
+      commit: boolean,
+    ): WallMountPreview | undefined
     moveSelection(x: number, y: number): boolean
     resizeSelection(anchor: Point3, factor: number): boolean
     doorSwingAssets(ids: string[]): void
@@ -83,55 +120,36 @@ export const createFacilityScene = (
 ) => {
   const viewportHost = host
   const events = callbacks
-  let scene = new THREE.Scene()
-  let camera = new THREE.PerspectiveCamera(45, 1, 0.01, 10000000)
-  let renderer = new THREE.WebGLRenderer({ antialias: true })
+  const view = createFacilityCamera(host, (distance) => paintFrame(distance))
+  const {
+    scene,
+    renderer,
+    camera,
+    controls,
+    requestRender,
+    resizeViewport,
+    labels,
+    grid,
+    minorGrid,
+    gridSize,
+    gridDivisions,
+  } = view
   const wallOverlap = getWallOverlapPass(renderer)
   const selectionOutline = createSelectionOutline(renderer)
-  const room = new RoomEnvironment()
-  const environmentGenerator = new THREE.PMREMGenerator(renderer)
-  const reflections = environmentGenerator.fromScene(room, 0.04)
-  room.dispose()
-  environmentGenerator.dispose()
-  scene.environment = reflections.texture
-  scene.environmentIntensity = 0.5
-  scene.environmentRotation.x = Math.PI / 2
+  const lighting = createFacilityLighting(scene, renderer)
+  const { reflections, fixtures, siteFloor, light, fill } = lighting
   let siteView: { position: THREE.Vector3; target: THREE.Vector3 } | undefined
   let siteLightingDirty = true
-  const siteFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshStandardMaterial({ color: 0xa6a39b, roughness: 0.82 }),
-  )
-  siteFloor.name = 'site-preview-floor'
-  siteFloor.position.z = -0.005
-  siteFloor.renderOrder = -170
-  siteFloor.receiveShadow = true
-  siteFloor.visible = false
-  const light = new THREE.DirectionalLight(0xfff5e9, 2.65)
-  const fill = new THREE.AmbientLight(0xfff8ee, 1)
-  /** 관제와 같은 하늘광과 배치 조명 보조광의 편집 좌표계 구성 */
-  const sky = new THREE.HemisphereLight(0xe2ebf1, 0x303437, 0.42)
-  sky.position.set(0, 0, 1)
-  const fixtureShadow = new THREE.DirectionalLight(0xfff6ea, 1.25)
-  fixtureShadow.castShadow = true
-  fixtureShadow.shadow.mapSize.set(2048, 2048)
-  fixtureShadow.shadow.bias = -0.00008
-  for (const source of [sky, fixtureShadow]) source.layers.enable(2)
-  scene.add(sky, fixtureShadow, fixtureShadow.target)
-  const fixtures = createFacilityLights()
   const floorReflection = new FloorReflection()
-  light.layers.enable(2)
-  fill.layers.enable(2)
-  light.shadow.mapSize.set(2048, 2048)
-  light.shadow.bias = -0.00008
-  renderer.shadowMap.type = THREE.PCFShadowMap
-  renderer.shadowMap.autoUpdate = false
-  let controls: OrbitControls
-  let models = new THREE.Group()
+
   const buildingGuide = new THREE.LineSegments(
     new THREE.BufferGeometry(),
     new THREE.LineBasicMaterial({
-      color: 0x718eac, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false,
+      color: 0x718eac,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      toneMapped: false,
     }),
   )
   buildingGuide.name = 'facility-building-guide'
@@ -159,7 +177,11 @@ export const createFacilityScene = (
   const floorFootprints = new THREE.LineSegments(
     new THREE.BufferGeometry(),
     new THREE.LineBasicMaterial({
-      color: 0x57d4be, depthWrite: false, depthTest: false, transparent: true, opacity: 0.76,
+      color: 0x57d4be,
+      depthWrite: false,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.76,
     }),
   )
   floorFootprints.name = 'facility-selection-footprints'
@@ -172,6 +194,18 @@ export const createFacilityScene = (
   let ground = new THREE.Group()
   let updateMapNodeSize: ((pixelsPerUnit: number) => void) | undefined
   const floorSurfaces = createFloorSurfaces(0.001, reflections.texture, () => requestRender())
+
+  const registry = createFacilityBatches({ reflections, fixtures, wallOverlap, floorSurfaces })
+  const {
+    models,
+    instanceBindings,
+    instanceBounds,
+    placementRoots,
+    seeThroughInstances,
+    box,
+    previewed,
+    planDocumentUpdate,
+  } = registry
   let paintDraft: FloorMarkingDraft | undefined
   let paintPointer: PointerEvent | undefined
   let paintMesh: ReturnType<typeof createFloorMarkingMesh> | undefined
@@ -184,29 +218,52 @@ export const createFacilityScene = (
   const measurement = new THREE.Group()
   measurement.name = 'facility-measurement'
   const measurementPositions = new THREE.BufferAttribute(new Float32Array(6), 3)
-  const measurementGeometry = new THREE.BufferGeometry().setAttribute('position', measurementPositions)
+  const measurementGeometry = new THREE.BufferGeometry().setAttribute(
+    'position',
+    measurementPositions,
+  )
   measurementGeometry.setDrawRange(0, 0)
   const measurementLine = new THREE.Line(
     measurementGeometry,
-    new THREE.LineBasicMaterial({ color: 0xf3a93b, depthTest: false, depthWrite: false, toneMapped: false }),
+    new THREE.LineBasicMaterial({
+      color: 0xf3a93b,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    }),
   )
   const measurementPoints = new THREE.Points(
     measurementLine.geometry,
     new THREE.PointsMaterial({
-      color: 0xf3a93b, size: 8, sizeAttenuation: false, depthTest: false, depthWrite: false, toneMapped: false,
+      color: 0xf3a93b,
+      size: 8,
+      sizeAttenuation: false,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
     }),
   )
   const edgePositions = new THREE.BufferAttribute(new Float32Array(6), 3)
   const snapEdge = new THREE.Line(
     new THREE.BufferGeometry().setAttribute('position', edgePositions),
-    new THREE.LineBasicMaterial({ color: 0x45e7a1, depthTest: false, depthWrite: false, toneMapped: false }),
+    new THREE.LineBasicMaterial({
+      color: 0x45e7a1,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    }),
   )
   snapEdge.name = 'measurement-snap-edge'
   const snapPositions = new THREE.BufferAttribute(new Float32Array(3), 3)
   const snapPoint = new THREE.Points(
     new THREE.BufferGeometry().setAttribute('position', snapPositions),
     new THREE.PointsMaterial({
-      color: 0x45e7a1, size: 11, sizeAttenuation: false, depthTest: false, depthWrite: false, toneMapped: false,
+      color: 0x45e7a1,
+      size: 11,
+      sizeAttenuation: false,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
     }),
   )
   snapPoint.name = 'measurement-snap-point'
@@ -254,14 +311,13 @@ export const createFacilityScene = (
   let floorPlanVisible: boolean | undefined
   let mapDocument: MapDocument | undefined = undefined
   let portMeshes: THREE.Object3D[] = []
-  let labels = document.createElement('canvas')
+
   let visibleLayers: Layers = { ...DEFAULT_LAYERS }
   let mapTheme = mgsTheme()
   let mapLabels: ReturnType<typeof createMapLabels> = []
   const projectedLabel = new THREE.Vector3()
   const viewLabel = new THREE.Vector3()
-  const instanceBounds = new Map<string, THREE.Box3>()
-  const placementRoots = new Map<string, THREE.Matrix4>()
+
   const noBuildingRoles = new Map<string, BuildingRole>()
   let buildingRoles = noBuildingRoles
   let outlinedStructures = noBuildingRoles
@@ -270,21 +326,20 @@ export const createFacilityScene = (
   /** 구조 배치에서 천장과 종속 모델만 윤곽 처리하는 표시 상태 관리 */
   let ceilingGuides = false
   let ceilingStructures = noBuildingRoles
-  const hiddenScale = new THREE.Vector3()
-  const seeThroughInstances = new Set<string>()
+
   const labelRay = new THREE.Ray()
   const labelIntersection = new THREE.Vector3()
   const labelFrustum = new THREE.Frustum()
   const labelProjection = new THREE.Matrix4()
-  const gridSize = 500
-  const gridDivisions = 100
-  const grid = new THREE.GridHelper(gridSize, gridDivisions)
-  const minorGrid = createMinorGrid(gridSize, gridSize / gridDivisions, grid.material.color)
-  let box = new THREE.BoxGeometry(1, 1, 1)
+
   const wallPreview = new THREE.Mesh(
     box,
     new THREE.MeshBasicMaterial({
-      color: 0x00a990, transparent: true, opacity: 0.65, depthTest: false, depthWrite: false,
+      color: 0x00a990,
+      transparent: true,
+      opacity: 0.65,
+      depthTest: false,
+      depthWrite: false,
     }),
   )
   wallPreview.name = 'facility-wall-preview'
@@ -298,10 +353,20 @@ export const createFacilityScene = (
   mountGhost.name = 'facility-wall-mount-preview'
   mountGhost.visible = false
   mountGhost.renderOrder = 10
-  const mountMaterial = new THREE.MeshBasicMaterial({ color: 0x00c8b0, transparent: true, opacity: 0.44, depthTest: false, depthWrite: false })
-  const mountOutline = new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({
-    color: 0x00c8b0, depthTest: false,
-  }))
+  const mountMaterial = new THREE.MeshBasicMaterial({
+    color: 0x00c8b0,
+    transparent: true,
+    opacity: 0.44,
+    depthTest: false,
+    depthWrite: false,
+  })
+  const mountOutline = new THREE.LineSegments(
+    new THREE.EdgesGeometry(box),
+    new THREE.LineBasicMaterial({
+      color: 0x00c8b0,
+      depthTest: false,
+    }),
+  )
   mountOutline.name = 'facility-wall-mount-outline'
   mountOutline.visible = false
   type MountPointer = Pick<PointerEvent, 'clientX' | 'clientY' | 'altKey'>
@@ -309,40 +374,37 @@ export const createFacilityScene = (
   let mountAsset: FacilityAsset | undefined
   const attachments = new Map<string, FacilityInstance[]>()
   const openingModels = new Set<string>()
-  let cylinder = new THREE.CylinderGeometry(0.5, 0.5, 1, FACILITY_CYLINDER_SEGMENTS)
-  let observer: ResizeObserver
-  let meshes: THREE.InstancedMesh[] = []
-  const batches = new Map<string, {
-    asset: FacilityAsset
-    instances: FacilityInstance[]
-    meshes: THREE.InstancedMesh[]
-    source?: THREE.Group
-    emitter?: FacilityEmitter
-  }>()
-  const previewed = new Set<string>()
+
   /** 선택 조명의 방향과 배광 범위를 고정 버퍼로 표시하는 안내선 구성 */
   const lightGuidePositions = new Float32Array(222)
   const lightGuide = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(lightGuidePositions, 3)),
-    new THREE.LineBasicMaterial({ color: 0xffa928, depthTest: false, depthWrite: false, transparent: true, opacity: 0.8 }),
+    new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.BufferAttribute(lightGuidePositions, 3),
+    ),
+    new THREE.LineBasicMaterial({
+      color: 0xffa928,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.8,
+    }),
   )
   lightGuide.name = 'facility-light-direction-guide'
   lightGuide.frustumCulled = false
   lightGuide.visible = false
   lightGuide.renderOrder = 12
   scene.add(lightGuide)
-  let instanceBindings = new Map<
-    string,
-    {
-      mesh: THREE.InstancedMesh
-      index: number
-      local: THREE.Matrix4
-    }[]
-  >()
+
   const glbCache = new GlbModelCache()
   /** 연습 장면 전환 중 원래 설계의 모델 캐시 보존 */
   let retainedAssets: FacilityAsset[] = []
   let documentGeneration = 0
+  let closed = false
+  let mountGeneration = 0
+  let pointerId: number | undefined
+  // 현재 캐시의 자산 목록과 별도로 진행 중인 문서 준비 여부 추적
+  let pendingAssets = false
   let facilityDocument: FacilityDocument | undefined
   let requestedDocument: FacilityDocument | undefined
   const emptyPorts: MapDocument['ports'] = []
@@ -352,40 +414,23 @@ export const createFacilityScene = (
   let snapStep: TransformSnapStep = defaultTransformSnap
   let placing = false
   let toolMode: FacilitySceneTool = 'select'
-  let animationFrame = 0
+
   let down = { x: 0, y: 0 }
   let selectionDrag: { id: number; additive: boolean } | undefined
-  let moveDrag: {
-    id: number
-    instances: FacilityInstance[]
-    reference: FacilityInstance
-    start: THREE.Vector3
-    offset?: FloorPoint
-    snapped?: boolean
-    pointer?: PointerEvent
-  } | undefined
+  let moveDrag:
+    | {
+        id: number
+        instances: FacilityInstance[]
+        reference: FacilityInstance
+        start: THREE.Vector3
+        offset?: FloorPoint
+        snapped?: boolean
+        pointer?: PointerEvent
+      }
+    | undefined
   let downWasSpace = false
-  let ray = new THREE.Raycaster()
-  let plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)
-  /**
-   * 컨테이너 크기에 맞게 렌더러와 카메라 투영 범위를 갱신하는 화면 크기 반영
-   */
-  const resizeViewport = () => {
-    const w = Math.max(1, viewportHost.clientWidth),
-      h = Math.max(1, viewportHost.clientHeight)
-    const ratio = Math.min(window.devicePixelRatio || 1, 2)
-    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio)
-    renderer.setSize(w, h)
-    const width = Math.round(w * ratio),
-      height = Math.round(h * ratio)
-    if (labels.width !== width || labels.height !== height) {
-      labels.width = width
-      labels.height = height
-    }
-    camera.aspect = w / h
-    camera.updateProjectionMatrix()
-    requestRender()
-  }
+  const { ray, plane, setPointerRay, firstModelHit, dragBounds, selectInArea } =
+    createFacilityPicking(renderer, camera, registry, (id) => outlinedStructures.has(id))
   /** 카메라가 이동해도 첫 점의 완료 버튼을 도면 좌표에 맞춰 표시 */
   const drawFloorStart = () => {
     if (!floorStartPoint) {
@@ -406,62 +451,64 @@ export const createFacilityScene = (
       measurementLabel.hidden = true
       return
     }
-    const start = measurementScreenStart.fromBufferAttribute(measurementPositions, 0).project(camera)
+    const start = measurementScreenStart
+      .fromBufferAttribute(measurementPositions, 0)
+      .project(camera)
     const end = measurementScreenEnd.fromBufferAttribute(measurementPositions, 1).project(camera)
     const x = (start.x + end.x) / 2
     const y = (start.y + end.y) / 2
     measurementLabel.hidden =
-      !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1 || Math.abs(y) > 1 ||
-      Math.abs(start.z) > 1 || Math.abs(end.z) > 1
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      Math.abs(x) > 1 ||
+      Math.abs(y) > 1 ||
+      Math.abs(start.z) > 1 ||
+      Math.abs(end.z) > 1
     if (measurementLabel.hidden) return
     measurementLabel.style.left = `${(x + 1) * 50}%`
     measurementLabel.style.top = `${(1 - y) * 50}%`
   }
-  /**
-   * 중복 프레임 예약을 합치고 도형과 라벨을 함께 그리는 화면 갱신 예약
-   */
-  const requestRender = () => {
-    if (animationFrame) return
-    animationFrame = requestAnimationFrame(() => {
-      animationFrame = 0
-      // 지도 거리 변화에 맞춰 깊이 정밀도를 확보하는 설비 카메라 절두체 갱신
-      const distance = camera.position.distanceTo(controls.target)
-      const near = Math.max(0.05, distance * 0.0001)
-      const far = Math.max(1000, distance + controls.maxDistance * 4)
-      if (Math.abs(camera.near - near) > 0.001 || Math.abs(camera.far - far) > 1) {
-        camera.near = near
-        camera.far = far
-        camera.updateProjectionMatrix()
-      }
-      /** 카메라 중심 거리의 지도 배율을 평면 화면과 동일한 노드 크기 보정에 전달 */
-      updateMapNodeSize?.(
-        viewportHost.clientHeight * camera.projectionMatrix.elements[5]! / (2 * distance * 1000),
+  /** 현재 투영 기준에 맞춰 장면과 화면 오버레이를 같은 프레임에 표시 */
+  const paintFrame = (distance: number) => {
+    /** 카메라 중심 거리의 지도 배율을 평면 화면과 동일한 노드 크기 보정에 전달 */
+    updateMapNodeSize?.(
+      (viewportHost.clientHeight * camera.projectionMatrix.elements[5]) / (2 * distance * 1000),
+    )
+    if (siteLightingDirty) {
+      siteLightingDirty = false
+      lighting.fitSiteLighting(siteBounds())
+    }
+
+    updateBuildingGuide()
+    if (toolMode === 'measure' && !siteView) updateMeasurement()
+    updateWallPreview()
+    updatePaintPreview()
+    if (toolMode === 'mount') updateMountPreview()
+    if (selectionGeometryDirty) updateSelectionBounds()
+    floorFootprints.visible =
+      models.visible &&
+      !siteView &&
+      !!floorFootprints.geometry.getAttribute('position') &&
+      floorFootprints.geometry.drawRange.count > 0
+    floorReflection.update(renderer, scene, camera)
+    wallOverlap.render(scene, camera)
+    const activeSelection =
+      selectedId && models.visible && !siteView && !outlinedStructures.has(selectedId)
+        ? instanceBindings.get(selectedId)
+        : undefined
+    selectionOutline.render(activeSelection, camera)
+    if (canResizeGroup()) {
+      directTransform.draw({ bounds: groupBounds, transform: groupTransform }, true)
+    } else {
+      directTransform.draw(
+        canEditDirectly() && activeSelection ? selectionProjections.get(selectedId!) : undefined,
       )
-      if (siteLightingDirty) fitSiteLighting(siteBounds())
-      updateBuildingGuide()
-      if (toolMode === 'measure' && !siteView) updateMeasurement()
-      updateWallPreview()
-      updatePaintPreview()
-      if (toolMode === 'mount') updateMountPreview()
-      if (selectionGeometryDirty) updateSelectionBounds()
-      floorFootprints.visible = models.visible && !siteView && !!floorFootprints.geometry.getAttribute('position') &&
-        floorFootprints.geometry.drawRange.count > 0
-      floorReflection.update(renderer, scene, camera)
-      wallOverlap.render(scene, camera)
-      const activeSelection = selectedId && models.visible && !siteView && !outlinedStructures.has(selectedId)
-        ? instanceBindings.get(selectedId) : undefined
-      selectionOutline.render(activeSelection, camera)
-      if (canResizeGroup()) {
-        directTransform.draw({ bounds: groupBounds, transform: groupTransform }, true)
-      } else {
-        directTransform.draw(canEditDirectly() && activeSelection ? selectionProjections.get(selectedId!) : undefined)
-      }
-      drawMeasurementLabel()
-      if (!siteView) {
-        drawLabels()
-        drawFloorStart()
-      }
-    })
+    }
+    drawMeasurementLabel()
+    if (!siteView) {
+      drawLabels()
+      drawFloorStart()
+    }
   }
   /**
    * 기준 지도 도형의 버퍼와 재질을 해제한 뒤 바닥 그룹을 비우는 지도 자원 정리
@@ -503,7 +550,8 @@ export const createFacilityScene = (
 
     const key = `${layout.id}:${JSON.stringify(layout.crop)}`
     if (key === floorPlanImageKey) {
-      floorPlan.visible = !siteView && (floorPlanVisible ?? layout.visible) && !!floorPlan.material.map
+      floorPlan.visible =
+        !siteView && (floorPlanVisible ?? layout.visible) && !!floorPlan.material.map
       return
     }
     floorPlanImageKey = key
@@ -569,8 +617,8 @@ export const createFacilityScene = (
    * 현재 카메라 투영과 표시 옵션을 사용하여 화면 라벨을 겹쳐 그리는 텍스트 렌더링
    */
   const drawLabels = () => {
-    const width = Math.max(1, viewportHost.clientWidth),
-      height = Math.max(1, viewportHost.clientHeight)
+    const width = Math.max(1, viewportHost.clientWidth)
+    const height = Math.max(1, viewportHost.clientHeight)
     const ctx = labels.getContext('2d')
     if (!ctx) return
     const ratio = renderer.getPixelRatio()
@@ -593,7 +641,10 @@ export const createFacilityScene = (
           labelFrustum.setFromProjectionMatrix(labelProjection)
           occluders = [...instanceBounds]
             .filter(
-              ([id, bounds]) => !outlinedStructures.has(id) && !seeThroughInstances.has(id) && labelFrustum.intersectsBox(bounds),
+              ([id, bounds]) =>
+                !outlinedStructures.has(id) &&
+                !seeThroughInstances.has(id) &&
+                labelFrustum.intersectsBox(bounds),
             )
             .map(([, bounds]) => bounds)
         }
@@ -612,223 +663,81 @@ export const createFacilityScene = (
       }
       paintMapLabel(ctx, label, ((p.x + 1) * width) / 2, ((1 - p.y) * height) / 2, size)
     }
-    if (visibleLayers.rulers) drawFacilityRulers(ctx, camera, width, height, mapTheme, mapDocument.units)
+    if (visibleLayers.rulers)
+      drawFacilityRulers(ctx, camera, width, height, mapTheme, mapDocument.units)
   }
 
-  /** 형상 재구성이 필요한지 확인하고 벽의 개구부는 실제 치수가 달라질 때만 다시 생성 */
-  const sameGeometry = (a: FacilityInstance, b: FacilityInstance) =>
-    a.id === b.id &&
-    a.doorOpen === b.doorOpen &&
-    a.wallOpacity === b.wallOpacity &&
-    JSON.stringify(a.wallDoors) === JSON.stringify(b.wallDoors) &&
-    (!a.wallDoors?.length ||
-      (a.scale?.x === b.scale?.x && a.scale?.y === b.scale?.y && a.scale?.z === b.scale?.z))
-
-  /** 단순 선택과 이름 변경에서는 변환 버퍼의 갱신을 생략 */
-  const samePoint = (a?: FacilityInstance['position'], b?: FacilityInstance['position']) =>
-    a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z)
-
-  /** 모델별 배치 버퍼를 구성하고 다른 모델의 이미 로딩된 버퍼와 재질을 유지 */
-  const buildBatch = (asset: FacilityAsset, instances: FacilityInstance[], source?: THREE.Group) => {
-    const batchMeshes: THREE.InstancedMesh[] = []
-    let emitter: FacilityEmitter | undefined
-    const register = (
-      mesh: THREE.InstancedMesh,
-      bindings: { instance: FacilityInstance; part?: FacilityPart; local?: THREE.Matrix4 }[],
-    ) => {
-      const source = mesh.material
-      if (source instanceof THREE.MeshStandardMaterial && !source.envMap) {
-        const { r, g, b } = source.color
-        const metal = source.metalness >= 0.25 || (source.metalness > 0 && source.metalnessMap)
-          /** 비발광 반광택 표면에 기존 실내 환경 맵을 활용한 간접 반사 적용 */
-          const reflective = source.roughness < 0.86 && source.emissive.r === 0 && source.emissive.g === 0 && source.emissive.b === 0
-        if (metal || reflective || source.roughness < 0.68 && Math.max(r, g, b) < 0.13) {
-            /** 장면 소유 환경 맵의 공유 모델 캐시 해제 대상 편입 방지 */
-          const material = mesh.userData.sharedGlb ? source.clone() : source
-          material.envMap = reflections.texture
-          material.envMapRotation.x = Math.PI / 2
-          material.envMapIntensity = source.metalness >= 0.55 ? 0.9 : metal ? 0.55 : 0.35
-          mesh.material = material
-          mesh.userData.sharedGlb = false
-        }
-      }
-      floorSurfaces.applyFixtureLighting(mesh.material)
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-      mesh.receiveShadow = true
-      mesh.castShadow = !Array.isArray(mesh.material) && !mesh.material.transparent
-      mesh.userData.ids = bindings.map(({ instance }) => instance.id)
-      bindings.forEach(({ instance, part, local }, index) => {
-        const list = instanceBindings.get(instance.id) ?? []
-        list.push({ mesh, index, local: local ?? facilityPartMatrix(part!) })
-        instanceBindings.set(instance.id, list)
-      })
-      models.add(mesh)
-      const surfaces = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      const glass = surfaces.every((material) => material.transparent && material.opacity < 0.95 ||
-        material instanceof THREE.MeshPhysicalMaterial && material.transmission > 0.5)
-      if (!glass) mesh.layers.enable(2)
-      batchMeshes.push(mesh)
-    }
-    if (source && asset.glb) {
-      source.updateMatrixWorld(true)
-      const { x, y, z } = asset.glb.size
-      const scale = new THREE.Matrix4().makeScale(x / 1000, y / 1000, z / 1000)
-      const capacity = Math.max(4, 2 ** Math.ceil(Math.log2(instances.length)))
-      emitter = prepareFacilityEmitter(asset, source, scale)
-      const hasOpenDoor = instances.some(({ doorOpen }) => doorOpen)
-      source.traverse((part) => {
-        if (!(part instanceof THREE.Mesh)) return
-        const local = scale.clone().multiply(part.matrixWorld)
-        // 같은 원본을 사용하는 배치마다 문짝의 열림 상태를 독립적으로 렌더링
-        const opened = hasOpenDoor
-          ? scale.clone().multiply(glbDoorOpenMatrix(part)) : local
-        const material = facilityEmitterMaterial(part, emitter)
-        const mesh = new THREE.InstancedMesh(part.geometry, material, capacity)
-        mesh.count = instances.length
-        mesh.userData.sharedGlb = material === part.material
-        register(mesh, instances.map((instance) => ({
-          instance,
-          local: instance.doorOpen ? opened : local,
-        })))
-      })
-    } else {
-      const groups = new Map<string, { instance: FacilityInstance; part: FacilityPart; surface: ReturnType<typeof surfaceForPart> }[]>()
-      for (const instance of instances)
-        for (const part of instanceParts(asset, instance)) {
-          const opacity = (part.wall ? instance.wallOpacity : undefined) ?? part.opacity ?? 1
-          // 반투명 부품을 따로 정렬하고 불투명 부품은 재질별 배치 버퍼로 재사용
-          const surface = surfaceForPart(part)
-          const key = opacity < 1
-            ? JSON.stringify([instance.id, part.id])
-            : `${part.shape}:${part.color}:${surface}`
-          if (opacity < 1) seeThroughInstances.add(instance.id)
-          const list = groups.get(key) ?? []
-          list.push({ instance, part, surface })
-          groups.set(key, list)
-        }
-      for (const list of groups.values()) {
-        const { instance, part, surface } = list[0]!
-        const opacity = (part.wall ? instance.wallOpacity : undefined) ?? part.opacity ?? 1
-        const { roughness, metalness } = surfaceMaterials[surface]
-        const mesh = new THREE.InstancedMesh(
-          part.shape === 'box' ? box : cylinder,
-          new THREE.MeshStandardMaterial({
-            color: part.color,
-            roughness,
-            metalness,
-            envMapIntensity: surface === 'glass' ? 1.65 : 1,
-            opacity,
-            transparent: opacity < 1,
-            depthWrite: opacity === 1,
-          }),
-          list.length,
-        )
-        wallOverlap.setWall(mesh, part.wall === true && opacity > 0 && opacity < 1)
-        register(mesh, list)
-      }
-    }
-    batches.set(asset.id, { asset, instances, meshes: batchMeshes, source, emitter })
+  /** 아직 교체되지 않은 화면과 새 문서, 연습 원본 및 부착 미리보기가 사용하는 모델 보존 */
+  const retainModels = () =>
+    glbCache.retain([
+      ...(facilityDocument?.assets ?? []),
+      ...(requestedDocument && requestedDocument !== facilityDocument
+        ? requestedDocument.assets
+        : []),
+      ...retainedAssets,
+      ...(mountAsset ? [mountAsset] : []),
+    ])
+  /** 도구 및 문서 경계에서 선택 범위와 미확정 변환 취소 */
+  const cancelInteraction = () => {
+    pointerId = undefined
+    selectionDrag = undefined
+    marquee.hidden = true
+    cancelDirectMove()
+    directTransform.cancel()
   }
-
-  /**
-   * 문서 변경에 필요한 모델 재사용 여부와 배치 목록 계산
-   *
-   * @param document 새로 표시할 삼차원 설계 문서
-   * @param ports 상대 오프셋의 기준이 되는 현재 지도 포트
-   * @returns 모델별 배치 목록과 다시 생성할 배치 버퍼 및 사용 가능한 원본
-   */
-  const planDocumentUpdate = (document: FacilityDocument, ports: MapDocument['ports']) => {
-    const instancesByAsset = new Map<string, FacilityInstance[]>()
-    for (const instance of document.instances) {
-      resolveFacilityInstance(instance, ports)
-      const instances = instancesByAsset.get(instance.assetId) ?? []
-      instances.push(instance)
-      instancesByAsset.set(instance.assetId, instances)
-    }
-    const sources = new Map<string, THREE.Group>()
-    const changes = document.assets.flatMap((asset) => {
-      const instances = instancesByAsset.get(asset.id)
-      if (!instances) return []
-      const previous = batches.get(asset.id)
-      const canAppend = !!previous?.source && previous.instances.length < instances.length &&
-        !instances.some(({ doorOpen }) => doorOpen) &&
-        (previous.meshes[0]?.instanceMatrix.count ?? 0) >= instances.length
-      const rebuild = previous?.asset !== asset ||
-        (previous.instances.length !== instances.length && !canAppend) ||
-        !previous.instances.every((instance, index) => sameGeometry(instance, instances[index]!))
-      if (previous?.asset === asset && previous.source) sources.set(asset.id, previous.source)
-      return [{ asset, instances, rebuild }]
-    })
-    return { instancesByAsset, sources, changes }
-  }
-
-  /** 배치 버퍼를 해제하고 공유 GLB 재질의 소유권을 모델 캐시에 유지 */
-  const disposePlacementMesh = (mesh: THREE.InstancedMesh) => {
-    mesh.dispose()
-    if (!mesh.userData.sharedGlb) (mesh.material as THREE.Material).dispose()
-  }
-
   /**
    * 비동기 모델 로딩 뒤 최신 요청에 한해 배치 버퍼와 변환 행렬 반영
    *
    * @param document 배치와 모델 및 바닥을 포함하는 최신 설계 문서
    */
   const setDocument = async (document: FacilityDocument) => {
-    cancelDirectMove()
-    directTransform.cancel()
+    if (closed) return
+    cancelInteraction()
     requestedDocument = document
     const generation = ++documentGeneration
     const ports = mapDocument?.ports ?? emptyPorts
     let plan: ReturnType<typeof planDocumentUpdate>
     try {
-      if (document.floors !== facilityDocument?.floors && document.floors?.some(({ texture }) => texture))
+      if (
+        document.floors !== facilityDocument?.floors &&
+        document.floors?.some(({ texture }) => texture)
+      )
         await floorSurfaces.prepareTextures(document.floors, readSceneResource)
       if (generation !== documentGeneration) return
       plan = planDocumentUpdate(document, ports)
       const { changes, sources } = plan
-      const loading = changes.filter(({ asset, rebuild }) => rebuild && asset.glb && !sources.has(asset.id))
+      const loading = changes.filter(
+        ({ asset, rebuild }) => rebuild && asset.glb && !sources.has(asset.id),
+      )
       if (loading.length) {
-        for (const [id, source] of await Promise.all(loading.map(async ({ asset }) =>
-          [asset.id, await glbCache.load(asset.glb!, readSceneResource)] as const,
-        ))) sources.set(id, source)
+        pendingAssets = true
+        await Promise.all(
+          loading.map(async ({ asset }) => {
+            if (asset.glb) sources.set(asset.id, await glbCache.load(asset.glb, readSceneResource))
+          }),
+        )
+        if (generation !== documentGeneration) return
       }
       validateLoadedFacilityBudget(document, sources)
     } catch (error) {
       if (generation !== documentGeneration) return
-      if (!facilityDocument || drawnPorts !== ports) {
-        models.visible = false
-        updateLightingMode()
-        batchOutline.visible = false
-        requestRender()
-      }
+      // 검증에 실패한 이전 배치가 새 문서의 편집 대상이 되지 않도록 입력과 표시 차단
+      models.visible = false
+      updateLightingMode()
+      batchOutline.visible = false
+      events.doorSwingAssets([])
+      retainModels()
+      requestRender()
       events.error(error instanceof Error ? error.message : String(error))
       return
     }
     if (generation !== documentGeneration) return
 
-    const { instancesByAsset, sources, changes } = plan
+    const { sources, changes } = plan
     // 현재 배치된 GLB 중 경첩과 문짝을 확인한 모델 식별자 전달
     events.doorSwingAssets(
       [...sources].filter(([, source]) => source.userData.doorSwing === true).map(([id]) => id),
     )
-    const rebuilt = new Set(changes.filter((change) => change.rebuild).map(({ asset }) => asset.id))
-    for (const [id, batch] of batches) {
-      if (instancesByAsset.has(id) && !rebuilt.has(id))
-        continue
-      for (const mesh of batch.meshes) {
-        wallOverlap.setWall(mesh, false)
-        mesh.removeFromParent()
-        disposePlacementMesh(mesh)
-      }
-      for (const { id: instanceId } of batch.instances) {
-        fixtures.remove(instanceId)
-        instanceBindings.delete(instanceId)
-        instanceBounds.delete(instanceId)
-        placementRoots.delete(instanceId)
-        seeThroughInstances.delete(instanceId)
-      }
-      batches.delete(id)
-    }
 
     const libraryChanged = facilityDocument?.assets !== document.assets
     facilityDocument = document
@@ -849,79 +758,19 @@ export const createFacilityScene = (
     for (const floor of floorSurfaces.group.children) {
       if (!(floor instanceof THREE.Mesh) || floor.material.userData.floorReflectionBound) continue
       const finish = floor.userData.floorFinish
-      if (finish?.reflectionStrength > 0) applyFloorReflection(floor.material, finish.reflectionStrength, finish.reflectionBlur)
+      if (finish?.reflectionStrength > 0)
+        applyFloorReflection(floor.material, finish.reflectionStrength, finish.reflectionBlur)
       floor.material.userData.floorReflectionBound = true
     }
-    for (const { asset, instances, rebuild } of changes) {
-      if (rebuild) buildBatch(asset, instances, sources.get(asset.id))
-      const batch = batches.get(asset.id)!
-      if (batch.instances.length < instances.length) {
-        const template = instanceBindings.get(batch.instances[0]!.id)!
-        const ids = instances.map(({ id }) => id)
-        for (const mesh of batch.meshes) {
-          mesh.count = instances.length
-          mesh.userData.ids = ids
-        }
-        for (let index = batch.instances.length; index < instances.length; index++)
-          instanceBindings.set(instances[index]!.id, template.map((binding) => ({ ...binding, index })))
-      }
-      for (const [index, instance] of instances.entries()) {
-        const before = batch.instances[index]
-        if (rebuild || !before || previewed.has(instance.id) ||
-            (drawnPorts !== ports && instance.portOffset) ||
-            before.rotation !== instance.rotation ||
-            before.light?.direction !== instance.light?.direction ||
-            before.light?.tilt !== instance.light?.tilt ||
-            before.light?.beamAngle !== instance.light?.beamAngle ||
-            before.light?.penumbra !== instance.light?.penumbra ||
-            before.portId !== instance.portId ||
-            !samePoint(before.position, instance.position) ||
-            !samePoint(before.scale, instance.scale) ||
-            !samePoint(before.portOffset, instance.portOffset))
-          updateMatrices(instance, !rebuild)
-      }
-      batch.instances = instances
-    }
+    registry.applyBatches(plan, drawnPorts !== ports, updateMatrices)
     drawnPorts = ports
     setBuildingRoles(document)
-    previewed.clear()
-    meshes = [...batches.values()].flatMap((batch) => batch.meshes)
-    if (libraryChanged) glbCache.retain([...document.assets, ...retainedAssets, ...(mountAsset ? [mountAsset] : [])])
+    if (libraryChanged || pendingAssets) retainModels()
+    pendingAssets = false
     floorSurfaces.setFixtureLighting(fixtures.group)
     siteLightingDirty = true
     updateLightingMode()
     setSelected(selectedIds)
-  }
-  /** 미터 단위 모델 위치와 배율과 회전으로 렌더링과 선택 핸들이 공유하는 루트 행렬 구성 */
-  const placementTransform = (instance: FacilityInstance) => {
-    const rotation = new THREE.Quaternion().setFromAxisAngle(
-      new THREE.Vector3(0, 0, 1),
-      THREE.MathUtils.degToRad(instance.rotation),
-    )
-    return new THREE.Matrix4().compose(
-      new THREE.Vector3(
-        instance.position.x / 1000,
-        instance.position.y / 1000,
-        instance.position.z / 1000,
-      ),
-      rotation,
-      new THREE.Vector3(instance.scale?.x ?? 1, instance.scale?.y ?? 1, instance.scale?.z ?? 1),
-    )
-  }
-
-  /** 개별 배치의 가시성만 바꿔 동일 모델의 인스턴스 배치를 유지 */
-  const writePlacement = (id: string, root: THREE.Matrix4, partial = true) => {
-    const matrix = new THREE.Matrix4()
-    const hidden = outlinedStructures.has(id)
-    for (const { mesh, index, local } of instanceBindings.get(id) ?? []) {
-      matrix.multiplyMatrices(root, local)
-      if (hidden) matrix.scale(hiddenScale)
-      mesh.setMatrixAt(index, matrix)
-      if (partial) mesh.instanceMatrix.addUpdateRange(index * 16, 16)
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.boundingSphere = null
-      mesh.boundingBox = null
-    }
   }
 
   /** 구조물 역할과 천장 부착 계층을 문서 변경 시 계산하여 표시 전환에 재사용 */
@@ -946,8 +795,13 @@ export const createFacilityScene = (
     for (const id of ceilings.keys())
       for (const child of attachments.get(id) ?? [])
         if (!ceilings.has(child.id)) ceilings.set(child.id, 'ceiling')
-    if (next.size === buildingRoles.size && [...next].every(([id, role]) => buildingRoles.get(id) === role) &&
-        ceilings.size === ceilingStructures.size && [...ceilings.keys()].every((id) => ceilingStructures.has(id))) return
+    if (
+      next.size === buildingRoles.size &&
+      [...next].every(([id, role]) => buildingRoles.get(id) === role) &&
+      ceilings.size === ceilingStructures.size &&
+      [...ceilings.keys()].every((id) => ceilingStructures.has(id))
+    )
+      return
     buildingRoles = next
     ceilingStructures = ceilings
     buildingGuideDirty = true
@@ -972,36 +826,62 @@ export const createFacilityScene = (
       const { min, max } = bounds
       const centerX = (min.x + max.x) / 2
       const centerY = (min.y + max.y) / 2
-      const corners: [number, number, number][] = role === 'ceiling'
-        ? [[min.x, min.y, min.z], [max.x, min.y, min.z], [max.x, max.y, min.z], [min.x, max.y, min.z]]
-        : max.x - min.x >= max.y - min.y
-          ? [[min.x, centerY, min.z], [max.x, centerY, min.z], [max.x, centerY, max.z], [min.x, centerY, max.z]]
-          : [[centerX, min.y, min.z], [centerX, max.y, min.z], [centerX, max.y, max.z], [centerX, min.y, max.z]]
+      const corners: [number, number, number][] =
+        role === 'ceiling'
+          ? [
+              [min.x, min.y, min.z],
+              [max.x, min.y, min.z],
+              [max.x, max.y, min.z],
+              [min.x, max.y, min.z],
+            ]
+          : max.x - min.x >= max.y - min.y
+            ? [
+                [min.x, centerY, min.z],
+                [max.x, centerY, min.z],
+                [max.x, centerY, max.z],
+                [min.x, centerY, max.z],
+              ]
+            : [
+                [centerX, min.y, min.z],
+                [centerX, max.y, min.z],
+                [centerX, max.y, max.z],
+                [centerX, min.y, max.z],
+              ]
       for (const index of [0, 1, 1, 2, 2, 3, 3, 0]) {
-        const [x, y, z] = corners[index]!
+        const [x, y, z] = corners[index]
         point.set(x, y, z).applyMatrix4(root)
         positions.push(point.x, point.y, point.z)
       }
     }
     buildingGuide.geometry.dispose()
-    buildingGuide.geometry = new THREE.BufferGeometry()
-      .setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    buildingGuide.geometry = new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(positions, 3),
+    )
     buildingGuideDirty = false
   }
 
   /** 작업 모드에 맞는 구조물만 가려 선택과 렌더링에 같은 가시성 적용 */
   const updateBuildingGuide = () => {
     const enabled = !siteView && models.visible
-    const next = !enabled ? noBuildingRoles : equipmentGuides ? buildingRoles
-      : ceilingGuides ? ceilingStructures : noBuildingRoles
+    const next = !enabled
+      ? noBuildingRoles
+      : equipmentGuides
+        ? buildingRoles
+        : ceilingGuides
+          ? ceilingStructures
+          : noBuildingRoles
     if (next !== outlinedStructures) {
       const before = outlinedStructures
       outlinedStructures = next
-      for (const [previous, current] of [[before, next], [next, before]] as const) {
+      for (const [previous, current] of [
+        [before, next],
+        [next, before],
+      ] as const) {
         for (const id of previous.keys()) {
           if (current.has(id)) continue
           const root = placementRoots.get(id)
-          if (root) writePlacement(id, root)
+          if (root) registry.writePlacement(id, root, outlinedStructures.has(id))
         }
       }
       buildingGuideDirty = true
@@ -1017,35 +897,19 @@ export const createFacilityScene = (
     const root = placementTransform(instance)
     placementRoots.set(instance.id, root)
     if (buildingRoles.has(instance.id)) buildingGuideDirty = true
-    const emitter = batches.get(instance.assetId)?.emitter
+    const emitter = registry.batches.get(instance.assetId)?.emitter
+
     if (emitter) fixtures.update(instance.id, emitter, root, 1, instance.light)
     if (instance.id === selectedId) updateLightGuide()
-    writePlacement(instance.id, root, partial)
-    updateInstanceBounds(instance.id, root)
+    registry.writePlacement(instance.id, root, outlinedStructures.has(instance.id), partial)
+    registry.updateInstanceBounds(instance.id, root)
     const projection = selectionProjections.get(instance.id)
     if (projection) {
       projection.transform.copy(root)
       selectionGeometryDirty = true
     }
   }
-  /**
-   * 설비 변환 시 부품의 월드 경계를 합성하여 선택과 라벨 가림에 재사용하는 외곽 캐시 갱신
-   * @param id 경계를 갱신할 설비 식별자
-   */
-  const updateInstanceBounds = (id: string, root: THREE.Matrix4) => {
-    const bounds = instanceBounds.get(id) ?? new THREE.Box3()
-    bounds.makeEmpty()
-    const matrix = new THREE.Matrix4()
-    const partBounds = new THREE.Box3()
-    for (const { mesh, local } of instanceBindings.get(id) ?? []) {
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-      if (!mesh.geometry.boundingBox) continue
-      matrix.multiplyMatrices(root, local)
-      bounds.union(partBounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix))
-    }
-    if (bounds.isEmpty()) instanceBounds.delete(id)
-    else instanceBounds.set(id, bounds)
-  }
+
   /** 모델 축에 맞춘 바닥 투영과 다중 선택 외곽 및 시점 맞춤 경계 갱신 */
   const updateSelectionBounds = () => {
     selectionGeometryDirty = false
@@ -1066,9 +930,14 @@ export const createFacilityScene = (
       const projection = selectionProjections.get(id)
       if (projection && !projection.bounds.isEmpty()) {
         const { min, max } = projection.bounds
-        const corners = [[min.x, min.y], [max.x, min.y], [max.x, max.y], [min.x, max.y]] as const
+        const corners = [
+          [min.x, min.y],
+          [max.x, min.y],
+          [max.x, max.y],
+          [min.x, max.y],
+        ] as const
         for (const index of [0, 1, 1, 2, 2, 3, 3, 0]) {
-          const [x, y] = corners[index]!
+          const [x, y] = corners[index]
           point.set(x, y, 0).applyMatrix4(projection.transform)
           footprintPoints.push(point.x, point.y, 0.004)
         }
@@ -1076,20 +945,31 @@ export const createFacilityScene = (
       if (selectedIds.length < 2) continue
       const { min, max } = bounds
       const corners = [
-        [min.x, min.y, min.z], [max.x, min.y, min.z], [max.x, max.y, min.z], [min.x, max.y, min.z],
-        [min.x, min.y, max.z], [max.x, min.y, max.z], [max.x, max.y, max.z], [min.x, max.y, max.z],
+        [min.x, min.y, min.z],
+        [max.x, min.y, min.z],
+        [max.x, max.y, min.z],
+        [min.x, max.y, min.z],
+        [min.x, min.y, max.z],
+        [max.x, min.y, max.z],
+        [max.x, max.y, max.z],
+        [min.x, max.y, max.z],
       ]
       for (const index of [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7])
-        points.push(...corners[index]!)
+        points.push(...corners[index])
     }
     batchOutline.visible = !siteView && points.length > 0
-    for (const [outline, vertices] of [[batchOutline, points], [floorFootprints, footprintPoints]] as const) {
+    for (const [outline, vertices] of [
+      [batchOutline, points],
+      [floorFootprints, footprintPoints],
+    ] as const) {
       const count = vertices.length / 3
       let position = outline.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
       if (count > (position?.count ?? 0)) {
         outline.geometry.dispose()
-        position = new THREE.BufferAttribute(new Float32Array(2 ** Math.ceil(Math.log2(count)) * 3), 3)
-          .setUsage(THREE.DynamicDrawUsage)
+        position = new THREE.BufferAttribute(
+          new Float32Array(2 ** Math.ceil(Math.log2(count)) * 3),
+          3,
+        ).setUsage(THREE.DynamicDrawUsage)
         outline.geometry = new THREE.BufferGeometry().setAttribute('position', position)
       }
       if (count && position) {
@@ -1120,7 +1000,13 @@ export const createFacilityScene = (
 
   /** 선택과 직접 편집이 가능한 도구 상태 확인 */
   const canEditDirectly = () =>
-    !!selectedId && !openingModels.has(selectedId) && !outlinedStructures.has(selectedId) && models.visible && !siteView && !spacePan.active() && toolMode === 'select'
+    !!selectedId &&
+    !openingModels.has(selectedId) &&
+    !outlinedStructures.has(selectedId) &&
+    models.visible &&
+    !siteView &&
+    !spacePan.active() &&
+    toolMode === 'select'
 
   /**
    * 다중 선택 크기 조절 핸들과 기하 미리보기를 표시할 수 있는지 확인
@@ -1128,8 +1014,13 @@ export const createFacilityScene = (
    * @returns 선택 객체와 편집 도구가 현재 화면에서 직접 조작 가능한 상태
    */
   const canResizeGroup = () =>
-    !!resizeTargets && !groupBounds.isEmpty() && models.visible && !siteView && !spacePan.active() &&
-    toolMode === 'select' && !selectedIds.some((id) => outlinedStructures.has(id))
+    !!resizeTargets &&
+    !groupBounds.isEmpty() &&
+    models.visible &&
+    !siteView &&
+    !spacePan.active() &&
+    toolMode === 'select' &&
+    !selectedIds.some((id) => outlinedStructures.has(id))
 
   /** 저장에 쓰는 상대 변환을 드래그 미리보기에도 적용 */
   const previewPose = (before: FacilityInstance, after: FacilityInstance, skip?: Set<string>) => {
@@ -1172,19 +1063,26 @@ export const createFacilityScene = (
       for (const { id, point: to, height } of wallEnds) {
         const planDistance = Math.hypot(from.x - to.x, from.y - to.y)
         if (
-          id === exclude || outlinedStructures.has(id) || Math.abs(from.z - to.z) > 1 ||
-          (!matchHeight && planDistance > 650) || (accepts && !accepts(to))
-        ) continue
+          id === exclude ||
+          outlinedStructures.has(id) ||
+          Math.abs(from.z - to.z) > 1 ||
+          (!matchHeight && planDistance > 650) ||
+          (accepts && !accepts(to))
+        )
+          continue
 
         projected.set(to.x, to.y, to.z).multiplyScalar(0.001).project(camera)
         if (projected.z < -1 || projected.z > 1) continue
-        let dx = (screen.x - projected.x) * clientWidth / 2
-        let dy = (screen.y - projected.y) * clientHeight / 2
+        let dx = ((screen.x - projected.x) * clientWidth) / 2
+        let dy = ((screen.y - projected.y) * clientHeight) / 2
         if (matchHeight) {
           // 기울어진 카메라에서는 벽 끝의 바닥부터 상단까지 포인터를 맞춤
-          projectedTop.set(to.x, to.y, to.z + height).multiplyScalar(0.001).project(camera)
-          const edgeX = (projectedTop.x - projected.x) * clientWidth / 2
-          const edgeY = (projectedTop.y - projected.y) * clientHeight / 2
+          projectedTop
+            .set(to.x, to.y, to.z + height)
+            .multiplyScalar(0.001)
+            .project(camera)
+          const edgeX = ((projectedTop.x - projected.x) * clientWidth) / 2
+          const edgeY = ((projectedTop.y - projected.y) * clientHeight) / 2
           const lengthSquared = edgeX ** 2 + edgeY ** 2
           if (lengthSquared > 1 && projectedTop.z >= -1 && projectedTop.z <= 1) {
             const ratio = THREE.MathUtils.clamp((dx * edgeX + dy * edgeY) / lengthSquared, 0, 1)
@@ -1210,7 +1108,11 @@ export const createFacilityScene = (
     group: () => {
       if (!canResizeGroup() || !resizeTargets) return
       const { targets, minimum, maximum } = resizeTargets
-      return { instances: targets.map((instance) => resolveFacilityInstance(instance, drawnPorts)), minimum, maximum }
+      return {
+        instances: targets.map((instance) => resolveFacilityInstance(instance, drawnPorts)),
+        minimum,
+        maximum,
+      }
     },
     scaleLimits,
     snapStep: () => snapStep,
@@ -1220,21 +1122,28 @@ export const createFacilityScene = (
       const draft = wallMountFrame({ ...instance, ...pose }, asset)
       if (!original || !draft || facilityCutawayRole(instance, asset) !== 'wall') return pose
       const direction = positive ? 1 : -1
-      const fixedX = original.center.x - direction * original.width / 2
+      const fixedX = original.center.x - (direction * original.width) / 2
       const previousScale = instance.scale?.x ?? 1
       const baseWidth = original.width / previousScale
       const limits = scaleLimits(instance)
 
       // 길이 축을 벗어나거나 기존 개구부를 침범하는 대상점 제외
-      const target = nearestWallEnd([wallEndPoints(draft)[positive ? 1 : 0]], instance.id, (point) => {
-        const local = wallLocalPoint(instance, point)
-        const scale = direction * (local.x - fixedX) / baseWidth
-        return Math.abs(local.y - original.center.y) <= 1 &&
-          scale >= limits.minimum.x && scale <= limits.maximum.x
-      })
+      const target = nearestWallEnd(
+        [wallEndPoints(draft)[positive ? 1 : 0]],
+        instance.id,
+        (point) => {
+          const local = wallLocalPoint(instance, point)
+          const scale = (direction * (local.x - fixedX)) / baseWidth
+          return (
+            Math.abs(local.y - original.center.y) <= 1 &&
+            scale >= limits.minimum.x &&
+            scale <= limits.maximum.x
+          )
+        },
+      )
       if (!target) return pose
 
-      const scale = direction * (wallLocalPoint(instance, target.to).x - fixedX) / baseWidth
+      const scale = (direction * (wallLocalPoint(instance, target.to).x - fixedX)) / baseWidth
       return {
         ...pose,
         position: wallWorldPoint(instance, { x: fixedX * (1 - scale / previousScale), y: 0, z: 0 }),
@@ -1259,8 +1168,10 @@ export const createFacilityScene = (
       if (commit && factor !== 1 && events.resizeSelection(anchor, factor)) return
 
       // 취소와 검증 실패 시 원본 배치로 복원하고 드래그 중에는 동일 계산으로 미리보기
-      const instances = commit || factor === 1
-        ? group.instances : resizeFacilitySelection(group.instances, anchor, factor)
+      const instances =
+        commit || factor === 1
+          ? group.instances
+          : resizeFacilitySelection(group.instances, anchor, factor)
       for (const instance of instances) {
         previewed.add(instance.id)
         updateMatrices({ ...instance, portOffset: undefined })
@@ -1279,39 +1190,51 @@ export const createFacilityScene = (
     const fixture = selectedId ? fixtures.get(selectedId) : undefined
     lightGuide.visible = !!fixture && !siteView && models.visible
     if (!fixture || !lightGuide.visible) return
-    const origin = fixture.position, direction = new THREE.Vector3().fromArray(fixture.userData.fixtureDirection)
+    const origin = fixture.position
+    const direction = new THREE.Vector3().fromArray(fixture.userData.fixtureDirection)
     const u = new THREE.Vector3(0, 0, 1).cross(direction)
     if (u.lengthSq() < 0.0001) u.set(1, 0, 0)
     u.normalize()
     const v = direction.clone().cross(u).normalize()
     const tangent = Math.tan(THREE.MathUtils.degToRad(fixture.userData.fixtureAngles.beamAngle / 2))
-    const length = Math.min(0.9, 0.8 / tangent), radius = length * tangent
+    const length = Math.min(0.9, 0.8 / tangent)
+    const radius = length * tangent
     const center = origin.clone().addScaledVector(direction, length)
-    const ring = Array.from({ length: 32 }, (_, index) => center.clone()
-      .addScaledVector(u, Math.cos(index * Math.PI / 16) * radius)
-      .addScaledVector(v, Math.sin(index * Math.PI / 16) * radius))
+    const ring = Array.from({ length: 32 }, (_, index) =>
+      center
+        .clone()
+        .addScaledVector(u, Math.cos((index * Math.PI) / 16) * radius)
+        .addScaledVector(v, Math.sin((index * Math.PI) / 16) * radius),
+    )
     let at = 0
+    /** 장면 보조선 구성 */
     const line = (a: THREE.Vector3, b: THREE.Vector3) => {
-      for (const point of [a, b]) { lightGuidePositions[at++] = point.x; lightGuidePositions[at++] = point.y; lightGuidePositions[at++] = point.z }
+      for (const point of [a, b]) {
+        lightGuidePositions[at++] = point.x
+        lightGuidePositions[at++] = point.y
+        lightGuidePositions[at++] = point.z
+      }
     }
     line(origin, center)
     for (let i = 0; i < ring.length; i++) {
-      line(ring[i]!, ring[(i + 1) % ring.length]!)
-      if (i % 8 === 0) line(origin, ring[i]!)
+      line(ring[i], ring[(i + 1) % ring.length])
+      if (i % 8 === 0) line(origin, ring[i])
     }
     lightGuide.geometry.setDrawRange(0, at / 3)
-    lightGuide.geometry.attributes.position!.needsUpdate = true
+    lightGuide.geometry.attributes.position.needsUpdate = true
   }
 
+  /** 선택 표시와 조작 핸들 동기화 */
   const setSelected = (ids: string[]) => {
     if (ids.length !== selectedIds.length || ids.some((id, index) => id !== selectedIds[index])) {
-      cancelDirectMove()
-      directTransform.cancel()
+      cancelInteraction()
     }
     selectedIds = ids
-    selectedId = ids.length === 1 ? ids[0]! : null
+    selectedId = ids.length === 1 ? ids[0] : null
     // 변경된 문서와 선택을 기준으로 일괄 조절 대상과 배율 범위 갱신
-    resizeTargets = facilityDocument && selectionResizeTargets(facilityDocument.instances, facilityDocument.assets, ids)
+    resizeTargets =
+      facilityDocument &&
+      selectionResizeTargets(facilityDocument.instances, facilityDocument.assets, ids)
     updateLightGuide()
     selectionProjections.clear()
     const selectedSet = new Set(ids)
@@ -1323,7 +1246,9 @@ export const createFacilityScene = (
         if (mesh.geometry.boundingBox)
           bounds.union(partBounds.copy(mesh.geometry.boundingBox).applyMatrix4(local))
       }
-      const transform = placementTransform(resolveFacilityInstance(instance, mapDocument?.ports ?? []))
+      const transform = placementTransform(
+        resolveFacilityInstance(instance, mapDocument?.ports ?? []),
+      )
       selectionProjections.set(instance.id, { bounds, transform })
     }
     selectionGeometryDirty = true
@@ -1336,8 +1261,7 @@ export const createFacilityScene = (
    */
   const setTool = (tool: FacilitySceneTool) => {
     if (tool !== toolMode) {
-      cancelDirectMove()
-      directTransform.cancel()
+      cancelInteraction()
     }
     toolMode = tool
     if (tool !== 'measure') {
@@ -1372,54 +1296,16 @@ export const createFacilityScene = (
     return bounds
   }
 
-  /** 현장 크기에 맞춘 바닥과 방향광 그림자 범위 적용 */
-  const fitSiteLighting = (bounds: THREE.Box3) => {
-    siteLightingDirty = false
-    const size = bounds.getSize(new THREE.Vector3())
-    const center = bounds.getCenter(new THREE.Vector3())
-    const extent = Math.max(size.x, size.y, size.z, 30) * 0.8
-    siteFloor.position.set(center.x, center.y, -0.005)
-    const floorExtent = extent * 2 + 24
-    siteFloor.scale.set(floorExtent, floorExtent, 1)
-    light.position.copy(center).add(new THREE.Vector3(-1, -0.72, 1.35).multiplyScalar(extent))
-    light.target.position.copy(center)
-    // 그림자 맵의 한 픽셀에 해당하는 거리만큼 표면을 보정해 자체 그림자 줄무늬 억제
-    light.shadow.normalBias = (extent * 2) / light.shadow.mapSize.x
-    Object.assign(light.shadow.camera, {
-      left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: extent * 6,
-    })
-    light.shadow.camera.updateProjectionMatrix()
-    fixtureShadow.position.copy(center).add(new THREE.Vector3(-0.28, -0.2, 1.6).multiplyScalar(extent))
-    fixtureShadow.target.position.copy(center)
-    fixtureShadow.shadow.normalBias = light.shadow.normalBias
-    Object.assign(fixtureShadow.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: extent * 6 })
-    fixtureShadow.shadow.camera.updateProjectionMatrix()
-    renderer.shadowMap.needsUpdate = true
-  }
-
-  /** 배치 조명의 확산광을 유지하면서 바닥 광택에 필요한 환경 반사 적용 */
+  /** 표시 중인 배치의 광원 모드와 바닥 반사 동기화 */
   const updateLightingMode = () => {
-    const fixtureLighting = models.visible && fixtures.group.children.length > 0
-    fixtures.group.visible = fixtureLighting
-    light.visible = !fixtureLighting
-    fill.visible = fixtureShadow.visible = fixtureLighting
-    sky.visible = !fixtureLighting
-    scene.environment = reflections.texture
-    scene.environmentIntensity = fixtureLighting ? 0.22 : 0.5
+    lighting.updateLightingMode(models.visible)
     floorSurfaces.setEnvironmentEnabled(true)
-    renderer.toneMapping = THREE.NeutralToneMapping
-    renderer.toneMappingExposure = 1.08
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    renderer.shadowMap.enabled = true
-    light.castShadow = !fixtureLighting
   }
-
   /** 편집 시점을 보관하고 눈높이 현장 보기와 편집 화면 사이를 전환 */
   const setSitePreview = (enabled: boolean) => {
     if (enabled === Boolean(siteView)) return
     if (enabled) {
-      cancelDirectMove()
-      directTransform.cancel()
+      cancelInteraction()
       siteView = { position: camera.position.clone(), target: controls.target.clone() }
       const bounds = siteBounds()
       const size = bounds.getSize(new THREE.Vector3())
@@ -1471,51 +1357,12 @@ export const createFacilityScene = (
     bounds.union(new THREE.Box3().setFromObject(floorSurfaces.markingsGroup))
     if (mapDocument?.layout && (floorPlanVisible ?? mapDocument.layout.visible))
       bounds.union(new THREE.Box3().setFromObject(floorPlan))
-    if (bounds.isEmpty()) bounds.set(new THREE.Vector3(-5, -5, 0), new THREE.Vector3(5, 5, 5))
-    const centre = bounds.getCenter(new THREE.Vector3())
-    const direction = (
-      fromAbove ? new THREE.Vector3(0, -0.001, 1) : new THREE.Vector3(1, -1, 0.85)
-    ).normalize()
-    const right = new THREE.Vector3(0, 0, 1).cross(direction).normalize()
-    const up = direction.clone().cross(right).normalize()
-    const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-    let distance = 1
-    for (const x of [bounds.min.x, bounds.max.x])
-      for (const y of [bounds.min.y, bounds.max.y])
-        for (const z of [bounds.min.z, bounds.max.z]) {
-          const corner = new THREE.Vector3(x, y, z).sub(centre)
-          distance = Math.max(
-            distance,
-            corner.dot(direction) +
-              Math.max(
-                Math.abs(corner.dot(right)) / (tangent * camera.aspect),
-                Math.abs(corner.dot(up)) / tangent,
-              ) *
-                1.15,
-          )
-        }
-    // TS_UI의 지도 축척과 미터 단위 차이를 반영하며 대형 지도 전체 보기를 허용하는 거리 범위
-    controls.maxDistance = Math.max(5000 / 30, distance * 3)
-    controls.target.copy(centre)
-    camera.position.copy(centre).addScaledVector(direction, distance)
-    controls.update()
-    requestRender()
+    view.frameBounds(bounds, fromAbove)
   }
   /** 선택 설비의 외곽에 맞춰 현재 시점 방향을 유지하는 편집 대상 확대 */
   const focusSelected = () => {
     updateSelectionBounds()
-    if (selectionBounds.isEmpty()) return
-    const center = selectionBounds.getCenter(new THREE.Vector3())
-    const radius = selectionBounds.getSize(new THREE.Vector3()).length() / 2
-    const angle = Math.atan(
-      Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect),
-    )
-    const distance = Math.max(controls.minDistance, (radius / Math.sin(angle)) * 1.15)
-    const direction = camera.position.clone().sub(controls.target).normalize()
-    controls.target.copy(center)
-    camera.position.copy(center).addScaledVector(direction, distance)
-    controls.update()
-    requestRender()
+    view.focusBounds(selectionBounds)
   }
   /**
    * 마우스 버튼과 현재 도구에 맞는 선택 또는 드래그 시작 상태를 기록하는 입력 시작 처리
@@ -1523,6 +1370,13 @@ export const createFacilityScene = (
    * @param e 클릭 또는 드래그 판정에 사용하는 포인터 이벤트
    */
   const pointerDown = (e: PointerEvent) => {
+    if (
+      !e.isPrimary ||
+      (e.button !== 0 && e.button !== 1) ||
+      requestedDocument !== facilityDocument
+    )
+      return
+    pointerId = e.pointerId
     renderer.domElement.focus()
     if (e.button === 1) {
       e.preventDefault()
@@ -1533,10 +1387,22 @@ export const createFacilityScene = (
     downWasSpace = spacePan.active()
     down = { x: e.clientX, y: e.clientY }
     if (
-      e.button !== 0 || !e.isPrimary || downWasSpace || placing ||
-      toolMode === 'measure' || toolMode === 'attach' || toolMode === 'mount' || e.pointerType === 'touch'
-    ) return
-    if (!e.shiftKey && selectedIds.length && models.visible && !selectedIds.some((id) => outlinedStructures.has(id))) {
+      e.button !== 0 ||
+      !e.isPrimary ||
+      downWasSpace ||
+      placing ||
+      toolMode === 'measure' ||
+      toolMode === 'attach' ||
+      toolMode === 'mount' ||
+      e.pointerType === 'touch'
+    )
+      return
+    if (
+      !e.shiftKey &&
+      selectedIds.length &&
+      models.visible &&
+      !selectedIds.some((id) => outlinedStructures.has(id))
+    ) {
       setPointerRay(e)
       const hit = firstModelHit()
       const id = hit?.instanceId === undefined ? undefined : hit.object.userData.ids[hit.instanceId]
@@ -1563,48 +1429,6 @@ export const createFacilityScene = (
     e.stopImmediatePropagation()
   }
 
-  /** 드래그 범위를 렌더러 안으로 제한한 화면 픽셀 영역 계산 */
-  const dragBounds = (e: PointerEvent) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    const x0 = THREE.MathUtils.clamp(down.x - rect.left, 0, rect.width)
-    const y0 = THREE.MathUtils.clamp(down.y - rect.top, 0, rect.height)
-    const x1 = THREE.MathUtils.clamp(e.clientX - rect.left, 0, rect.width)
-    const y1 = THREE.MathUtils.clamp(e.clientY - rect.top, 0, rect.height)
-    return {
-      left: Math.min(x0, x1),
-      top: Math.min(y0, y1),
-      width: Math.max(1, Math.abs(x1 - x0)),
-      height: Math.max(1, Math.abs(y1 - y0)),
-      viewport: rect,
-    }
-  }
-
-  /** 사각형에 해당하는 카메라 시야를 계산해 겹치는 설비 외곽 조회 */
-  const selectInArea = (bounds: ReturnType<typeof dragBounds>) => {
-    const { left, top, width, height, viewport } = bounds
-    if (!models.visible || !viewport.width || !viewport.height) return []
-    const sx = viewport.width / width
-    const sy = viewport.height / height
-    const crop = new THREE.Matrix4().set(
-      sx, 0, 0, (viewport.width - 2 * left - width) / width,
-      0, sy, 0, (2 * top + height - viewport.height) / height,
-      0, 0, 1, 0,
-      0, 0, 0, 1,
-    )
-    camera.updateMatrixWorld()
-    const frustum = new THREE.Frustum().setFromProjectionMatrix(
-      crop.multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse),
-    )
-    return [...instanceBounds]
-      .filter(([id, bounds]) =>
-        !outlinedStructures.has(id) && frustum.intersectsBox(bounds) &&
-        instanceBindings.get(id)?.some(({ mesh }) =>
-          Array.isArray(mesh.material) || mesh.material.opacity > 0,
-        ),
-      )
-      .map(([id]) => id)
-  }
-
   /** 드래그 완료 및 캡처 해제에서 화면의 선택 박스를 정리 */
   const clearMarquee = (event: PointerEvent) => {
     if (event.pointerId !== selectionDrag?.id) return
@@ -1614,9 +1438,13 @@ export const createFacilityScene = (
   /** 잡은 객체의 기준점에만 스냅을 적용하고 선택 그룹에 같은 이동량 사용 */
   const updateMoveDrag = (event: PointerEvent, free = event.altKey, preview = true) => {
     const drag = moveDrag
-    if (!drag || (!drag.offset && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4)) return
+    if (!drag || (!drag.offset && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4))
+      return
     setPointerRay(event)
-    const hit = ray.ray.intersectPlane(new THREE.Plane(plane.normal, -drag.start.z), new THREE.Vector3())
+    const hit = ray.ray.intersectPlane(
+      new THREE.Plane(plane.normal, -drag.start.z),
+      new THREE.Vector3(),
+    )
     if (!hit) return
     drag.pointer = event
     const { position } = drag.reference
@@ -1630,8 +1458,10 @@ export const createFacilityScene = (
     if (!free && drag.instances.length === 1) {
       const asset = facilityDocument?.assets.find(({ id }) => id === drag.reference.assetId)
       const wall = wallMountFrame({ ...drag.reference, position: { ...position, x, y } }, asset)
-      const match = wall && facilityCutawayRole(drag.reference, asset) === 'wall'
-        ? nearestWallEnd(wallEndPoints(wall), drag.reference.id) : undefined
+      const match =
+        wall && facilityCutawayRole(drag.reference, asset) === 'wall'
+          ? nearestWallEnd(wallEndPoints(wall), drag.reference.id)
+          : undefined
       if (match) {
         drag.offset = {
           x: x - position.x + match.to.x - match.from.x,
@@ -1643,12 +1473,25 @@ export const createFacilityScene = (
     if (!preview) return
     const active = new Set(drag.instances.map(({ id }) => id))
     for (const instance of drag.instances) {
-      previewPose(instance, { ...instance, position: offsetPosition(instance, drag.offset, drag.snapped), portOffset: undefined }, active)
+      previewPose(
+        instance,
+        {
+          ...instance,
+          position: offsetPosition(instance, drag.offset, drag.snapped),
+          portOffset: undefined,
+        },
+        active,
+      )
     }
     requestRender()
   }
 
-  const offsetPosition = (instance: FacilityInstance, offset: FloorPoint, exact = false): Point3 => {
+  /** 기준 위치에서 이동량 반영 */
+  const offsetPosition = (
+    instance: FacilityInstance,
+    offset: FloorPoint,
+    exact = false,
+  ): Point3 => {
     const position = {
       x: instance.position.x + offset.x,
       y: instance.position.y + offset.y,
@@ -1681,9 +1524,12 @@ export const createFacilityScene = (
       mountPointer = e.buttons ? undefined : e
       requestRender()
     }
-    if (e.pointerId !== selectionDrag?.id || Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 4)
+    if (
+      e.pointerId !== selectionDrag?.id ||
+      Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 4
+    )
       return
-    const { left, top, width, height } = dragBounds(e)
+    const { left, top, width, height } = dragBounds(e, down)
     marquee.style.left = `${left}px`
     marquee.style.top = `${top}px`
     marquee.style.width = `${width}px`
@@ -1691,21 +1537,14 @@ export const createFacilityScene = (
     marquee.hidden = false
   }
 
-  /** 렌더링 중인 모델의 가시 표면 중 포인터에 닿은 첫 교차점 확인 */
-  const firstModelHit = () => ray.intersectObjects(meshes).find((item) => {
-    const id = item.instanceId === undefined ? undefined : item.object.userData.ids[item.instanceId]
-    const material = (item.object as THREE.InstancedMesh).material
-    return (!id || !outlinedStructures.has(id)) && (Array.isArray(material) || material.opacity > 0)
-  })
-
   /** 공유 형상으로 부착할 모델을 준비하고 로딩 동안에는 모델 외곽 표시 */
   const setMountAsset = (asset?: FacilityAsset) => {
     if (asset === mountAsset) return
+    const generation = ++mountGeneration
     mountAsset = asset
     mountGhost.clear()
     mountGhost.visible = mountOutline.visible = false
-    const activeAssets = requestedDocument?.assets ?? facilityDocument?.assets ?? []
-    glbCache.retain([...activeAssets, ...retainedAssets, ...(asset ? [asset] : [])])
+    retainModels()
     if (!asset) {
       requestRender()
       return
@@ -1720,18 +1559,24 @@ export const createFacilityScene = (
     mountGhost.add(marker)
     if (asset.glb) {
       const dimensions = asset.glb.size
-      void glbCache.load(asset.glb, readSceneResource).then((source) => {
-        if (mountAsset !== asset) return
-        source.scale.set(dimensions.x / 1000, dimensions.y / 1000, dimensions.z / 1000)
-        source.traverse((child) => {
-          if (!(child instanceof THREE.Mesh)) return
-          child.material = mountMaterial
-          child.castShadow = child.receiveShadow = false
-        })
-        mountGhost.clear()
-        mountGhost.add(source)
-        requestRender()
-      }, () => undefined)
+      void glbCache.load(asset.glb, readSceneResource).then(
+        (source) => {
+          if (generation !== mountGeneration || closed) return
+          source.scale.set(dimensions.x / 1000, dimensions.y / 1000, dimensions.z / 1000)
+          source.traverse((child) => {
+            if (!(child instanceof THREE.Mesh)) return
+            child.material = mountMaterial
+            child.castShadow = child.receiveShadow = false
+          })
+          mountGhost.clear()
+          mountGhost.add(source)
+          requestRender()
+        },
+        (cause: unknown) => {
+          if (!closed && generation === mountGeneration)
+            events.error(cause instanceof Error ? cause.message : String(cause))
+        },
+      )
     }
     requestRender()
   }
@@ -1742,31 +1587,33 @@ export const createFacilityScene = (
     const hit = firstModelHit()
     if (hit?.instanceId === undefined) return
     const id: string | undefined = hit.object.userData.ids[hit.instanceId]
-    if (id) return events.mountWall(id, { x: hit.point.x * 1000, y: hit.point.y * 1000, z: hit.point.z * 1000 }, event.altKey, commit)
+    if (id)
+      return events.mountWall(
+        id,
+        { x: hit.point.x * 1000, y: hit.point.y * 1000, z: hit.point.z * 1000 },
+        event.altKey,
+        commit,
+      )
   }
 
   /** 기존 렌더 요청에서 벽 윤곽과 반투명 배치 형상의 변환만 갱신 */
   const updateMountPreview = () => {
-    const result = !siteView && !spacePan.active() && mountPointer && mountAsset
-      ? pickWallMount(mountPointer, false)
-      : undefined
+    const result =
+      !siteView && !spacePan.active() && mountPointer && mountAsset
+        ? pickWallMount(mountPointer, false)
+        : undefined
     mountGhost.visible = mountOutline.visible = !!result
     if (!result) return
     const { position, rotation, wall } = result
     mountGhost.position.set(position.x / 1000, position.y / 1000, position.z / 1000)
-    mountGhost.rotation.z = rotation * Math.PI / 180
-    mountOutline.position.set(wall.position.x / 1000, wall.position.y / 1000, wall.position.z / 1000)
-    mountOutline.rotation.z = wall.rotation * Math.PI / 180
+    mountGhost.rotation.z = (rotation * Math.PI) / 180
+    mountOutline.position.set(
+      wall.position.x / 1000,
+      wall.position.y / 1000,
+      wall.position.z / 1000,
+    )
+    mountOutline.rotation.z = (wall.rotation * Math.PI) / 180
     mountOutline.scale.set(wall.size.x / 1000, wall.size.y / 1000, wall.size.z / 1000)
-  }
-
-  /** 캔버스의 포인터를 현재 카메라의 광선으로 변환 */
-  const setPointerRay = (event: Pick<MouseEvent, 'clientX' | 'clientY'>) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    ray.setFromCamera(new THREE.Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      1 - ((event.clientY - rect.top) / rect.height) * 2,
-    ), camera)
   }
 
   /** 현재 광선이 닿은 포트 메시에서 원본 지도 포트 식별자 조회 */
@@ -1791,16 +1638,21 @@ export const createFacilityScene = (
     const point = pickFloorPlacement(true)
     if (!point) return
     const start = wallDraft?.start
-    const axis = alignAxis && start
-      ? Math.abs(point.x - start.x) >= Math.abs(point.y - start.y) ? 'y' : 'x'
-      : undefined
+    const axis =
+      alignAxis && start
+        ? Math.abs(point.x - start.x) >= Math.abs(point.y - start.y)
+          ? 'y'
+          : 'x'
+        : undefined
 
     if (!free) {
       const match = nearestWallEnd(
         [{ ...point, z: 0 }],
         undefined,
-        (target) => !start || (Math.hypot(target.x - start.x, target.y - start.y) >= 10 &&
-          (!axis || Math.abs(target[axis] - start[axis]) < 1e-5)),
+        (target) =>
+          !start ||
+          (Math.hypot(target.x - start.x, target.y - start.y) >= 10 &&
+            (!axis || Math.abs(target[axis] - start[axis]) < 1e-5)),
         true,
       )
       if (match) return match.to
@@ -1882,8 +1734,13 @@ export const createFacilityScene = (
     const probe = new THREE.Vector2()
     const horizontal = 16 / viewport.width
     const vertical = 16 / viewport.height
-    for (const [dx, dy] of [[horizontal, 0], [-horizontal, 0], [0, vertical], [0, -vertical]]) {
-      probe.set(cursor.x + dx!, cursor.y + dy!)
+    for (const [dx, dy] of [
+      [horizontal, 0],
+      [-horizontal, 0],
+      [0, vertical],
+      [0, -vertical],
+    ]) {
+      probe.set(cursor.x + dx, cursor.y + dy)
       ray.setFromCamera(probe, camera)
       const hit = firstModelHit()
       if (!hit) continue
@@ -1917,9 +1774,8 @@ export const createFacilityScene = (
 
   /** 확정 점과 현재 포인터를 잇는 선 및 직선거리와 방향각 갱신 */
   const updateMeasurement = () => {
-    const hovered = measurementPointer && !spacePan.active()
-      ? pickMeasurement(measurementPointer)
-      : undefined
+    const hovered =
+      measurementPointer && !spacePan.active() ? pickMeasurement(measurementPointer) : undefined
     const snap = hovered?.snap
     snapPoint.visible = !!snap
     snapEdge.visible = !!snap?.edge
@@ -1947,16 +1803,19 @@ export const createFacilityScene = (
     const dy = end.y - start.y
     const dz = end.z - start.z
     const horizontal = Math.hypot(dx, dy)
-    const heading = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(dy, dx)) * 10) + 3600) % 3600 / 10
+    const heading =
+      ((Math.round(THREE.MathUtils.radToDeg(Math.atan2(dy, dx)) * 10) + 3600) % 3600) / 10
     const slope = THREE.MathUtils.radToDeg(Math.atan2(dz, horizontal))
     const headingText = horizontal >= 0.05 ? `${measureFormat.format(heading)}°` : '—'
     const slopeText = `${measureFormat.format(Math.abs(slope) < 0.05 ? 0 : slope)}°`
     const live = confirmed ? 'polite' : 'off'
-    if (measurementLabel.getAttribute('aria-live') !== live) measurementLabel.setAttribute('aria-live', live)
+    if (measurementLabel.getAttribute('aria-live') !== live)
+      measurementLabel.setAttribute('aria-live', live)
     const label = `${measureFormat.format(Math.hypot(horizontal, dz))} mm · 수평 ${headingText} · 수직 ${slopeText}`
     if (measurementLabel.textContent !== label) measurementLabel.textContent = label
   }
 
+  /** 페인트 미리보기 자원 정리 */
   const clearPaintPreview = () => {
     paintMesh?.removeFromParent()
     paintMesh?.geometry.dispose()
@@ -1975,7 +1834,11 @@ export const createFacilityScene = (
       setPointerRay(paintPointer)
       const point = pickFloorPlacement(paintPointer.altKey)
       const last = points.at(-1)!
-      if (point && (point.x !== last.x || point.y !== last.y) && (paintDraft.shape === 'line' || points.length < floorMarkingPointCount[paintDraft.shape]))
+      if (
+        point &&
+        (point.x !== last.x || point.y !== last.y) &&
+        (paintDraft.shape === 'line' || points.length < floorMarkingPointCount[paintDraft.shape])
+      )
         points.push(point)
     }
     const candidate = { ...paintDraft, points }
@@ -2011,6 +1874,8 @@ export const createFacilityScene = (
    * @param e 클릭 또는 드래그 판정에 사용하는 포인터 이벤트
    */
   const pointerUp = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return
+    pointerId = undefined
     if (e.pointerId === moveDrag?.id) {
       const drag = moveDrag
       updateMoveDrag(e, e.altKey, false)
@@ -2020,9 +1885,16 @@ export const createFacilityScene = (
         if (instances.length > 1) events.select([reference.id], 'replace')
         return
       }
-      const changed = (offset.x !== 0 || offset.y !== 0) && (instances.length > 1
-        ? events.moveSelection(offset.x, offset.y)
-        : events.move(reference.id, offsetPosition(reference, offset, drag.snapped), reference.rotation, reference.scale ?? { x: 1, y: 1, z: 1 }))
+      const changed =
+        (offset.x !== 0 || offset.y !== 0) &&
+        (instances.length > 1
+          ? events.moveSelection(offset.x, offset.y)
+          : events.move(
+              reference.id,
+              offsetPosition(reference, offset, drag.snapped),
+              reference.rotation,
+              reference.scale ?? { x: 1, y: 1, z: 1 },
+            ))
       if (!changed) for (const instance of instances) previewPose(instance, instance)
       requestRender()
       return
@@ -2032,16 +1904,10 @@ export const createFacilityScene = (
     if (siteView) return
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4
     if (drag && moved && !spacePan.active() && !placing) {
-      events.select(selectInArea(dragBounds(e)), drag.additive ? 'add' : 'replace')
+      events.select(selectInArea(dragBounds(e, down)), drag.additive ? 'add' : 'replace')
       return
     }
-    if (
-      e.button !== 0 ||
-      downWasSpace ||
-      spacePan.active() ||
-      moved
-    )
-      return
+    if (e.button !== 0 || downWasSpace || spacePan.active() || moved) return
     if (toolMode === 'measure') {
       measurementPointer = e
       const picked = pickMeasurement(e)
@@ -2059,7 +1925,8 @@ export const createFacilityScene = (
       return
     }
     if (placing) {
-      const point = toolMode === 'wall' ? pickWallPoint(e.shiftKey, e.altKey) : pickFloorPlacement(e.altKey)
+      const point =
+        toolMode === 'wall' ? pickWallPoint(e.shiftKey, e.altKey) : pickFloorPlacement(e.altKey)
       if (point) events.place(point.x, point.y)
       return
     }
@@ -2078,27 +1945,27 @@ export const createFacilityScene = (
    * 이벤트와 관찰자 및 렌더링 버퍼를 해제하고 생성한 화면 요소를 제거하는 렌더러 자원 정리
    */
   const dispose = () => {
+    if (closed) return
+    closed = true
+    releaseLookup(renderer, scene)
+    mountGeneration++
     mountAsset = undefined
     mountGhost.clear()
     mountMaterial.dispose()
     mountOutline.geometry.dispose()
     mountOutline.material.dispose()
     spacePan.dispose()
+    registry.dispose()
     wallOverlap.dispose()
     selectionOutline.dispose()
     lightGuide.geometry.dispose()
     lightGuide.material.dispose()
     documentGeneration++
     glbCache.dispose()
-    batches.clear()
-    instanceBounds.clear()
-    placementRoots.clear()
-    cancelAnimationFrame(animationFrame)
-    observer.disconnect()
-    window.removeEventListener('resize', resizeViewport)
+
     window.removeEventListener('keydown', refreshSnapModifier)
     window.removeEventListener('keyup', refreshSnapModifier)
-    controls.dispose()
+
     renderer.domElement.removeEventListener('pointerdown', pointerDown, true)
     renderer.domElement.removeEventListener('pointermove', pointerMove, true)
     renderer.domElement.removeEventListener('pointerleave', clearDrawingHover)
@@ -2116,17 +1983,12 @@ export const createFacilityScene = (
     batchOutline.material.dispose()
     floorFootprints.geometry.dispose()
     floorFootprints.material.dispose()
-    for (const mesh of meshes) disposePlacementMesh(mesh)
-    box.dispose()
-    cylinder.dispose()
+
     clearGround()
     floorSurfaces.dispose()
     clearPaintPreview()
     floorReflection.dispose()
-    siteFloor.geometry.dispose()
-    siteFloor.material.dispose()
-    light.shadow.dispose()
-    fixtureShadow.shadow.dispose()
+    lighting.dispose()
     floorOutline.geometry.dispose()
     floorOutline.material.dispose()
     wallPreview.material.dispose()
@@ -2138,31 +2000,14 @@ export const createFacilityScene = (
     snapPoint.geometry.dispose()
     snapPoint.material.dispose()
     measurementLabel.remove()
-    labels.remove()
+
     floorPlanGeneration++
     floorPlan.geometry.dispose()
     floorPlan.material.map?.dispose()
     floorPlan.material.dispose()
-    grid.geometry.dispose()
-    grid.material.dispose()
-    minorGrid.geometry.dispose()
-    minorGrid.material.dispose()
-    reflections.dispose()
-    renderer.dispose()
-    renderer.domElement.remove()
+    view.dispose()
   }
-  scene.background = new THREE.Color(0x101c27)
-  camera.up.set(0, 0, 1)
-  camera.position.set(10, -15, 12)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  renderer.domElement.setAttribute(
-    'aria-label',
-    '3D 시설 설계: 왼쪽 드래그 영역 선택, Shift 클릭 선택 추가 또는 해제, 오른쪽 드래그 회전, Space와 왼쪽 드래그 또는 휠 버튼 드래그 화면 이동, 휠 확대',
-  )
-  renderer.domElement.tabIndex = 0
-  host.append(renderer.domElement)
-  labels.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
-  host.append(labels)
+
   host.append(marquee)
   host.append(firstFloorPoint)
   host.append(measurementLabel)
@@ -2170,27 +2015,15 @@ export const createFacilityScene = (
     callbacks.finishFloor()
     renderer.domElement.focus()
   })
-  controls = new OrbitControls(camera, renderer.domElement)
-  // TS_UI의 바닥 기준 패닝과 지면 아래로 내려가지 않는 회전 범위를 Z 높이 좌표에 적용하는 카메라 제어
-  controls.enableRotate = true
-  controls.enablePan = true
-  controls.enableZoom = true
-  controls.enableDamping = false
-  controls.screenSpacePanning = false
-  controls.minDistance = 100 / 30
-  controls.maxDistance = 5000 / 30
-  controls.zoomSpeed = 2
-  controls.minPolarAngle = 0
-  controls.maxPolarAngle = Math.PI / 2.2
-  controls.mouseButtons.LEFT = null
-  controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN
-  controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE
-  controls.addEventListener('change', requestRender)
+
   const spacePan = createSpacePan((pressed) => {
     controls.mouseButtons.LEFT = pressed ? THREE.MOUSE.PAN : null
     renderer.domElement.style.cursor = pressed
       ? 'grab'
-      : (placing || toolMode === 'attach' || toolMode === 'measure' || toolMode === 'mount') && !siteView ? 'crosshair' : 'default'
+      : (placing || toolMode === 'attach' || toolMode === 'measure' || toolMode === 'mount') &&
+          !siteView
+        ? 'crosshair'
+        : 'default'
     if (pressed) clearDrawingHover()
     if (pressed) {
       cancelDirectMove()
@@ -2198,14 +2031,7 @@ export const createFacilityScene = (
     }
     requestRender()
   })
-  // 바닥 영역 위에 격자를 합성하고 노드와 경로 및 포트의 표시 순서는 유지
-  grid.renderOrder = -150
-  minorGrid.renderOrder = grid.renderOrder - 1
-  // 중심선을 포함해 모든 격자선에 지도 테마의 동일한 색상을 적용
-  grid.material.vertexColors = false
-  grid.material.depthWrite = false
-  grid.geometry.rotateX(Math.PI / 2)
-  grid.add(minorGrid)
+
   light.position.set(10, -20, 40)
   scene.add(
     models,
@@ -2236,9 +2062,7 @@ export const createFacilityScene = (
   renderer.domElement.addEventListener('pointercancel', cancelDirectMove)
   renderer.domElement.addEventListener('lostpointercapture', clearMarquee)
   renderer.domElement.addEventListener('lostpointercapture', cancelDirectMove)
-  observer = new ResizeObserver(() => resizeViewport())
-  observer.observe(host)
-  window.addEventListener('resize', resizeViewport)
+
   window.addEventListener('keydown', refreshSnapModifier)
   window.addEventListener('keyup', refreshSnapModifier)
   resizeViewport()
@@ -2259,7 +2083,7 @@ export const createFacilityScene = (
     },
     /** 지정 중이거나 목록에서 선택한 바닥 경계를 지도 위에 표시 */
     setFloorOutline: (points: FloorPoint[], closed = false, polygonDraft = false) => {
-      const outline = closed && points.length ? [...points, points[0]!] : points
+      const outline = closed && points.length ? [...points, points[0]] : points
       floorStartPoint = polygonDraft ? points[0] : undefined
       firstFloorPoint.disabled = points.length < 3
       const label = firstFloorPoint.disabled ? '다각형 시작점' : '첫 점에 연결해 바닥 적용'
@@ -2303,12 +2127,12 @@ export const createFacilityScene = (
     /** 배치 기준 간격과 보조 격자를 같은 밀리미터 단위로 변경 */
     setSnapStep: (step: TransformSnapStep) => {
       snapStep = step
-      minorGrid.material.uniforms.stepMeters!.value = step / 1000
-      minorGrid.material.uniforms.cellsPerMajor!.value = (gridSize / gridDivisions) * 1000 / step
+      minorGrid.material.uniforms.stepMeters.value = step / 1000
+      minorGrid.material.uniforms.cellsPerMajor.value = ((gridSize / gridDivisions) * 1000) / step
       requestRender()
     },
     pickCatalogPlacement,
-    cancelDirectMove,
+    cancelDirectMove: cancelInteraction,
     setSelected: setSelected,
     setTool: setTool,
     fit: fit,
@@ -2316,10 +2140,14 @@ export const createFacilityScene = (
     /** 장면 전환 동안 유지할 모델 원본의 캐시 참조 설정 */
     retainAssets: (assets: FacilityAsset[]) => {
       retainedAssets = assets
-      glbCache.retain([...(facilityDocument?.assets ?? []), ...assets, ...(mountAsset ? [mountAsset] : [])])
+      retainModels()
     },
     /** 연습 시작 전 카메라와 회전 중심의 독립 스냅샷 반환 */
-    captureView: () => ({ position: camera.position.clone(), target: controls.target.clone(), zoom: camera.zoom }),
+    captureView: () => ({
+      position: camera.position.clone(),
+      target: controls.target.clone(),
+      zoom: camera.zoom,
+    }),
     /** 장면을 재생성하지 않고 연습 이전 카메라 위치 복원 */
     restoreView: (view: { position: THREE.Vector3; target: THREE.Vector3; zoom: number }) => {
       camera.position.copy(view.position)

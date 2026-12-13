@@ -1,3 +1,9 @@
+/**
+ * 파일명: registerFacilityCommands.ts
+ * 설명: 설비 리본 명령과 호출 조건 등록
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import { nextTick, type Ref } from 'vue'
 import {
   facilityLight,
@@ -45,6 +51,7 @@ interface FacilityCommandContext {
   mountKind: Ref<'surface' | 'door' | 'window'>
   snapStep: Ref<TransformSnapStep>
   catalogAssets: Readonly<Ref<FacilityAsset[]>>
+  showBuildingInEquipment: Ref<boolean>
   showCeilingInStructure: Ref<boolean>
   wallTargets: Readonly<Ref<readonly { instance: FacilityInstance; asset: FacilityAsset }[]>>
   ceilingTargets: Readonly<Ref<readonly { instance: FacilityInstance; asset: FacilityAsset }[]>>
@@ -101,6 +108,7 @@ export const registerFacilityCommands = ({
   mountKind,
   snapStep,
   catalogAssets,
+  showBuildingInEquipment,
   showCeilingInStructure,
   wallTargets,
   ceilingTargets,
@@ -134,6 +142,10 @@ export const registerFacilityCommands = ({
   exportScene,
   focusSelection,
 }: FacilityCommandContext) => {
+  /** 설비 배치 중 명령으로 만든 구조물이 윤곽선으로만 남지 않도록 결과 표시 */
+  const revealStructure = () => {
+    if (workspace.value === 'equipment') showBuildingInEquipment.value = true
+  }
   /** 기존 화면 실행 함수가 표시한 실패를 도구 호출자에게도 전달 */
   const runWorkspaceAction = async (action: () => unknown) => {
     error.value = ''
@@ -156,6 +168,7 @@ export const registerFacilityCommands = ({
     const editable = ready && !map.readOnly
     const number = { type: 'number', minimum: -1e9, maximum: 1e9 } as const
     const positive = { type: 'number', minimum: 1, maximum: 1e9 } as const
+    const heightMm = { ...positive, unit: 'mm', description: '높이' } as const
     const pointNames = ['x1', 'y1', 'x2', 'y2'] as const
     const points = { x1: number, y1: number, x2: number, y2: number }
 
@@ -316,8 +329,8 @@ export const registerFacilityCommands = ({
           const rows = catalogAssets.value.filter((asset) =>
             `${asset.id} ${asset.name}`.toLowerCase().includes(String(query).toLowerCase()),
           )
-          const start = Math.trunc(offset),
-            count = Math.trunc(limit)
+          const start = Math.trunc(offset)
+          const count = Math.trunc(limit)
 
           return {
             total: rows.length,
@@ -603,7 +616,7 @@ export const registerFacilityCommands = ({
         description: '기존 삭제 함수와 실행 취소 이력 사용',
         effect: 'edit',
         available: editable && !!studio.selected,
-        run: () => studio.remove(),
+        run: () => studio.requestRemoval(),
       },
       {
         id: 'scene.place-center',
@@ -727,14 +740,15 @@ export const registerFacilityCommands = ({
         available: editable && !buildingLocked.value && map.document.units === 'mm',
         parameters: {
           ...points,
-          height: positive,
-          thickness: positive,
+          height: heightMm,
+          thickness: { ...positive, unit: 'mm', description: '두께' },
         },
         required: [...pointNames, 'height', 'thickness'],
         run: ({ x1, y1, x2, y2, height, thickness }) => {
           wallSize.height = height
           wallSize.thickness = thickness
           placeWallBetweenPoints({ x: x1, y: y1 }, { x: x2, y: y2 })
+          revealStructure()
 
           return { instance: studio.selected }
         },
@@ -748,12 +762,13 @@ export const registerFacilityCommands = ({
         available: editable && !buildingLocked.value && map.document.units === 'mm',
         parameters: {
           ...points,
-          height: positive,
+          height: heightMm,
         },
         required: [...pointNames, 'height'],
         run: ({ x1, y1, x2, y2, height }) => {
           ceilingHeight.value = height
           placeCeilingBetweenPoints({ x: x1, y: y1 }, { x: x2, y: y2 })
+          revealStructure()
 
           return { instance: studio.selected }
         },
@@ -782,8 +797,8 @@ export const registerFacilityCommands = ({
 
           applyFloorBoundary(
             Array.from({ length: coordinates.length / 2 }, (_, index) => ({
-              x: coordinates[index * 2]!,
-              y: coordinates[index * 2 + 1]!,
+              x: coordinates[index * 2],
+              y: coordinates[index * 2 + 1],
             })),
           )
 

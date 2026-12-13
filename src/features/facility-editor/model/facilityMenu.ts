@@ -1,3 +1,9 @@
+/**
+ * 파일명: facilityMenu.ts
+ * 설명: 설비 작업 메뉴 정의
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 export const facilityMenus = [
   'File',
   'View',

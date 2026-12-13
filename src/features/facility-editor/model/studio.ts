@@ -1,20 +1,45 @@
 /**
-  ● 파일명: studio.ts
-  ● 설명: 설비 라이브러리와 포트 기준 배치 및 독립 편집 이력과 파일 관리
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-16
+ * 파일명: studio.ts
+ * 설명: 설비 라이브러리와 포트 기준 배치 및 독립 편집 이력과 파일 관리
+ * 작성자: 이희원
+ * 작성일자: 2026-11-16
  */
+import { confirmAction, confirmDelete } from '@/shared/lib/feedback.ts'
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
-import { emptyFacilityDocument, facilityCeilingAssetId, type FacilityPort, parseFacilitySceneFile, validateFacilityDraft, resolveFacilityInstance, validateFacilityPlacements, carryAttachedInstance, wallLocalPoint, wallMountFrame, wallOpeningPose, type WallDoor, parseFloorMarkings, type FloorMarking } from '@bem/map3d'
+import {
+  emptyFacilityDocument,
+  facilityCeilingAssetId,
+  type FacilityPort,
+  parseFacilitySceneFile,
+  validateFacilityDraft,
+  resolveFacilityInstance,
+  validateFacilityPlacements,
+  carryAttachedInstance,
+  wallLocalPoint,
+  wallMountFrame,
+  wallOpeningPose,
+  type WallDoor,
+  parseFloorMarkings,
+  type FloorMarking,
+  type FacilityAsset,
+  type FacilityDocument,
+  type FacilityInstance,
+  type Point3,
+} from '@bem/map3d'
 import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
 import { fillLegacyStainlessPipe } from '@/entities/facility/interiorModels.ts'
-import type { FacilityAsset, FacilityDocument, FacilityInstance, Point3 } from '@bem/map3d'
+
 import { useFacilityFiles } from '@/features/facility-editor/model/useFacilityFiles.ts'
-import { resizeFacilitySelection, selectionResizeTargets } from '@/features/facility-editor/model/selectionResize.ts'
+import {
+  resizeFacilitySelection,
+  selectionResizeTargets,
+} from '@/features/facility-editor/model/selectionResize.ts'
 
 /** 개별 설비 배치의 변형과 부착 관계를 전달하는 입력 옵션 정의 */
-type PlacementOptions = Partial<Pick<FacilityInstance, 'rotation' | 'scale' | 'attachedTo' | 'cutawayRole'>> & { z?: number }
+type PlacementOptions = Partial<
+  Pick<FacilityInstance, 'rotation' | 'scale' | 'attachedTo' | 'cutawayRole'>
+> & { z?: number }
 
 /**
  * 설비 모델과 개별 배치 및 독립 저장 이력을 제공하는 설비 편집 저장소 생성
@@ -26,10 +51,10 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   const selectedIds = shallowRef<string[]>([])
 
   const selectedId = computed({
-    get: () => selectedIds.value.length === 1 ? selectedIds.value[0]! : null,
+    get: () => (selectedIds.value.length === 1 ? selectedIds.value[0] : null),
     set: (id: string | null) => {
       selectedIds.value = id ? [id] : []
-    }
+    },
   })
 
   const selectedAssetId = ref<string | null>(null)
@@ -41,8 +66,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   // 복사 시점의 배치 목록과 연속 붙여넣기에 사용할 가로 배치 간격
   let copied: { instances: FacilityInstance[]; offsetX: number; gap: number } | undefined
 
-  const past = shallowRef<FacilityDocument[]>([]),
-    future = shallowRef<FacilityDocument[]>([])
+  const past = shallowRef<FacilityDocument[]>([])
+  const future = shallowRef<FacilityDocument[]>([])
 
   const dirty = computed(() => document.value !== saved.value)
   const selected = computed(() => document.value.instances.find((i) => i.id === selectedId.value))
@@ -115,7 +140,9 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     }>,
     mapRef?: FacilityDocument['mapRef'],
   ) => {
-    const existingCount = document.value.instances.filter((item) => item.assetId === model.id).length
+    const existingCount = document.value.instances.filter(
+      (item) => item.assetId === model.id,
+    ).length
     const ceiling = model.id === facilityCeilingAssetId
     const placements: FacilityInstance[] = targets.map(({ x, y, portId, transform }, index) => {
       const { z = ceiling ? 4000 : 0, ...options } = transform ?? {}
@@ -175,34 +202,59 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     const before = document.value.instances.find((instance) => instance.id === id)
     if (!before) return
     const after = { ...before, ...patch, id }
-    const moved = before.rotation !== after.rotation ||
-      before.position.x !== after.position.x || before.position.y !== after.position.y || before.position.z !== after.position.z
+    const moved =
+      before.rotation !== after.rotation ||
+      before.position.x !== after.position.x ||
+      before.position.y !== after.position.y ||
+      before.position.z !== after.position.z
     const openingsChanged = moved || 'wallDoors' in patch || 'scale' in patch
-    const editedFrame = openingsChanged && after.wallDoors?.some((opening) => opening.modelId)
-      ? wallMountFrame(after, document.value.assets.find((asset) => asset.id === after.assetId))
-      : undefined
-    const removed = new Set('wallDoors' in patch
-      ? before.wallDoors?.flatMap(({ modelId }) => modelId && !after.wallDoors?.some((opening) => opening.modelId === modelId) ? [modelId] : [])
-      : [])
-    commitPlacements(document.value.instances.flatMap((instance) => {
-      if (instance.id === id) return [after]
-      if (removed.has(instance.id)) return []
-      if (instance.attachedTo !== id) return [instance]
-      const opening = editedFrame && after.wallDoors?.find(({ modelId }) => modelId === instance.id)
-      const size = opening && document.value.assets.find((asset) => asset.id === instance.assetId)?.glb?.size
-      if (editedFrame && opening && size) {
-        const rear = Math.cos((instance.rotation - before.rotation) * Math.PI / 180) < 0
-        return [{ ...instance, ...wallOpeningPose(editedFrame, opening, size, rear, instance.scale?.y) }]
-      }
-      return [moved ? carryAttachedInstance(before, after, instance) : instance]
-    }))
+    const editedFrame =
+      openingsChanged && after.wallDoors?.some((opening) => opening.modelId)
+        ? wallMountFrame(
+            after,
+            document.value.assets.find((asset) => asset.id === after.assetId),
+          )
+        : undefined
+    const removed = new Set(
+      'wallDoors' in patch
+        ? before.wallDoors?.flatMap(({ modelId }) =>
+            modelId && !after.wallDoors?.some((opening) => opening.modelId === modelId)
+              ? [modelId]
+              : [],
+          )
+        : [],
+    )
+    commitPlacements(
+      document.value.instances.flatMap((instance) => {
+        if (instance.id === id) return [after]
+        if (removed.has(instance.id)) return []
+        if (instance.attachedTo !== id) return [instance]
+        const opening =
+          editedFrame && after.wallDoors?.find(({ modelId }) => modelId === instance.id)
+        const size =
+          opening && document.value.assets.find((asset) => asset.id === instance.assetId)?.glb?.size
+        if (editedFrame && opening && size) {
+          const rear = Math.cos(((instance.rotation - before.rotation) * Math.PI) / 180) < 0
+          return [
+            {
+              ...instance,
+              ...wallOpeningPose(editedFrame, opening, size, rear, instance.scale?.y),
+            },
+          ]
+        }
+        return [moved ? carryAttachedInstance(before, after, instance) : instance]
+      }),
+    )
   }
 
+  /** 선택한 인스턴스의 부착 관계 갱신 */
   const attachInstances = (ids: string[], attachedTo: string | undefined) => {
     const selected = new Set(ids)
-    commitPlacements(document.value.instances.map((instance) =>
-      selected.has(instance.id) ? { ...instance, attachedTo } : instance,
-    ))
+    commitPlacements(
+      document.value.instances.map((instance) =>
+        selected.has(instance.id) ? { ...instance, attachedTo } : instance,
+      ),
+    )
   }
 
   /** 기존 GLB 배치를 선택한 직선 벽에 연결하고 문 개구부 생성 */
@@ -211,10 +263,12 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     const placed = instances.find((instance) => instance.id === id)
     const size = assets.find((asset) => asset.id === placed?.assetId)?.glb?.size
     const wall = instances.find((instance) => instance.id === wallId)
-    const frame = wall && wallMountFrame(
-      resolveFacilityInstance(wall, ports),
-      assets.find((asset) => asset.id === wall.assetId),
-    )
+    const frame =
+      wall &&
+      wallMountFrame(
+        resolveFacilityInstance(wall, ports),
+        assets.find((asset) => asset.id === wall.assetId),
+      )
     if (!placed || !size || !wall || !frame || id === wallId)
       throw new Error('배치한 GLB 모델과 개구부를 만들 직선 벽을 선택하세요.')
 
@@ -231,16 +285,25 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
       width: size.x * (placed.scale?.x ?? 1),
       height: size.z * (placed.scale?.z ?? 1),
     }
-    const rear = placed.attachedTo === wall.id
-      ? Math.cos((placed.rotation - frame.instance.rotation) * Math.PI / 180) < 0
-      : point.y > frame.center.y
+    const rear =
+      placed.attachedTo === wall.id
+        ? Math.cos(((placed.rotation - frame.instance.rotation) * Math.PI) / 180) < 0
+        : point.y > frame.center.y
     const pose = wallOpeningPose(frame, opening, size, rear, placed.scale?.y)
-    commitPlacements(instances.map((instance) => {
-      if (instance.id === wall.id) return { ...instance, wallDoors: [...doors, opening] }
-      if (instance.id === id)
-        return { ...instance, ...pose, attachedTo: wall.id, portId: undefined, portOffset: undefined }
-      return instance
-    }))
+    commitPlacements(
+      instances.map((instance) => {
+        if (instance.id === wall.id) return { ...instance, wallDoors: [...doors, opening] }
+        if (instance.id === id)
+          return {
+            ...instance,
+            ...pose,
+            attachedTo: wall.id,
+            portId: undefined,
+            portOffset: undefined,
+          }
+        return instance
+      }),
+    )
     return { wallId: wall.id, openingId: opening.id }
   }
 
@@ -254,17 +317,26 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   ) => {
     const id = crypto.randomUUID()
     const placement: FacilityInstance = {
-      id, assetId: asset.id, name: asset.name, cutawayRole: 'independent', attachedTo: wallId, ...pose,
+      id,
+      assetId: asset.id,
+      name: asset.name,
+      cutawayRole: 'independent',
+      attachedTo: wallId,
+      ...pose,
     }
-    const instances = document.value.instances.map((instance) => instance.id === wallId
-      ? { ...instance, wallDoors: [...(instance.wallDoors ?? []), { ...opening, modelId: id }] }
-      : instance)
-    if (document.value.assets.some((item) => item.id === asset.id)) commitPlacements([...instances, placement])
-    else commit((doc) => {
-      if (!doc.mapRef.geometryKey) doc.mapRef = mapRef
-      doc.assets.push(asset)
-      doc.instances = [...instances, placement]
-    })
+    const instances = document.value.instances.map((instance) =>
+      instance.id === wallId
+        ? { ...instance, wallDoors: [...(instance.wallDoors ?? []), { ...opening, modelId: id }] }
+        : instance,
+    )
+    if (document.value.assets.some((item) => item.id === asset.id))
+      commitPlacements([...instances, placement])
+    else
+      commit((doc) => {
+        if (!doc.mapRef.geometryKey) doc.mapRef = mapRef
+        doc.assets.push(asset)
+        doc.instances = [...instances, placement]
+      })
     selectedAssetId.value = asset.id
     selectedId.value = id
   }
@@ -283,8 +355,13 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   ) => {
     const previous = document.value.instances.find((instance) => instance.id === id)
     if (!previous) return
-    if (previous.attachedTo && (!('attachedTo' in patch) || patch.attachedTo === previous.attachedTo) &&
-        document.value.instances.find((item) => item.id === previous.attachedTo)?.wallDoors?.some((opening) => opening.modelId === id))
+    if (
+      previous.attachedTo &&
+      (!('attachedTo' in patch) || patch.attachedTo === previous.attachedTo) &&
+      document.value.instances
+        .find((item) => item.id === previous.attachedTo)
+        ?.wallDoors?.some((opening) => opening.modelId === id)
+    )
       throw new Error('연결된 문과 창문은 벽 정면에서 위치와 크기를 편집하세요.')
     const portId = 'portId' in patch ? patch.portId : previous.portId
     const port = ports.find((item) => item.id === portId)
@@ -309,21 +386,34 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('이동할 X와 Y 값을 확인하세요.')
     if (selectedIds.value.length < 2 || (x === 0 && y === 0)) return
     const ids = new Set(selectedIds.value)
-    commitPlacements(document.value.instances.map((instance) => {
+    commitPlacements(
+      document.value.instances.map((instance) => {
         const hostMoves = !!instance.attachedTo && ids.has(instance.attachedTo)
         if (!ids.has(instance.id) && !hostMoves) return instance
-        if (!hostMoves && instance.attachedTo && document.value.instances
-          .find((item) => item.id === instance.attachedTo)?.wallDoors?.some((opening) => opening.modelId === instance.id))
+        if (
+          !hostMoves &&
+          instance.attachedTo &&
+          document.value.instances
+            .find((item) => item.id === instance.attachedTo)
+            ?.wallDoors?.some((opening) => opening.modelId === instance.id)
+        )
           return instance
         const { position } = resolveFacilityInstance(instance, ports)
         return {
           ...instance,
           position: { ...instance.position, x: position.x + x, y: position.y + y },
-          ...(instance.portOffset ? {
-            portOffset: { ...instance.portOffset, x: instance.portOffset.x + x, y: instance.portOffset.y + y },
-          } : {}),
+          ...(instance.portOffset
+            ? {
+                portOffset: {
+                  ...instance.portOffset,
+                  x: instance.portOffset.x + x,
+                  y: instance.portOffset.y + y,
+                },
+              }
+            : {}),
         }
-    }))
+      }),
+    )
   }
 
   /**
@@ -336,7 +426,11 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
    */
   const resizeSelection = (anchor: Point3, factor: number, ports: FacilityPort[]) => {
     if (busy.value) throw new Error('진행 중인 편집이 완료된 뒤 크기를 조절하세요.')
-    const group = selectionResizeTargets(document.value.instances, document.value.assets, selectedIds.value)
+    const group = selectionResizeTargets(
+      document.value.instances,
+      document.value.assets,
+      selectedIds.value,
+    )
     if (!group) throw new Error('부착된 객체의 크기를 함께 조절하려면 부착 대상도 선택하세요.')
     if (!Number.isFinite(factor) || factor < group.minimum || factor > group.maximum)
       throw new Error('선택 객체의 크기 조절 범위를 확인하세요.')
@@ -344,22 +438,46 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
 
     // 현재 포트 위치를 합성한 실제 좌표로 변형하고 배치별 변경 결과 조회
     const resolved = group.targets.map((instance) => resolveFacilityInstance(instance, ports))
-    const changes = new Map(resizeFacilitySelection(resolved, anchor, factor).map((instance) => [instance.id, instance]))
+    const changes = new Map(
+      resizeFacilitySelection(resolved, anchor, factor).map((instance) => [instance.id, instance]),
+    )
     const byPort = new Map(ports.map((port) => [port.id, port]))
-    commitPlacements(document.value.instances.map((instance) => {
-      const next = changes.get(instance.id)
-      if (!next) return instance
-      const port = instance.portOffset && instance.portId && byPort.get(instance.portId)
-      return port ? {
-        ...next,
-        portOffset: { x: next.position.x - port.x, y: next.position.y - port.y, z: next.position.z },
-      } : next
-    }))
+    commitPlacements(
+      document.value.instances.map((instance) => {
+        const next = changes.get(instance.id)
+        if (!next) return instance
+        const port = instance.portOffset && instance.portId && byPort.get(instance.portId)
+        return port
+          ? {
+              ...next,
+              portOffset: {
+                x: next.position.x - port.x,
+                y: next.position.y - port.y,
+                z: next.position.z,
+              },
+            }
+          : next
+      }),
+    )
   }
 
-  /**
-   * 현재 선택된 설비 배치를 제거하고 선택을 해제하는 설비 삭제
-   */
+  /** 승인한 설비가 계속 선택된 경우에만 삭제 처리 */
+  const requestRemoval = async () => {
+    const target = selected.value
+    const source = document.value
+    if (
+      !target ||
+      busy.value ||
+      !(await confirmDelete('선택한 설비')) ||
+      busy.value ||
+      source !== document.value ||
+      target !== selected.value
+    )
+      return { commandStatus: 'cancelled', changed: false, message: '설비를 삭제하지 않았습니다.' }
+    remove()
+    return { commandStatus: 'completed', changed: true, message: '선택한 설비를 삭제했습니다.' }
+  }
+  /** 선택한 설비와 연결 정보 제거 */
   const remove = () => {
     if (!selectedId.value) return
     commitPlacements(document.value.instances.filter((i) => i.id !== selectedId.value))
@@ -430,38 +548,45 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     const boundsByModel = new Map<string, ReturnType<typeof facilityModelBounds>>()
     let left = Infinity
     let right = -Infinity
-    const instances = document.value.instances.filter(({ id }) => ids.has(id)).map((source) => {
-      const instance = structuredClone(resolveFacilityInstance(source, ports))
-      delete instance.portId
-      delete instance.portOffset
-      delete instance.nodeId
-      delete instance.carrierRotation
-      const bounds = boundsByModel.get(instance.assetId) ?? facilityModelBounds(models.get(instance.assetId)!)
-      boundsByModel.set(instance.assetId, bounds)
-      if (bounds.isEmpty()) {
-        left = Math.min(left, instance.position.x)
-        right = Math.max(right, instance.position.x)
-        return instance
-      }
+    const instances = document.value.instances
+      .filter(({ id }) => ids.has(id))
+      .map((source) => {
+        const instance = structuredClone(resolveFacilityInstance(source, ports))
+        delete instance.portId
+        delete instance.portOffset
+        delete instance.nodeId
+        delete instance.carrierRotation
+        const bounds =
+          boundsByModel.get(instance.assetId) ?? facilityModelBounds(models.get(instance.assetId)!)
+        boundsByModel.set(instance.assetId, bounds)
+        if (bounds.isEmpty()) {
+          left = Math.min(left, instance.position.x)
+          right = Math.max(right, instance.position.x)
+          return instance
+        }
 
-      const angle = (instance.rotation * Math.PI) / 180
-      const x = Math.cos(angle) * (instance.scale?.x ?? 1)
-      const y = Math.sin(angle) * (instance.scale?.y ?? 1)
-      const center = instance.position.x +
-        ((bounds.min.x + bounds.max.x) * x - (bounds.min.y + bounds.max.y) * y) / 2
-      const halfWidth = (
-        Math.abs(x) * (bounds.max.x - bounds.min.x) +
-        Math.abs(y) * (bounds.max.y - bounds.min.y)
-      ) / 2
-      left = Math.min(left, center - halfWidth)
-      right = Math.max(right, center + halfWidth)
-      return instance
-    })
+        const angle = (instance.rotation * Math.PI) / 180
+        const x = Math.cos(angle) * (instance.scale?.x ?? 1)
+        const y = Math.sin(angle) * (instance.scale?.y ?? 1)
+        const center =
+          instance.position.x +
+          ((bounds.min.x + bounds.max.x) * x - (bounds.min.y + bounds.max.y) * y) / 2
+        const halfWidth =
+          (Math.abs(x) * (bounds.max.x - bounds.min.x) +
+            Math.abs(y) * (bounds.max.y - bounds.min.y)) /
+          2
+        left = Math.min(left, center - halfWidth)
+        right = Math.max(right, center + halfWidth)
+        return instance
+      })
     if (!instances.length) return false
 
     const gap = Math.ceil((right - left + 300) / 10) * 10
     copied = { instances, gap, offsetX: gap }
-    message.value = instances.length === 1 ? `${instances[0]!.name} 복사 완료` : `객체 ${instances.length}개 복사 완료`
+    message.value =
+      instances.length === 1
+        ? `${instances[0].name} 복사 완료`
+        : `객체 ${instances.length}개 복사 완료`
     return true
   }
 
@@ -583,10 +708,19 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
    *
    * @param mapRef 기준 지도 파일명과 노드 좌표 식별값
    */
-  const newScene = (mapRef: FacilityDocument['mapRef']) => {
+  const newScene = async (mapRef: FacilityDocument['mapRef']) => {
+    const source = document.value
     if (
       busy.value ||
-      (dirty.value && !window.confirm('저장하지 않은 3D 설계를 버리고 새로 만드시겠습니까?'))
+      (dirty.value &&
+        !(await confirmAction({
+          title: '새 3D 설계',
+          message: '새 설계를 만들면 저장하지 않은 3D 변경사항이 사라집니다.',
+          action: '새로 만들기',
+          danger: true,
+        }))) ||
+      source !== document.value ||
+      busy.value
     )
       return
     const next = emptyFacilityDocument()
@@ -596,7 +730,15 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   }
 
   const { open, openFolder, save, exportRuntime, importModels } = useFacilityFiles({
-    document, saved, filename, message, busy, dirty, selectedAssetId, loadDocument, commit,
+    document,
+    saved,
+    filename,
+    message,
+    busy,
+    dirty,
+    selectedAssetId,
+    loadDocument,
+    commit,
   })
 
   /** 지정한 모델의 교체와 여러 모델의 추가를 묶는 단일 편집 이력 구성 */
@@ -697,6 +839,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     moveSelectionXY,
     resizeSelection,
     remove,
+    requestRemoval,
     duplicate,
     copySelection,
     pasteSelection,
@@ -705,7 +848,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     redo,
     loadDocument,
     /** 기존 입력 진입점의 설계 문서 검증과 적재 */
-    load: (content: string, name: string) => loadDocument(parseFacilitySceneFile({ content, name }), name),
+    load: (content: string, name: string) =>
+      loadDocument(parseFacilitySceneFile({ content, name }), name),
     newScene,
     resetForProject,
     open,

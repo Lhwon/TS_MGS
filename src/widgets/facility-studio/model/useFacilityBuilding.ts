@@ -125,7 +125,7 @@ export const useFacilityBuilding = ({
 
   const mountAsset = shallowRef<FacilityAsset>()
 
-  /** 벽 표면 부착과 GLB 개구부 배치 구분 */
+  // 벽 표면 부착과 GLB 개구부 배치 구분
   const mountKind = ref<WallMountKind>('surface')
 
   const mountBounds = computed(() => mountAsset.value && facilityModelBounds(mountAsset.value))
@@ -163,6 +163,7 @@ export const useFacilityBuilding = ({
           assetById.value.get(instance.assetId),
         )
       if (!frame) throw new Error('문이나 창문을 붙일 단일 직선 벽을 클릭하세요.')
+      /** 현재 간격 기준 좌표 정렬 */
       const snap = (value: number) => (free ? value : snapToStep(value, snapStep.value))
       const opening = wallOpeningAtPoint(
         frame,
@@ -260,17 +261,20 @@ export const useFacilityBuilding = ({
     ),
   )
 
+  /** 선택한 벽 정면 편집 진입 */
   const openWall = (id: string) => {
     wallHostId.value = id
     studio.selectedId = id || null
     focusedOpening.value = ''
   }
 
+  /** 천장 배치 화면 진입 */
   const openCeiling = (id: string) => {
     ceilingHostId.value = id
     studio.selectedId = id || null
   }
 
+  /** 선택 객체의 벽 역할 지정 */
   const markAsWall = () => {
     if (!studio.selected || buildingLocked.value) return
     attempt(() =>
@@ -278,6 +282,7 @@ export const useFacilityBuilding = ({
     )
   }
 
+  /** 선택 객체 부착 처리 */
   const attachSelected = (target: string) => {
     if (!canAttachSelection.value || buildingLocked.value) return
     if (attempt(() => studio.attachInstances(studio.selectedIds, target || undefined)))
@@ -286,6 +291,7 @@ export const useFacilityBuilding = ({
         : '선택한 객체의 연결을 해제했습니다.'
   }
 
+  /** 천장 그리기 시작 */
   const startCeiling = () => {
     attempt(() => {
       if (map.document.units !== 'mm') throw new Error('실측 축척이 있는 기준 맵이 필요합니다.')
@@ -321,6 +327,7 @@ export const useFacilityBuilding = ({
     })
   }
 
+  /** 개구부 편집 대상 동기화 */
   const focusWallOpening = (id: string) => {
     if (!wallFrame.value) return
     selectWallOpening(wallFrame.value.instance.id, id)
@@ -360,6 +367,7 @@ export const useFacilityBuilding = ({
     )
   }
 
+  /** 벽면 객체의 선택 상태 갱신 */
   const selectWallObject = (id: string) => {
     focusedOpening.value = ''
     studio.selectedId = id
@@ -423,6 +431,7 @@ export const useFacilityBuilding = ({
     })
   }
 
+  /** 부착 기준점에 모델 배치 */
   const placeMountedAsset = (asset: FacilityAsset, point: FloorPoint, free = false) => {
     if (buildingLocked.value) return
     attempt(() => {
@@ -454,6 +463,7 @@ export const useFacilityBuilding = ({
     })
   }
 
+  /** 대기 중인 부착 작업 확정 */
   const placePendingMount = (point: FloorPoint, free = false) => {
     if (mountAsset.value) placeMountedAsset(mountAsset.value, point, free)
   }
@@ -474,6 +484,7 @@ export const useFacilityBuilding = ({
     attempt(() => studio.applyPlacementPose(id, { position }, ports))
   }
 
+  /** 천장 부착물 위치 갱신 */
   const moveCeilingFixture = (fixture: Pick<FacilityInstance, 'id' | 'rotation'> & FloorPoint) => {
     const frame = ceilingFrame.value
     const instance = studio.document.instances.find(({ id }) => id === fixture.id)
@@ -502,6 +513,29 @@ export const useFacilityBuilding = ({
       tool.value = 'wall'
     })
 
+  /** 구조물 그리기의 시작점과 확정 지점을 동일한 도구 수명으로 처리 */
+  const appendStructurePoint = (point: FloorPoint) => {
+    if (tool.value === 'ceiling') {
+      if (ceilingStart.value) placeCeilingBetweenPoints(ceilingStart.value, point)
+      else ceilingStart.value = point
+      return
+    }
+    if (tool.value !== 'wall') return
+    const start = wallStart.value
+    if (!start) {
+      wallStart.value = point
+      return
+    }
+    placeWallBetweenPoints(start, point)
+    wallStart.value = undefined
+    studio.message = '벽을 생성했습니다.'
+  }
+
+  watch(tool, (value, previous) => {
+    if (previous === 'mount' && value !== 'mount') mountAsset.value = undefined
+    if (value !== 'wall') wallStart.value = undefined
+    if (value !== 'ceiling') ceilingStart.value = undefined
+  })
   watch(
     () => studio.selectedIds,
     () => {
@@ -510,6 +544,7 @@ export const useFacilityBuilding = ({
   )
 
   return {
+    appendStructurePoint,
     wallHostId,
     ceilingHostId,
     ceilingStart,

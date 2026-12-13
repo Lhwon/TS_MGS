@@ -1,3 +1,10 @@
+/**
+ * 파일명: useFacilityViewport.ts
+ * 설명: 설비 뷰포트 연결 및 자원 해제
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { onBeforeUnmount, onMounted, watch, type ShallowRef, type Ref } from 'vue'
 import { createFacilityScene } from '@/widgets/facility-studio/lib/FacilityScene.ts'
 
@@ -28,9 +35,13 @@ interface ViewportState {
 
 /** 설계와 지도 상태의 변경을 렌더러로 전달하고 화면 수명과 GPU 자원 정리 연동 */
 export const useFacilityViewport = (state: ViewportState, scene: ShallowRef<Scene | undefined>) => {
+  /** 작업 상태 메시지 전달 */
   const report = (cause: unknown) =>
-    state.reportError(cause instanceof Error ? cause.message : String(cause))
+    state.reportError(
+      userMessage(cause, '3D 화면을 표시할 수 없습니다. 그래픽 가속 및 모델 설정을 확인해 주세요.'),
+    )
 
+  /** 현재 영역에 맞게 시점 초기화 */
   const resetViewport = () => {
     const view = scene.value
     if (!view) return
@@ -56,7 +67,10 @@ export const useFacilityViewport = (state: ViewportState, scene: ShallowRef<Scen
       scene.value?.dispose()
       scene.value = undefined
       state.reportError(
-        '3D 초기화 실패: ' + (cause instanceof Error ? cause.message : String(cause)),
+        userMessage(
+          cause,
+          '3D 화면을 표시할 수 없습니다. 그래픽 가속 및 모델 설정을 확인해 주세요.',
+        ),
       )
     }
   })

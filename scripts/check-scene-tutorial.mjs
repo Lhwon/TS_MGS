@@ -1,5 +1,8 @@
 /**
- * 실제 클릭과 배치 및 속성 편집을 통한 튜토리얼 완료 조건과 원본 복원 검증
+ * 파일명: check-scene-tutorial.mjs
+ * 설명: 실제 클릭과 배치 및 속성 편집을 통한 튜토리얼 완료 조건과 원본 복원 검증
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -46,8 +49,8 @@ try {
     args: ['--enable-unsafe-swiftshader'],
   })
   const page = await browser.newPage({ viewport: { width: 1520, height: 1000 } })
-  const errors = [],
-    downloads = []
+  const errors = []
+  const downloads = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('download', (download) => downloads.push(download.suggestedFilename()))
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
@@ -88,10 +91,16 @@ try {
   const original = await snapshot()
   const originalParses = await page.evaluate(() => window.__tutorialParses)
   assert.ok(originalParses > 0)
+  /** 실습 메뉴 접근 */
   const menu = (name) =>
     page.getByRole('tablist', { name: '3D 작업 메뉴' }).getByRole('tab', { name, exact: true })
   assert.deepEqual(
-    (await page.getByRole('tablist', { name: '3D 작업 메뉴' }).getByRole('tab').allTextContents())
+    (
+      await page
+        .getByRole('tablist', { name: '3D 작업 메뉴' })
+        .getByRole('tab')
+        .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('aria-label')))
+    )
       .slice(-2)
       .map((name) => name.trim()),
     ['Tools', 'Help'],
@@ -113,9 +122,17 @@ try {
   /** 실제 뷰포트의 지도 좌표를 투영하여 포인터 클릭 실행 */
   const point = async (x, y) => {
     await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
     )
     const position = await page.evaluate(([px, py]) => window.__tutorialScene.point(px, py), [x, y])
+    const target = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 130),
+      position,
+    )
+    assert.ok(target?.startsWith('<canvas'), JSON.stringify({ x, y, position, target }))
     await page.mouse.click(position.x, position.y)
   }
   /** 원본 설계를 유지한 상태에서 지정한 연습 시나리오 시작 */

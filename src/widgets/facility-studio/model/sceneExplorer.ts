@@ -1,3 +1,9 @@
+/**
+ * 파일명: sceneExplorer.ts
+ * 설명: 장면 객체 탐색 트리 구성
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   facilityCutawayRole,
   facilityLight,
@@ -20,6 +26,7 @@ export type SceneExplorerEntry = {
 }
 
 // 표시 정밀도를 정리하면서 작은 치수의 유효 숫자를 유지
+/** 탐색기용 크기 표시 변환 */
 export const displaySize = (size: number) => Number(size.toPrecision(12))
 
 /** 구조물과 부착 관계에 따라 모델을 한 위치에 표시하는 탐색 계층 구성 */
@@ -31,12 +38,13 @@ export const createSceneGroups = (
   floor: { id: string; locked: boolean },
   selectedOpening?: { wallId: string; openingId: string },
 ) => {
-  const facility: SceneExplorerEntry[] = [],
-    building: SceneExplorerEntry[] = [],
-    lighting: SceneExplorerEntry[] = []
-  const walls: SceneExplorerEntry[] = [],
-    ceilings: SceneExplorerEntry[] = []
+  const facility: SceneExplorerEntry[] = []
+  const building: SceneExplorerEntry[] = []
+  const lighting: SceneExplorerEntry[] = []
+  const walls: SceneExplorerEntry[] = []
+  const ceilings: SceneExplorerEntry[] = []
   const mounted = new Map<string, SceneExplorerEntry[]>()
+  /** 탐색 트리 항목 구성 */
   const entry = (instance: FacilityInstance): SceneExplorerEntry => ({
     id: instance.id,
     name: instance.name,

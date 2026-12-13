@@ -78,53 +78,53 @@ const {
 </template>
 
 <style scoped lang="scss">
-/** 튜토리얼 선택 창의 공통 시작선과 시나리오 설명 간격 구성 */
+// 튜토리얼 선택 창의 공통 시작선과 시나리오 설명 간격 구성
 .tutorial-chooser-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
 }
 .tutorial-chooser-intro {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-size);
   line-height: 1.65;
 }
 .tutorial-chooser-notice {
-  font-size: 12px;
+  font-size: var(--studio-body);
   line-height: 1.65;
 }
 .tutorial-chooser-notice :deep(.v-alert__prepend) {
   align-self: start;
-  padding-block-start: 2px;
 }
 .tutorial-scenario {
   width: 100%;
   height: auto;
-  min-height: 86px;
-  padding: 14px 16px;
+  min-height: 88px;
+  padding: var(--space-3) var(--space-4);
   text-align: start;
 }
 .tutorial-scenario :deep(.v-btn__content) {
   display: grid;
+  width: 100%;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   justify-content: stretch;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .tutorial-scenario-copy {
   display: grid;
   min-width: 0;
-  gap: 6px;
+  gap: var(--space-1);
   white-space: normal;
 }
 .tutorial-scenario-copy strong {
-  font-size: 14px;
+  font-size: var(--studio-title);
   line-height: 1.5;
 }
 .tutorial-scenario-copy > span {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--studio-body);
   line-height: 1.6;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -132,18 +132,18 @@ const {
 .tutorial-scenario-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--studio-body);
   white-space: nowrap;
 }
 @media (max-width: 600px) {
   .tutorial-scenario {
-    padding: 12px;
+    padding: var(--space-3);
   }
   .tutorial-scenario :deep(.v-btn__content) {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    gap: var(--space-2);
   }
 }
 </style>

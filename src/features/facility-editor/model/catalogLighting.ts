@@ -1,3 +1,9 @@
+/**
+ * 파일명: catalogLighting.ts
+ * 설명: 카탈로그 광원 정보 처리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   facilityLight,
   maxLightTemperature,

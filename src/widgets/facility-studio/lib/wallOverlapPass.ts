@@ -1,8 +1,8 @@
 /**
-  ● 파일명: wallOverlapPass.ts
-  ● 설명: 겹치는 반투명 벽의 앞면만 기본 장면에 합성하는 렌더링
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: wallOverlapPass.ts
+ * 설명: 겹치는 반투명 벽의 앞면만 기본 장면에 합성하는 렌더링
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import * as THREE from 'three'
 
@@ -100,8 +100,13 @@ const createWallOverlapPass = (renderer: THREE.WebGLRenderer) => {
     for (const [mesh, { proxy, id }] of entries) {
       let parent: THREE.Object3D | null = mesh
       while (parent?.visible && parent !== scene) parent = parent.parent
-      proxy.visible = parent === scene && scene.visible && mesh.layers.test(camera.layers) &&
-        !Array.isArray(mesh.material) && mesh.material.visible && mesh.material.opacity > 0
+      proxy.visible =
+        parent === scene &&
+        scene.visible &&
+        mesh.layers.test(camera.layers) &&
+        !Array.isArray(mesh.material) &&
+        mesh.material.visible &&
+        mesh.material.opacity > 0
       if (!proxy.visible) continue
       mesh.updateWorldMatrix(true, false)
       proxy.matrix.copy(mesh.matrixWorld)

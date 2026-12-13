@@ -1,13 +1,21 @@
 <!--
-  ● 파일명: FloorAreaEditor.vue
-  ● 설명: 작업자가 바닥 영역의 재질과 패턴 및 중첩 순서를 편집하는 속성 패널
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+  파일명: FloorAreaEditor.vue
+  설명: 작업자가 바닥 영역의 재질과 패턴 및 중첩 순서를 편집하는 속성 패널
+  작성자: 이희원
+  작성일자: 2026-11-19
 -->
 <script setup lang="ts">
+import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import { floorMaterials, resolveFloorFinish, type FloorArea, type FloorFinish, type FloorMaterial, type SceneResource } from '@bem/map3d'
+import {
+  floorMaterials,
+  resolveFloorFinish,
+  type FloorArea,
+  type FloorFinish,
+  type FloorMaterial,
+  type SceneResource,
+} from '@bem/map3d'
 import { readSceneResource, registerFloorTexture } from '@/entities/facility/api/sceneResources.ts'
 
 const props = defineProps<{ areas: FloorArea[]; selected?: FloorArea; busy: boolean }>()
@@ -20,7 +28,7 @@ const emit = defineEmits<{
   modelFile: [file: File]
 }>()
 
-/** 선택 바닥 이미지와 파일 등록 상태 관리 */
+// 선택 바닥 이미지와 파일 등록 상태 관리
 const texture = shallowRef<SceneResource>()
 const textureName = ref('')
 const fileInput = ref<HTMLInputElement>()
@@ -28,13 +36,30 @@ const importing = ref(false)
 const importError = ref('')
 const previewUrl = ref('')
 const locked = computed(() => props.busy || importing.value)
-const registeredImages = computed(() => [...new Map(props.areas.flatMap((area) =>
-  area.texture ? [[area.texture.hash, { texture: area.texture, name: area.textureName || area.name }] as const] : [],
-)).values()])
+const registeredImages = computed(() => [
+  ...new Map(
+    props.areas.flatMap((area) =>
+      area.texture
+        ? [
+            [
+              area.texture.hash,
+              { texture: area.texture, name: area.textureName || area.name },
+            ] as const,
+          ]
+        : [],
+    ),
+  ).values(),
+])
 
-const form = reactive({
+const form = reactive<{
+  name: string
+  material: FloorMaterial
+  color: string
+  repeatMm: number
+  rotation: number
+}>({
   name: '',
-  material: 'concrete' as FloorMaterial,
+  material: 'concrete',
   color: '#9b9a94',
   repeatMm: 1000,
   rotation: 0,
@@ -42,7 +67,7 @@ const form = reactive({
 
 const index = computed(() => props.areas.findIndex((area) => area.id === props.selected?.id))
 
-/** 바닥별 광택 편집 초안과 고급 코팅 항목 구성 */
+// 바닥별 광택 편집 초안과 고급 코팅 항목 구성
 const finish = reactive(resolveFloorFinish({ material: 'concrete' }))
 const advancedFinishFields: { key: keyof FloorFinish; label: string; max: number }[] = [
   { key: 'specularIntensity', label: '하이라이트 강도', max: 1 },
@@ -51,23 +76,23 @@ const advancedFinishFields: { key: keyof FloorFinish; label: string; max: number
   { key: 'envMapIntensity', label: '환경 반사 강도', max: 3 },
 ]
 
-watch(() => props.selected, (area) => {
-    if (!area) return
-    const { name, material, color, repeatMm, rotation } = area
-    Object.assign(form, { name, material, color, repeatMm, rotation })
-    Object.assign(finish, resolveFloorFinish(area))
-    texture.value = area.texture
-    textureName.value = area.textureName ?? ''
-    importError.value = ''
-  },
-  { immediate: true },
-)
+/** 반사와 코팅 계수의 공통 백분율 표시 */
+const formatPercent = (ratio: number) => Math.round(ratio * 100) + '%'
+
+/** 선택한 재질 키가 공통 기본값 목록에 존재하는지 검증 */
+const isFloorMaterial = (value: string): value is FloorMaterial =>
+  Object.hasOwn(floorMaterials, value)
 
 /** 재질을 변경하면 해당 재질의 기본 색상과 반복 치수로 시작 */
 const setMaterial = (event: Event) => {
-  const material = (event.target as HTMLSelectElement).value as FloorMaterial
+  if (!(event.target instanceof HTMLSelectElement) || !isFloorMaterial(event.target.value)) return
+  const material = event.target.value
   const { color, repeatMm } = floorMaterials[material]
-  Object.assign(form, { material, color: texture.value ? form.color : color, repeatMm: texture.value ? form.repeatMm : repeatMm })
+  Object.assign(form, {
+    material,
+    color: texture.value ? form.color : color,
+    repeatMm: texture.value ? form.repeatMm : repeatMm,
+  })
   Object.assign(finish, resolveFloorFinish({ material }))
 }
 
@@ -86,7 +111,9 @@ const apply = () => {
 
 /** 등록된 프로젝트 이미지를 다른 바닥에 재사용하거나 기본 패턴으로 복원 */
 const selectImage = (event: Event) => {
-  const selected = registeredImages.value.find((item) => item.texture.hash === (event.target as HTMLSelectElement).value)
+  const selected = registeredImages.value.find(
+    (item) => item.texture.hash === (event.target as HTMLSelectElement).value,
+  )
   texture.value = selected?.texture
   textureName.value = selected?.name ?? ''
   if (selected) form.color = '#ffffff'
@@ -114,29 +141,50 @@ const importFile = async (event: Event) => {
     form.color = '#ffffff'
     apply()
   } catch (cause) {
-    importError.value = cause instanceof Error ? cause.message : String(cause)
+    importError.value = userMessage(
+      cause,
+      '바닥 영역을 불러올 수 없습니다. 파일 형식을 확인해 주세요.',
+    )
   } finally {
     importing.value = false
   }
 }
 
-/** 바닥 이미지 미리보기의 이전 요청 취소와 임시 주소 해제 */
-watch(texture, async (reference, _, cleanup) => {
-  previewUrl.value = ''
-  if (!reference) return
-  let cancelled = false
-  let url = ''
-  cleanup(() => {
-    cancelled = true
-    if (url) URL.revokeObjectURL(url)
-  })
-  try {
-    const bytes = await readSceneResource(reference)
-    if (!cancelled) previewUrl.value = url = URL.createObjectURL(new Blob([bytes]))
-  } catch {
-    if (!cancelled) importError.value = '등록된 바닥 이미지를 읽을 수 없습니다.'
-  }
-}, { immediate: true })
+watch(
+  () => props.selected,
+  (area) => {
+    if (!area) return
+    const { name, material, color, repeatMm, rotation } = area
+    Object.assign(form, { name, material, color, repeatMm, rotation })
+    Object.assign(finish, resolveFloorFinish(area))
+    texture.value = area.texture
+    textureName.value = area.textureName ?? ''
+    importError.value = ''
+  },
+  { immediate: true },
+)
+
+// 바닥 이미지 미리보기의 이전 요청 취소와 임시 주소 해제
+watch(
+  texture,
+  async (reference, _, cleanup) => {
+    previewUrl.value = ''
+    if (!reference) return
+    let cancelled = false
+    let url = ''
+    cleanup(() => {
+      cancelled = true
+      if (url) URL.revokeObjectURL(url)
+    })
+    try {
+      const bytes = await readSceneResource(reference)
+      if (!cancelled) previewUrl.value = url = URL.createObjectURL(new Blob([bytes]))
+    } catch {
+      if (!cancelled) importError.value = '등록된 바닥 이미지를 읽을 수 없습니다.'
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -178,9 +226,23 @@ watch(texture, async (reference, _, cleanup) => {
       @submit.prevent="apply"
     >
       <!-- 사용자 바닥 파일 등록과 프로젝트 이미지 재사용 구성 -->
-      <input ref="fileInput" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.gif,.avif,.glb" hidden
-        data-testid="floor-file" :disabled="locked" @change="importFile" />
-      <v-btn type="button" text="바닥 파일 등록" data-testid="floor-file-register" :disabled="locked" :loading="importing" @click="fileInput?.click()" />
+      <input
+        ref="fileInput"
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp,.bmp,.gif,.avif,.glb"
+        hidden
+        data-testid="floor-file"
+        :disabled="locked"
+        @change="importFile"
+      />
+      <v-btn
+        type="button"
+        text="바닥 파일 등록"
+        data-testid="floor-file-register"
+        :disabled="locked"
+        :loading="importing"
+        @click="fileInput?.click()"
+      />
       <small>이미지: PNG · JPG · WEBP · BMP · GIF · AVIF, 최대 12MB</small>
       <small>이미지는 최대 4096px의 정적 WebP로 저장, GLB는 별도 바닥 모델로 배치</small>
       <label
@@ -204,9 +266,26 @@ watch(texture, async (reference, _, cleanup) => {
           </option>
         </select>
       </label>
-      <img v-if="previewUrl" :src="previewUrl" alt="등록한 바닥 이미지 미리보기" class="floor-texture-preview" />
-      <small v-if="textureName" class="text-truncate" :title="textureName" data-testid="floor-texture-name">{{ textureName }}</small>
-      <p v-if="importError" role="alert">{{ importError }}</p>
+      <img
+        v-if="previewUrl"
+        :src="previewUrl"
+        alt="등록한 바닥 이미지 미리보기"
+        class="floor-texture-preview"
+      />
+      <small
+        v-if="textureName"
+        class="text-truncate"
+        :title="textureName"
+        data-testid="floor-texture-name"
+      >
+        {{ textureName }}
+      </small>
+      <p
+        v-if="importError"
+        role="alert"
+      >
+        {{ importError }}
+      </p>
       <label class="app-form-field">
         <span class="app-form-field-label">영역 이름</span>
         <v-text-field
@@ -271,10 +350,14 @@ watch(texture, async (reference, _, cleanup) => {
         </label>
       </div>
       <!-- 영역별 광택과 관제 객체 반사를 조절하는 저장 설정 구성 -->
-      <fieldset class="floor-finish-fields" :disabled="locked" data-testid="floor-finish">
+      <fieldset
+        class="floor-finish-fields"
+        :disabled="locked"
+        data-testid="floor-finish"
+      >
         <legend>광택과 반사</legend>
         <label class="app-form-field">
-          <span class="app-form-field-label">광택 {{ Math.round((1 - finish.roughness) * 100) }} %</span>
+          <span class="app-form-field-label">광택 {{ formatPercent(1 - finish.roughness) }}</span>
           <input
             type="range"
             :value="Math.round((1 - finish.roughness) * 100)"
@@ -288,7 +371,7 @@ watch(texture, async (reference, _, cleanup) => {
         </label>
         <label class="app-form-field">
           <span class="app-form-field-label">
-            객체 반사 강도 {{ Math.round(finish.reflectionStrength * 100) }} %
+            객체 반사 강도 {{ formatPercent(finish.reflectionStrength) }}
           </span>
           <input
             v-model.number="finish.reflectionStrength"
@@ -302,7 +385,7 @@ watch(texture, async (reference, _, cleanup) => {
         </label>
         <label class="app-form-field">
           <span class="app-form-field-label">
-            객체 반사 흐림 {{ Math.round(finish.reflectionBlur * 100) }} %
+            객체 반사 흐림 {{ formatPercent(finish.reflectionBlur) }}
           </span>
           <input
             v-model.number="finish.reflectionBlur"
@@ -314,7 +397,9 @@ watch(texture, async (reference, _, cleanup) => {
             data-testid="floor-reflection-blur"
           />
         </label>
-        <small>적용 후 편집 화면에서 확인 · 3D 설계를 저장하고 TS_UI에서 다시 불러오면 동일 설정 반영</small>
+        <small>
+          적용 후 편집 화면에서 확인 · 3D 설계를 저장하고 TS_UI에서 다시 불러오면 동일 설정 반영
+        </small>
         <details>
           <summary>고급 코팅 설정</summary>
           <label
@@ -323,7 +408,7 @@ watch(texture, async (reference, _, cleanup) => {
             class="app-form-field"
           >
             <span class="app-form-field-label">
-              {{ field.label }} {{ Math.round(finish[field.key] * 100) }} %
+              {{ field.label }} {{ formatPercent(finish[field.key]) }}
             </span>
             <input
               v-model.number="finish[field.key]"
@@ -336,8 +421,12 @@ watch(texture, async (reference, _, cleanup) => {
             />
           </label>
         </details>
-        <v-btn type="button" text="재질 기본 광택 복원" data-testid="floor-finish-reset"
-          @click="Object.assign(finish, resolveFloorFinish({ material: form.material }))" />
+        <v-btn
+          type="button"
+          text="재질 기본 광택 복원"
+          data-testid="floor-finish-reset"
+          @click="Object.assign(finish, resolveFloorFinish({ material: form.material }))"
+        />
       </fieldset>
       <v-btn
         type="submit"
@@ -378,11 +467,35 @@ watch(texture, async (reference, _, cleanup) => {
 
 <style scoped lang="scss">
 /** 광택 슬라이더의 공통 시작선과 전체 조절 구간 구성 */
-.floor-finish-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--control-radius); }
-.floor-finish-fields label { display: flex; flex-direction: column; gap: 4px; }
-.floor-finish-fields input[type='range'] { width: 100%; height: 22px; padding: 0; margin: 0; accent-color: var(--accent); box-shadow: none; }
-.floor-finish-fields small { white-space: normal; word-break: keep-all; }
-.floor-finish-fields details > label { margin-top: 10px; }
+.floor-finish-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+}
+.floor-finish-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.floor-finish-fields input[type='range'] {
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  box-shadow: none;
+}
+.floor-finish-fields small {
+  white-space: normal;
+  word-break: keep-all;
+}
+.floor-finish-fields details > label {
+  margin-top: 10px;
+}
 
 /** 등록한 바닥 이미지의 패널 크기 내 미리보기 적용 */
 .floor-texture-preview {

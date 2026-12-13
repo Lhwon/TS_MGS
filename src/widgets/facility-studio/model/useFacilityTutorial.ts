@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
 import type { FacilityMenu } from '@/features/facility-editor/model/facilityMenu.ts'
 import {
@@ -103,14 +104,14 @@ export const useFacilityTutorial = ({
   structures,
   reportDirty,
 }: TutorialContext) => {
-  /** 연습 상태와 시나리오 선택 화면의 표시 관리 */
+  // 연습 상태와 시나리오 선택 화면의 표시 관리
   const tutorialChooser = ref(false)
 
   const tutorial = shallowRef<TutorialScenario>()
 
   const tutorialRestoring = ref(false)
 
-  /** 원본 이차원 문서와 분리한 연습용 삼차원 바닥 지도 구성 */
+  // 원본 이차원 문서와 분리한 연습용 삼차원 바닥 지도 구성
   const tutorialMap = computed(() =>
     tutorial.value
       ? {
@@ -145,7 +146,7 @@ export const useFacilityTutorial = ({
 
   const tutorialStarting = ref(false)
 
-  /** 연습 중에만 기존 선택 및 설계 상태를 관찰하는 완료 조건 구성 */
+  // 연습 중에만 기존 선택 및 설계 상태를 관찰하는 완료 조건 구성
   const tutorialState = computed<TutorialState>(() => {
     const instance = tutorialInstance.value
     const initialX = tutorialPlacement.value?.position.x ?? 0
@@ -311,11 +312,11 @@ export const useFacilityTutorial = ({
       tutorialStarting.value = false
     } catch (cause) {
       await finishTutorial()
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = userMessage(cause, '연습 화면을 열 수 없습니다. 다시 시도해 주세요.')
     }
   }
 
-  /** 배치 직후 좌표를 한 번 기록하여 이동과 실행 취소 결과 대조 */
+  // 배치 직후 좌표를 한 번 기록하여 이동과 실행 취소 결과 대조
   watch(
     tutorialInstance,
     (instance) => {

@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-facility-selection.mjs
-  ● 설명: 실제 캔버스의 복수 선택과 포트에 연결한 배치의 평면 이동 검증
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: check-facility-selection.mjs
+ * 설명: 실제 캔버스의 복수 선택과 포트에 연결한 배치의 평면 이동 검증
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -49,12 +49,15 @@ try {
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const map = useEditor()
-    map.document = {
-      ...map.document,
-      nodes: [{ id: 1, x: 3000, y: 0, name: 'N1' }],
-      edges: [],
-      ports: [{ id: 'P1', nodeId: 1, name: 'P1', x: 3000, y: 0, width: 300, height: 200 }],
-    }
+    map.load(
+      JSON.stringify({
+        ...map.document,
+        nodes: [{ id: 1, x: 3000, y: 0, name: 'N1' }],
+        edges: [],
+        ports: [{ id: 'P1', nodeId: 1, name: 'P1', x: 3000, y: 0, width: 300, height: 200 }],
+      }),
+      'selection.tsmgs.json',
+    )
   })
   await page.getByTestId('mode-facility').click()
   await page.evaluate(async () => {
@@ -93,14 +96,21 @@ try {
     )
   })
   await page.getByRole('button', { name: '위에서 보기' }).click()
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  )
+  /** 자동 속성 패널 전환 후 카메라와 렌더러 크기 동기화 대기 */
+  const waitForViewport = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        }),
+    )
+  await waitForViewport()
   await page.waitForFunction(() => typeof window.__facilityPoint === 'function')
+  /** 테스트 대상의 좌표 반환 */
   const point = (...v) => page.evaluate((coords) => window.__facilityPoint(...coords), v)
   const left = await point(-3000, 0, 925)
   const right = await point(3000, 0, 800)
-  const upper = await point(0, 2800, 800)
+  /** 검증에 필요한 현재 데이터 조회 */
   const read = () =>
     page.evaluate(async () => {
       const { useFacilityEditor } = await import('/src/features/facility-editor/index.ts')
@@ -119,6 +129,8 @@ try {
     (await read()).selectedIds,
     baseline.slice(0, 2).map(({ id }) => id),
   )
+  await waitForViewport()
+  const upper = await point(0, 2800, 800)
   await page.keyboard.down('Shift')
   await page.mouse.click(upper.x, upper.y)
   assert.equal((await read()).selectedIds.length, 3)
@@ -142,29 +154,35 @@ try {
   await page.getByTestId('scene-undo').click()
   assert.deepEqual((await read()).instances, baseline)
   await page.getByTestId('tool-select').click()
-  await page.mouse.click(left.x, left.y)
+  await waitForViewport()
+  const currentLeft = await point(-3000, 0, 925)
+  await page.mouse.click(currentLeft.x, currentLeft.y)
   await page.keyboard.down('Shift')
-  await page.mouse.click(right.x, right.y)
+  await waitForViewport()
+  const currentRight = await point(3000, 0, 800)
+  await page.mouse.click(currentRight.x, currentRight.y)
   await page.keyboard.up('Shift')
   assert.equal((await read()).selectedIds.length, 2)
   await page.keyboard.press('Escape')
   assert.equal((await read()).selectedIds.length, 0)
+  await waitForViewport()
+  const panStart = await point(-3000, 0, 925)
   await page.keyboard.down('Space')
-  await page.mouse.move(left.x - 35, left.y - 25)
+  await page.mouse.move(panStart.x - 35, panStart.y - 25)
   await page.mouse.down()
-  await page.mouse.move(left.x + 65, left.y + 40, { steps: 5 })
+  await page.mouse.move(panStart.x + 65, panStart.y + 40, { steps: 5 })
   await page.locator('.facility-marquee').waitFor({ state: 'hidden' })
   await page.mouse.up()
   await page.keyboard.up('Space')
-  assert.notDeepEqual(await point(-3000, 0, 925), left)
+  assert.notDeepEqual(await point(-3000, 0, 925), panStart)
   assert.equal((await read()).selectedIds.length, 0)
   /** 천장 아래 구조물의 선택과 이동 및 명시적 벽 정면 전환 회귀 검증 */
   await page.evaluate(async () => {
     const { useFacilityEditor } = await import('/src/features/facility-editor/index.ts')
     const { createInteriorModel } = await import('/src/entities/facility/index.ts')
     const studio = useFacilityEditor()
-    const wall = createInteriorModel('wall'),
-      roof = createInteriorModel('ceiling')
+    const wall = createInteriorModel('wall')
+    const roof = createInteriorModel('ceiling')
     const block = { ...studio.document.assets[0], id: 'ceiling-fixture-block' }
     const pillar = {
       ...block,
@@ -233,7 +251,10 @@ try {
   const ceilingToggle = page.getByTestId('building-show-ceiling')
   assert.equal(await ceilingToggle.getAttribute('aria-pressed'), 'false')
   await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      }),
   )
   await page.waitForFunction(() =>
     ['covering-roof', 'roof-fixture', 'fixture-child'].every(
@@ -272,15 +293,17 @@ try {
   })
   /** 크기 조절 중 치수의 연속 갱신과 취소 복원 및 한 번의 확정 검증 */
   await page.mouse.click(wallPoint.x, wallPoint.y)
+  /** 벽 너비 조회 */
   const wallWidth = () =>
     page.getByTestId('instance-size-x').locator('input').inputValue().then(Number)
   const originalWallWidth = await wallWidth()
+  /** 벽 크기 변경 재현 */
   const resizeWall = async () => {
     await page.getByTestId('direct-ne').waitFor({ state: 'visible' })
     const handle = await page.getByTestId('direct-ne').boundingBox()
     assert.ok(handle)
-    const x = handle.x + handle.width / 2,
-      y = handle.y + handle.height / 2
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
     await page.mouse.move(x, y)
     await page.mouse.down()
     await page.mouse.move(x + 35, y, { steps: 5 })

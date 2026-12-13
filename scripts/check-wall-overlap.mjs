@@ -1,8 +1,8 @@
 /**
-  ● 파일명: check-wall-overlap.mjs
-  ● 설명: 실제 WebGL 픽셀을 읽어 두 앱의 반투명 벽 중첩과 유리 재질을 점검
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-19
+ * 파일명: check-wall-overlap.mjs
+ * 설명: 실제 WebGL 픽셀을 읽어 두 앱의 반투명 벽 중첩과 유리 재질을 점검
+ * 작성자: 이희원
+ * 작성일자: 2026-11-19
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -32,6 +32,7 @@ const checkPixels = (THREE, getWallOverlapPass) => {
   target.viewport.set(2, 3, 48, 42)
   const gl = renderer.getContext()
 
+  /** 겹침 검증용 벽 배치 */
   const addWall = (x, z, color, instanced = false) => {
     const material = new THREE.MeshStandardMaterial({
       color: 0,
@@ -68,6 +69,7 @@ const checkPixels = (THREE, getWallOverlapPass) => {
   opaque.visible = false
   scene.add(opaque)
 
+  /** 렌더 결과 픽셀 조회 */
   const pixel = (x = 64, y = 64) => {
     pass.render(scene, camera)
     const sample = new Uint8Array(4)

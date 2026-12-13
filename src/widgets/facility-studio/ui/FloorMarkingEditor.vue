@@ -1,3 +1,9 @@
+<!--
+  파일명: FloorMarkingEditor.vue
+  설명: 바닥 표식 속성 편집
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { floorMarkingLabels, type FloorMarking, type FloorMarkingStyle } from '@bem/map3d'
@@ -21,18 +27,6 @@ const emit = defineEmits<{
 
 const selected = computed(() => props.markings.find(({ id }) => id === selectedId.value))
 const editStyle = ref<FloorMarkingStyle>()
-watch(
-  selected,
-  (marking) => {
-    if (!marking) {
-      editStyle.value = undefined
-      return
-    }
-    const { shape, color, widthMm, filled } = marking
-    editStyle.value = { shape, color, widthMm, filled }
-  },
-  { immediate: true },
-)
 const style = computed(() => (props.drawing ? settings.value : editStyle.value))
 
 const guide = computed(() => {
@@ -48,6 +42,19 @@ const guide = computed(() => {
       return '선이 지나갈 점을 클릭하세요. 두 점 이상 찍은 뒤 Enter로 적용하세요.'
   }
 })
+
+watch(
+  selected,
+  (marking) => {
+    if (!marking) {
+      editStyle.value = undefined
+      return
+    }
+    const { shape, color, widthMm, filled } = marking
+    editStyle.value = { shape, color, widthMm, filled }
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

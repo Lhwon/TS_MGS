@@ -4,16 +4,13 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { userMessage } from '@/shared/lib/feedback.ts'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { registerFacilityCommands } from '@/widgets/facility-studio/model/registerFacilityCommands.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
-import type { FacilityMenu } from '@/features/facility-editor/model/facilityMenu.ts'
-import { mapGeometryKey, facilityLight, type FloorPoint, type Point3 } from '@bem/map3d'
-import {
-  defaultTransformSnap,
-  type TransformSnapStep,
-} from '@/widgets/facility-studio/lib/transformSnap.ts'
+import { useFacilityTools } from './useFacilityTools.ts'
+import { mapGeometryKey, facilityLight, type FloorPoint } from '@bem/map3d'
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
 import type { MapLayout } from '@/entities/map/model/map.ts'
 import { useFacilityPanels } from '@/widgets/facility-studio/model/useFacilityPanels.ts'
@@ -24,7 +21,7 @@ import {
   createSceneGroups,
   type SceneExplorerEntry,
 } from '@/widgets/facility-studio/model/sceneExplorer.ts'
-import type { FacilityTool, FacilityScene } from './facilityWorkspaceTypes.ts'
+
 import { useFacilitySelection } from './useFacilitySelection.ts'
 import { useFacilityFloorTools } from './useFacilityFloorTools.ts'
 import { useFacilityCatalog } from './useFacilityCatalog.ts'
@@ -42,21 +39,34 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
   const setLayer = events.layer
   const studio = useFacilityEditor()
   const map = useEditor()
+  /** 실습 세션 여부 확인 */
   const isPractice = () => !!tutorial.value
 
-  const host = ref<HTMLElement>()
-  const scene = shallowRef<FacilityScene>()
-  /** 캔버스 호스트를 연결하고 해제 시 참조 정리 */
-  const bindHost = (element: unknown) => {
-    host.value = element instanceof HTMLElement ? element : undefined
-  }
-
-  /** 편집 모드와 독립적으로 리본에 표시할 작업 메뉴 정의 */
-  const menu = ref<FacilityMenu>('Facility')
-  const setMenu = (value: FacilityMenu) => {
-    menu.value = value
-  }
-
+  const {
+    host,
+    scene,
+    bindHost,
+    menu,
+    setMenu,
+    workspace,
+    showBuildingInEquipment,
+    equipmentGuides,
+    buildingView,
+    showCeilingInStructure,
+    ceilingGuides,
+    layoutOpen,
+    floorPlanVisible,
+    showFloorPlan,
+    showGrid,
+    snapStep,
+    tool,
+    sceneTool,
+    sitePreview,
+    measurement,
+    toggleSitePreview,
+    fitTop,
+    addMeasurePoint,
+  } = useFacilityTools(map, layers)
   const {
     sizeLimits,
     panelPreferences,
@@ -67,34 +77,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     resizePanelByKey,
   } = useFacilityPanels(() => !!tutorial.value)
 
-  const workspace = ref<'equipment' | 'building'>('equipment')
-  const showBuildingInEquipment = ref(false)
-  const equipmentGuides = computed(
-    () => workspace.value === 'equipment' && !showBuildingInEquipment.value,
-  )
-  const buildingView = ref<'structure' | 'wall' | 'ceiling'>('structure')
-  /** 구조 배치 중 천장과 부착 모델의 가림을 해제하는 화면 표시 상태 관리 */
-  const showCeilingInStructure = ref(false)
-  const ceilingGuides = computed(
-    () =>
-      workspace.value === 'building' &&
-      buildingView.value === 'structure' &&
-      !showCeilingInStructure.value,
-  )
-  const layoutOpen = ref(false)
-  const floorPlanVisible = ref<boolean>()
-  const showFloorPlan = computed(() => floorPlanVisible.value ?? !!map.document.layout?.visible)
-  const showGrid = computed(() => layers()?.grid ?? DEFAULT_LAYERS.grid)
-  const snapStep = ref<TransformSnapStep>(defaultTransformSnap)
-  const tool = ref<FacilityTool>('select')
-  const sceneTool = computed(() => {
-    if (tool.value === 'floor' || tool.value === 'ceiling') return 'place'
-    if (tool.value === 'door' || tool.value === 'window') return 'attach'
-    return tool.value
-  })
-
-  const sitePreview = ref(false)
-  const measurement = shallowRef<Point3[]>([])
   const hasSceneContent = computed(
     () =>
       studio.document.assets.length > 0 ||
@@ -108,15 +90,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     name: map.sourceName,
     geometryKey: mapGeometryKey(map.document.nodes),
   }))
-  /** 지도 편집 위치를 보존한 채 현장 눈높이 미리보기로 전환 */
-  const toggleSitePreview = () => {
-    if (!scene.value) return
-    if (tool.value === 'wall' || tool.value === 'ceiling' || tool.value === 'paint')
-      tool.value = 'select'
-    layoutOpen.value = false
-    sitePreview.value = !sitePreview.value
-    scene.value.setSitePreview(sitePreview.value)
-  }
 
   /**
    * 편집 명령의 예외를 화면 상태로 변환하고 정상 처리 시 이전 오류를 해제하는 작업 실행
@@ -130,7 +103,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       error.value = ''
       return true
     } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = userMessage(e, '설비 편집을 완료할 수 없습니다. 선택 항목을 확인해 주세요.')
       return false
     }
   }
@@ -141,11 +114,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       floorPlanVisible.value = true
       void nextTick(() => scene.value?.fit(true))
     }
-  }
-
-  /** 다음 레이아웃 갱신 후 구조 도구에 평면 카메라 적용 */
-  const fitTop = () => {
-    void nextTick(() => scene.value?.fit(true))
   }
 
   const {
@@ -217,6 +185,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     canAttachSelection,
   } = selection
   const {
+    appendStructurePoint,
     wallHostId,
     ceilingHostId,
     ceilingStart,
@@ -358,11 +327,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     })
   }
 
-  /** 처음 두 점으로 치수를 읽고 다음 클릭에서 새 측정 시작 */
-  const addMeasurePoint = (point: Point3) => {
-    measurement.value = measurement.value.length === 1 ? [...measurement.value, point] : [point]
-  }
-
   /** 활성 도구에 따라 바닥 클릭을 경계 입력이나 벽 및 모델 배치로 전달 */
   const handleFloorClick = (worldX: number, worldY: number) => {
     attempt(() => {
@@ -375,22 +339,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         appendFloorPoint(point)
         return
       }
-      if (tool.value === 'ceiling') {
-        if (ceilingStart.value) placeCeilingBetweenPoints(ceilingStart.value, point)
-        else ceilingStart.value = point
-        return
-      }
-      if (tool.value === 'wall') {
-        const start = wallStart.value
-        if (!start) {
-          wallStart.value = point
-          return
-        }
-        placeWallBetweenPoints(start, point)
-        wallStart.value = undefined
-        studio.message = '벽을 생성했습니다.'
-        return
-      }
+      if (tool.value === 'ceiling' || tool.value === 'wall') return appendStructurePoint(point)
       studio.place(worldX, worldY)
       tool.value = 'select'
     })
@@ -404,7 +353,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     linkedOpening: () => !!linkedWallOpening.value,
     wallTargets: () => wallTargets.value,
     reportError: (message) => {
-      error.value = message
+      error.value = userMessage(message)
     },
   })
   const { pose, syncPose, applyPose, selectedLight } = poseEditor
@@ -492,6 +441,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
 
   const buildingLocked = computed(() => studio.busy)
 
+  /** 편집 작업 전환 처리 */
   const switchWorkspace = (value: typeof workspace.value) => {
     if (workspace.value === value) return
     if (sitePreview.value) toggleSitePreview()
@@ -500,6 +450,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     if (value === 'equipment') void nextTick(() => scene.value?.fit())
   }
 
+  /** 건물 편집 시점 전환 */
   const switchBuildingView = (view: typeof buildingView.value) => {
     buildingView.value = view
     catalogOpen.value = false
@@ -543,6 +494,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     }
   }
 
+  /** 배치 객체 선택 처리 */
   const pickExistingObject = (id: string) => {
     if (id) selectInstances([id], 'replace')
   }
@@ -566,6 +518,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     })
   }
 
+  /** 부착 모델 놓기 처리 */
   const dropMountedAsset = (event: DragEvent, point: FloorPoint) => {
     const asset = takeDraggedAsset(event)
     if (!asset || buildingLocked.value) return
@@ -573,7 +526,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     placeMountedAsset(asset, point, event.altKey)
   }
 
-  /** 현재 메뉴나 진행 중인 도구의 설정에 따른 작업 패널 표시 */
+  // 현재 메뉴나 진행 중인 도구의 설정에 따른 작업 패널 표시
   const hasContext = computed(
     () =>
       sitePreview.value ||
@@ -699,6 +652,12 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     scene,
   })
 
+  /** 장면 미리보기와 실제 문서 변경을 구분하고 편집 잠금 및 무변경 시 원본 복원 */
+  const commitTransform = (action: () => void) => {
+    if (studio.busy) return false
+    const before = studio.document
+    return attempt(action) && studio.document !== before
+  }
   const { resetViewport } = useFacilityViewport(
     {
       host,
@@ -726,7 +685,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       mountKind,
       callbacks: {
         error: (message) => {
-          error.value = message
+          error.value = userMessage(message)
         },
         select: selectInstances,
         preview: syncPose,
@@ -736,19 +695,20 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         attachOpening,
         mountWall: mountWallAtPointer,
         measurePoint: addMeasurePoint,
-        moveSelection: (x, y) => attempt(() => studio.moveSelectionXY(x, y, map.document.ports)),
+        moveSelection: (x, y) =>
+          commitTransform(() => studio.moveSelectionXY(x, y, map.document.ports)),
         resizeSelection: (anchor, factor) =>
-          attempt(() => studio.resizeSelection(anchor, factor, map.document.ports)),
+          commitTransform(() => studio.resizeSelection(anchor, factor, map.document.ports)),
         doorSwingAssets: (ids) => {
           doorSwingAssets.value = new Set(ids)
         },
         move: (id, position, rotation, scale) =>
-          attempt(() =>
+          commitTransform(() =>
             studio.applyPlacementPose(id, { position, rotation, scale }, map.document.ports),
           ),
       },
       reportError: (message) => {
-        error.value = message
+        error.value = userMessage(message)
       },
     },
     scene,
@@ -780,13 +740,9 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     { flush: 'post' },
   )
 
-  watch(tool, (value, previous) => {
-    if (previous === 'mount' && value !== 'mount') mountAsset.value = undefined
-    if (value !== 'wall') wallStart.value = undefined
-    if (value !== 'ceiling') ceilingStart.value = undefined
+  watch(tool, (value) => {
     if (value !== 'floor') floorDraft.value = undefined
     if (value !== 'paint') paint.reset()
-    if (value !== 'measure') measurement.value = []
   })
 
   watch([tool, mountAsset], ([value, asset]) => {
@@ -807,6 +763,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     mountKind,
     snapStep,
     catalogAssets,
+    showBuildingInEquipment,
     showCeilingInStructure,
     wallTargets,
     ceilingTargets,
@@ -893,6 +850,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     applyModel,
     ribbon,
     cancelInteraction,
+    selectInstances,
     toolbar: {
       hasContext,
       contextTitle,

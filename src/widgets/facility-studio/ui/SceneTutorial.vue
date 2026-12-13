@@ -1,3 +1,9 @@
+<!--
+  파일명: SceneTutorial.vue
+  설명: 설비 편집 실습 안내
+  작성자: hwlee
+  작성일자: 2026-11-27
+-->
 <!-- 실제 조작 대상을 강조하고 편집 결과를 확인하는 단계별 연습 안내 구성 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -13,7 +19,7 @@ const card = ref<HTMLElement>()
 const root = ref<HTMLElement>()
 const rect = ref<{ left: number; top: number; width: number; height: number }>()
 const cardStyle = ref<Record<string, string>>({ left: '16px', bottom: '16px' })
-const step = computed(() => props.scenario.steps[index.value]!)
+const step = computed(() => props.scenario.steps[index.value])
 const done = computed(() => step.value.done(props.state))
 const selector = computed(() =>
   typeof step.value.target === 'function' ? step.value.target(props.state) : step.value.target,
@@ -34,17 +40,19 @@ const measure = () => {
     return
   }
   const bounds = target.getBoundingClientRect()
-  const left = Math.max(0, bounds.left - 4),
-    top = Math.max(0, bounds.top - 4)
-  const right = Math.min(innerWidth, bounds.right + 4),
-    bottom = Math.min(innerHeight, bounds.bottom + 4)
+  const left = Math.max(0, bounds.left - 4)
+  const top = Math.max(0, bounds.top - 4)
+  const right = Math.min(innerWidth, bounds.right + 4)
+  const bottom = Math.min(innerHeight, bounds.bottom + 4)
   if (right <= left || bottom <= top) {
     rect.value = undefined
     return
   }
   rect.value = { left, top, width: right - left, height: bottom - top }
-  const width = Math.min(340, innerWidth - 24),
-    height = Math.min(card.value?.offsetHeight ?? 290, innerHeight - 24)
+  // 캔버스 연습 단계에서 안내 카드가 클릭 지점을 가리지 않도록 측면 여유 폭 적용
+  const gutter = Math.max(left, innerWidth - right) - 16
+  const width = Math.min(gutter >= 220 ? gutter : 340, 340, innerWidth - 24)
+  const height = Math.min(card.value?.offsetHeight ?? 290, innerHeight - 24)
   const candidates = [
     { left: 12, top: innerHeight - height - 12 },
     { left: innerWidth - width - 12, top: innerHeight - height - 12 },
@@ -54,11 +62,16 @@ const measure = () => {
     ...position,
     top: Math.max(12, Math.min(position.top, innerHeight - height - 12)),
   }))
+  /** 실습 안내와 대상 영역의 겹침 확인 */
   const overlap = (p: { left: number; top: number }) =>
     Math.max(0, Math.min(right, p.left + width) - Math.max(left, p.left)) *
     Math.max(0, Math.min(bottom, p.top + height) - Math.max(top, p.top))
   candidates.sort((a, b) => overlap(a) - overlap(b))
-  cardStyle.value = { left: `${candidates[0]!.left}px`, top: `${candidates[0]!.top}px` }
+  cardStyle.value = {
+    width: width + 'px',
+    left: `${candidates[0].left}px`,
+    top: `${candidates[0].top}px`,
+  }
 }
 
 /** 크기 및 스크롤 변경을 하나의 화면 갱신으로 병합 */

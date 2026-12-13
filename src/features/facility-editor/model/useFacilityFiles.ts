@@ -1,3 +1,10 @@
+/**
+ * 파일명: useFacilityFiles.ts
+ * 설명: 설비 프로젝트 입출력 및 세션 연결
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
+import { confirmAction, notify, userMessage, withProgress } from '@/shared/lib/feedback.ts'
 import type { Ref } from 'vue'
 import {
   normalizeCargoDocument,
@@ -10,6 +17,7 @@ import {
 } from '@bem/map3d'
 import {
   chooseBrowserSceneTarget,
+  sceneFileVersion,
   openBrowserSceneFolder,
   saveBrowserSceneProject,
 } from '@/features/facility-editor/api/browserSceneProject.ts'
@@ -56,9 +64,18 @@ export const useFacilityFiles = ({
    * @returns 파일 로딩 완료 또는 사용자 취소와 오류 결과
    */
   const open = async (folder = false): Promise<SceneFileResult> => {
+    const source = document.value
     if (
       busy.value ||
-      (dirty.value && !window.confirm('저장하지 않은 3D 설계를 버리고 여시겠습니까?'))
+      (dirty.value &&
+        !(await confirmAction({
+          title: '3D 설계 열기',
+          message: '다른 설계를 열면 저장하지 않은 3D 변경사항이 사라집니다.',
+          action: '저장하지 않고 열기',
+          danger: true,
+        }))) ||
+      source !== document.value ||
+      busy.value
     )
       return { status: 'cancelled' }
     busy.value = true
@@ -69,7 +86,7 @@ export const useFacilityFiles = ({
         : window.desktop
           ? await window.desktop.openScene()
           : await pickMapFile()
-      if (file) {
+      if (file && document.value === source) {
         const parsed = parseFacilitySceneFile(file)
         if (project) registerBrowserSceneResources(parsed, project.reader)
         else if (!window.desktop && parsed.version === 2) {
@@ -86,11 +103,45 @@ export const useFacilityFiles = ({
       }
       return { status: 'cancelled' }
     } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
+      message.value = userMessage(
+        error,
+        '설계 파일을 처리할 수 없습니다. 파일 형식과 접근 권한을 확인해 주세요.',
+      )
+      notify(message.value, true)
       return { status: 'error', message: message.value }
     } finally {
       busy.value = false
     }
+  }
+
+  /** 경로 선택 후 실제 파일이 있는 경우에만 교체 승인 및 저장 대상 재검증 */
+  const prepareWrite = async (token: string | undefined, deployment: boolean) => {
+    const source = document.value
+    const desktop = window.desktop
+    const approval = await desktop?.prepareSceneWrite?.(token, deployment)
+    if (approval === null) return
+    const target = desktop ? undefined : await chooseBrowserSceneTarget()
+    if (target === null) return
+    const version = target ? await sceneFileVersion(target, deployment) : undefined
+    if (approval?.exists || version !== undefined) {
+      if (
+        !(await confirmAction({
+          title: '파일 덮어쓰기',
+          message: deployment
+            ? '기존 3D 운영 파일을 덮어쓰시겠습니까?'
+            : '기존 3D 설계 파일을 덮어쓰시겠습니까?',
+          detail: '선택한 프로젝트의 파일이 현재 편집 내용으로 교체됩니다.',
+          action: '덮어쓰기',
+          danger: true,
+        }))
+      )
+        return
+      if (target && version !== (await sceneFileVersion(target, deployment)))
+        throw Error('대상 파일이 변경되었습니다. 파일을 확인한 후 다시 저장해 주세요.')
+    }
+    if (document.value !== source)
+      throw Error('편집 내용이 변경되었습니다. 확인 후 다시 저장해 주세요.')
+    return { target, approval: approval?.id }
   }
 
   /**
@@ -102,33 +153,46 @@ export const useFacilityFiles = ({
     busy.value = true
     const snapshot = document.value
     try {
-      const target = window.desktop ? undefined : await chooseBrowserSceneTarget()
-      if (target === null) return { status: 'cancelled' }
+      const prepared = await prepareWrite(projectToken, false)
+      if (!prepared) return { status: 'cancelled' }
+      const { target, approval } = prepared
       const checked = validateFileSnapshot(snapshot)
       if (window.desktop) {
-        const result = await window.desktop.saveScene(
-          JSON.stringify(checked, null, 2),
-          filename.value,
-          projectToken,
+        const desktop = window.desktop
+        const result = await withProgress('3D 설계를 저장하고 있습니다.', () =>
+          desktop.saveScene(
+            JSON.stringify(checked, null, 2),
+            filename.value,
+            projectToken,
+            approval,
+          ),
         )
+        if (result && document.value !== snapshot) {
+          message.value = '저장 중 설계가 변경되었습니다. 현재 설계를 다시 저장해 주세요.'
+          notify(message.value, true)
+          return { status: 'error', message: message.value }
+        }
         if (result) {
           const persisted = typeof result === 'string' ? checked : parseFacilitySceneFile(result)
           const name = typeof result === 'string' ? result : result.name
           saved.value = persisted
           if (document.value === snapshot) document.value = persisted
           filename.value = name
-          message.value = '현재 프로젝트에 저장했습니다. ' + name
+          message.value = name + ' 설계를 저장했습니다.'
+          notify(message.value)
           return { status: 'completed', message: message.value }
         }
       } else if (target) {
         const project = await saveBrowserSceneProject(target, checked)
         if (project) {
+          if (document.value !== snapshot) return { status: 'cancelled' }
           const persisted = parseFacilitySceneFile(project.file)
           registerBrowserSceneResources(persisted, project.reader)
           saved.value = persisted
           if (document.value === snapshot) document.value = persisted
           filename.value = project.file.name
-          message.value = '현재 프로젝트에 저장했습니다. 3D/' + project.file.name
+          message.value = project.file.name + ' 설계를 저장했습니다.'
+          notify(message.value)
           return { status: 'completed', message: message.value }
         }
         message.value = '3D-project.zip을 다운로드합니다. 프로젝트 MAP 폴더에서 압축을 푸세요.'
@@ -136,7 +200,11 @@ export const useFacilityFiles = ({
       }
       return { status: 'cancelled' }
     } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
+      message.value = userMessage(
+        error,
+        '설계 파일을 처리할 수 없습니다. 파일 형식과 접근 권한을 확인해 주세요.',
+      )
+      notify(message.value, true)
       return { status: 'error', message: message.value }
     } finally {
       busy.value = false
@@ -157,8 +225,9 @@ export const useFacilityFiles = ({
     if (busy.value) return { status: 'cancelled' }
     busy.value = true
     try {
-      const target = window.desktop ? undefined : await chooseBrowserSceneTarget()
-      if (target === null) return { status: 'cancelled' }
+      const prepared = await prepareWrite(projectToken, true)
+      if (!prepared) return { status: 'cancelled' }
+      const { target, approval } = prepared
       const snapshot = structuredClone(document.value)
       snapshot.instances = snapshot.instances.map((instance) => {
         // 기존 포트 메타데이터를 현재 절대 위치와 포트 좌표의 차이로 변환하는 실제 포트 연결
@@ -177,15 +246,17 @@ export const useFacilityFiles = ({
         const folder = await window.desktop.exportScene(
           JSON.stringify(validateFileSnapshot(snapshot)),
           projectToken,
+          approval,
         )
         if (folder) {
-          message.value = '삼차원 운영 파일을 추출했습니다. ' + folder
+          message.value = '3D 운영 파일을 내보냈습니다.'
+          notify(message.value)
           return { status: 'completed', message: message.value }
         }
       } else if (target) {
         const project = await saveBrowserSceneProject(target, validateFileSnapshot(snapshot), true)
         if (project) {
-          message.value = '삼차원 운영 파일을 추출했습니다. 3D/' + project.file.name
+          message.value = '3D 운영 파일을 내보냈습니다. ' + project.file.name
           return { status: 'completed', message: message.value }
         }
         message.value = '3D-export.zip을 다운로드합니다. 프로젝트 MAP 폴더에서 압축을 푸세요.'
@@ -193,7 +264,11 @@ export const useFacilityFiles = ({
       }
       return { status: 'cancelled' }
     } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
+      message.value = userMessage(
+        error,
+        '설계 파일을 처리할 수 없습니다. 파일 형식과 접근 권한을 확인해 주세요.',
+      )
+      notify(message.value, true)
       return { status: 'error', message: message.value }
     } finally {
       busy.value = false
@@ -227,8 +302,13 @@ export const useFacilityFiles = ({
       })
       selectedAssetId.value = library.assets[0]?.id ?? null
       message.value = '설비 모델을 불러왔습니다.'
+      notify(message.value)
     } catch (error) {
-      message.value = error instanceof Error ? error.message : String(error)
+      message.value = userMessage(
+        error,
+        '설계 파일을 처리할 수 없습니다. 파일 형식과 접근 권한을 확인해 주세요.',
+      )
+      notify(message.value, true)
     } finally {
       busy.value = false
     }

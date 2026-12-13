@@ -1,5 +1,8 @@
 /**
- * 편집기의 위쪽 축을 기준으로 설비 모델의 바닥 반사와 영역별 광택 미리보기 처리
+ * 파일명: floorReflection.ts
+ * 설명: 편집기의 위쪽 축을 기준으로 설비 모델의 바닥 반사와 영역별 광택 미리보기 처리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
  */
 import * as THREE from 'three'
 import { getWallOverlapPass } from './wallOverlapPass'
@@ -15,7 +18,11 @@ export const floorReflectionUniforms = {
 }
 
 /** 바닥별 강도와 흐림을 공유 반사 텍스처에 적용하는 재질 확장 구성 */
-export const applyFloorReflection = (material: THREE.MeshStandardMaterial, strength = 0.42, blur = 0.45) => {
+export const applyFloorReflection = (
+  material: THREE.MeshStandardMaterial,
+  strength = 0.42,
+  blur = 0.45,
+) => {
   const compile = material.onBeforeCompile
   const cacheKey = material.customProgramCacheKey
   material.customProgramCacheKey = () => cacheKey.call(material) + ':floor-reflection'
@@ -105,7 +112,12 @@ export class FloorReflection {
       this.floor = scene.getObjectByName('facility-floor-surfaces') ?? null
       this.lookupCountdown = 120
     }
-    if (!this.floor || !this.floor.children.length || this.floor.userData.floorReflectionEnabled === false) return
+    if (
+      !this.floor ||
+      !this.floor.children.length ||
+      this.floor.userData.floorReflectionEnabled === false
+    )
+      return
     let node: THREE.Object3D | null = this.floor
     while (node && node !== scene) {
       if (!node.visible) return
@@ -117,7 +129,8 @@ export class FloorReflection {
 
   /** 현재 카메라 기준의 바닥 반사 갱신 (호출 전후의 렌더러와 장면 상태 보존) */
   update = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => {
-    const floorZ = camera instanceof THREE.PerspectiveCamera ? this.findFloorHeight(scene) : undefined
+    const floorZ =
+      camera instanceof THREE.PerspectiveCamera ? this.findFloorHeight(scene) : undefined
     if (floorZ === undefined || !(camera instanceof THREE.PerspectiveCamera)) {
       floorReflectionUniforms.floorReflectionStrength.value = 0
       return
@@ -125,7 +138,8 @@ export class FloorReflection {
     renderer.getDrawingBufferSize(this.bufferSize)
     const width = Math.max(2, Math.round(this.bufferSize.x / 3))
     const height = Math.max(2, Math.round(this.bufferSize.y / 3))
-    if (this.target.width !== width || this.target.height !== height) this.target.setSize(width, height)
+    if (this.target.width !== width || this.target.height !== height)
+      this.target.setSize(width, height)
 
     // 카메라 위치와 시선과 위쪽 방향을 바닥 높이 기준으로 뒤집은 반사 카메라 구성
     camera.updateMatrixWorld()

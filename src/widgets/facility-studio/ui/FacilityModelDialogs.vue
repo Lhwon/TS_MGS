@@ -1,3 +1,9 @@
+<!--
+  파일명: FacilityModelDialogs.vue
+  설명: 모델 등록과 편집 팝업 구성
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
@@ -59,9 +65,9 @@ const {
       class="glb-import-layout"
       @submit.prevent="registerGlb"
     >
-      <div class="glb-preview-panel">
+      <div class="glb-preview-panel app-panel">
         <div class="d-flex align-center justify-space-between px-3 py-1">
-          <h2 class="text-subtitle-2">3D 미리보기</h2>
+          <strong>3D 미리보기</strong>
           <v-btn
             :icon="[mdiRestore]"
             type="button"
@@ -102,6 +108,7 @@ const {
           </div>
         </div>
         <div
+          v-if="glbDimensionLabel || (glbDraft && !glbPreviewError)"
           class="glb-preview-meta d-flex flex-wrap justify-space-between ga-2 px-3 py-2 text-caption"
         >
           <span
@@ -153,6 +160,7 @@ const {
           v-if="glbFile"
           :prepend-icon="[mdiCubeOutline]"
           :title="glbFile.name"
+          :aria-label="glbFile.name"
           :subtitle="`${(glbFile.size / 1024 ** 2).toFixed(2)} MB`"
           density="compact"
           rounded="lg"
@@ -173,6 +181,7 @@ const {
               <v-row density="compact">
                 <v-col cols="12">
                   <FormField
+                    layout="auto"
                     label="모델 이름"
                     :label-width="100"
                     v-slot="{ id: fieldId }"
@@ -192,6 +201,7 @@ const {
 
                 <v-col cols="12">
                   <FormField
+                    layout="auto"
                     label="카테고리"
                     :label-width="100"
                     v-slot="{ id: fieldId }"
@@ -214,6 +224,7 @@ const {
 
                 <v-col cols="12">
                   <FormField
+                    layout="auto"
                     label="GLB 원본 단위"
                     :label-width="100"
                     v-slot="{ id: fieldId }"
@@ -299,7 +310,7 @@ const {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(245px, 1fr);
   align-items: start;
-  gap: 20px;
+  gap: var(--space-4);
 }
 .glb-import-fields {
   min-width: 0;
@@ -307,7 +318,7 @@ const {
 
 .glb-preview-panel {
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--control-radius);
   overflow: hidden;
 }
 .glb-preview-stage {
@@ -331,7 +342,7 @@ const {
   }
 }
 .glb-preview-meta {
-  min-height: 35px;
+  min-height: var(--field-height);
   color: var(--text-secondary);
 }
 @media (max-width: 660px) {

@@ -1,3 +1,9 @@
+/**
+ * 파일명: floorEditing.ts
+ * 설명: 바닥 영역 편집 규칙
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import {
   floorMaterials,
   type FacilityDocument,
@@ -56,7 +62,7 @@ export const moveFloorArea = (studio: FacilityEditor, id: string, offset: number
   if (index < 0 || next < 0 || next >= floors.length) return
   studio.commit((document) => {
     const areas = document.floors!
-    const current = areas[index]!
+    const current = areas[index]
     areas[index] = areas[next]!
     areas[next] = current
   })

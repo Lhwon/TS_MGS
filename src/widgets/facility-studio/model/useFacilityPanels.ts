@@ -1,9 +1,16 @@
+/**
+ * 파일명: useFacilityPanels.ts
+ * 설명: 설비 패널 크기와 표시 상태 관리
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
+import { workspaceWidths } from '@/shared/theme/workspace.ts'
 import { reactive, ref, watch } from 'vue'
 
 /** 작업 패널과 탐색 목록의 크기 제한 정의 */
 const sizeLimits = {
-  context: { initial: 220, min: 180, max: 360, sign: 1 },
-  inspector: { initial: 300, min: 260, max: 500, sign: -1 },
+  context: { initial: workspaceWidths.left, min: 180, max: 360, sign: 1 },
+  inspector: { initial: workspaceWidths.right, min: 260, max: 500, sign: -1 },
   explorer: { initial: 212, min: 80, max: 640, sign: 1 },
 } as const
 

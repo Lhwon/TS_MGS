@@ -1,3 +1,9 @@
+<!--
+  파일명: FacilityPlacementForm.vue
+  설명: 설비 위치와 크기 입력
+  작성자: hwlee
+  작성일자: 2026-12-02
+-->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
 import {
@@ -60,7 +66,7 @@ const cutawayRoles = [
 <template>
   <form
     v-if="instance"
-    class="facility-form"
+    class="facility-form d-flex flex-column ga-2 mb-5"
     @submit.prevent="applyPose"
   >
     <h2>{{ selectedWall ? '벽 속성' : '객체 속성' }}</h2>
@@ -76,7 +82,12 @@ const cutawayRoles = [
                 ? '인테리어'
                 : '설비'
       }}
-      <span v-if="selectedModel">· {{ selectedModel.name }}</span>
+      <span
+        v-if="selectedModel"
+        :title="selectedModel.name"
+      >
+        · {{ selectedModel.name }}
+      </span>
     </p>
     <v-btn
       v-if="selectedLight && selectedModel"
@@ -256,64 +267,84 @@ const cutawayRoles = [
           @input="previewWallTransparency"
           @change="setWallTransparency"
         />
-        <small>0% 완전 불투명 · 100% 완전 투명</small>
+        <small class="text-caption ma-0">0% 완전 불투명 · 100% 완전 투명</small>
       </label>
-      <label class="app-form-field">
-        <span class="app-form-field-label">연결 Node ID</span>
-        <v-text-field
-          v-model="pose.nodeId"
-          type="number"
-          min="0"
-        />
-      </label>
-      <v-btn
-        type="button"
-        @click="align('node')"
+      <v-expansion-panels
+        :key="instance.id"
+        flat
       >
-        노드 위치로 맞춤
-      </v-btn>
-      <label class="app-form-field">
-        <span class="app-form-field-label">연결 Port ID</span>
-        <v-text-field
-          v-model="pose.portId"
-          list="facility-ports"
-        />
-        <datalist id="facility-ports">
-          <option
-            v-for="p in ports"
-            :key="p.id"
-            :value="p.id"
-          />
-        </datalist>
-      </label>
-      <v-btn
-        type="button"
-        @click="align('port')"
-      >
-        포트 중심으로 연결
-      </v-btn>
-      <label class="app-form-field">
-        <span class="app-form-field-label">포트 캐리어 회전 °</span>
-        <v-text-field
-          v-model="pose.carrierRotation"
-          type="number"
-          step="90"
-          clearable
-          :disabled="!pose.portId"
-          placeholder="자동"
-          data-testid="instance-carrier-rotation"
-          @click:clear="pose.carrierRotation = ''"
-        />
-      </label>
-      <small>빈 값은 설비 방향 사용 · 포트 대기 자세만 적용 · 운반 중에는 포크 방향 유지</small>
-      <small v-if="instance.portOffset">
-        포트 기준 오프셋: {{ instance.portOffset.x }}, {{ instance.portOffset.y }},
-        {{ instance.portOffset.z }} mm
-      </small>
+        <v-expansion-panel>
+          <v-expansion-panel-title
+            class="px-1"
+            data-testid="instance-links"
+          >
+            지도 연결
+          </v-expansion-panel-title>
+          <v-expansion-panel-text eager>
+            <div class="d-flex flex-column ga-2">
+              <label class="app-form-field">
+                <span class="app-form-field-label">연결 Node ID</span>
+                <v-text-field
+                  v-model="pose.nodeId"
+                  type="number"
+                  min="0"
+                />
+              </label>
+              <v-btn
+                type="button"
+                @click="align('node')"
+              >
+                노드 위치로 맞춤
+              </v-btn>
+              <label class="app-form-field">
+                <span class="app-form-field-label">연결 Port ID</span>
+                <v-text-field
+                  v-model="pose.portId"
+                  list="facility-ports"
+                />
+                <datalist id="facility-ports">
+                  <option
+                    v-for="p in ports"
+                    :key="p.id"
+                    :value="p.id"
+                  />
+                </datalist>
+              </label>
+              <v-btn
+                type="button"
+                @click="align('port')"
+              >
+                포트 중심으로 연결
+              </v-btn>
+              <label class="app-form-field">
+                <span class="app-form-field-label">포트 캐리어 회전 °</span>
+                <v-text-field
+                  v-model="pose.carrierRotation"
+                  type="number"
+                  step="90"
+                  clearable
+                  :disabled="!pose.portId"
+                  placeholder="자동"
+                  data-testid="instance-carrier-rotation"
+                  @click:clear="pose.carrierRotation = ''"
+                />
+              </label>
+              <small class="text-caption ma-0">
+                빈 값은 설비 방향 사용 · 포트 대기 자세만 적용 · 운반 중에는 포크 방향 유지
+              </small>
+              <small v-if="instance.portOffset">
+                포트 기준 오프셋: {{ instance.portOffset.x }}, {{ instance.portOffset.y }},
+                {{ instance.portOffset.z }} mm
+              </small>
+            </div>
+          </v-expansion-panel-text>
+        </v-expansion-panel>
+      </v-expansion-panels>
     </template>
     <v-btn
       type="submit"
-      class="facility-primary"
+      color="primary"
+      variant="flat"
       data-testid="instance-apply"
     >
       배치 변경 적용
@@ -335,6 +366,7 @@ const cutawayRoles = [
       </v-btn>
       <v-btn
         type="button"
+        color="error"
         data-testid="instance-remove"
         @click="emit('remove')"
       >
@@ -345,26 +377,10 @@ const cutawayRoles = [
 </template>
 
 <style scoped lang="scss">
-input {
-  font: inherit;
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-}
-h2 {
-  margin: 0 0 6px;
-  font-size: 13px;
-}
-select {
-  padding: 5px 7px;
-}
 .facility-selection-info {
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
-}
-button.v-btn {
-  --button-inner-edge: 0px;
-  border: 1px solid var(--button-edge, var(--border));
-  font-size: 12px;
 }
 /** 투명도 양 끝에서 남는 색상과 입력 여백을 제거하고 조작 중 채움 비율 적용 */
 .wall-transparency-slider {
@@ -421,49 +437,9 @@ button.v-btn {
 .facility-tabs > * {
   flex: 1;
 }
-.facility-form {
-  display: grid;
-  gap: 10px;
-  margin-bottom: 22px;
-}
-.facility-form label {
-  display: grid;
-  gap: 5px;
-  font-size: 11px;
-}
-.facility-form input:not([type='range']):not(:where(.v-field *)) {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--control-radius);
-  padding: 7px;
-  background: var(--surface);
-  color: var(--text);
-}
-.facility-form select {
-  width: 100%;
-  min-width: 0;
-  padding: 7px;
-}
-.facility-form input[type='color'] {
-  height: 34px;
-  padding: 3px;
-}
 .facility-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-.facility-form small {
-  font-size: 11px;
-  line-height: 1.65;
-  color: var(--text-secondary);
-  margin: 0;
-}
-.facility-form p {
-  font-size: 11px;
-  line-height: 1.65;
-  color: var(--text-secondary);
-  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  gap: var(--space-2);
 }
 </style>

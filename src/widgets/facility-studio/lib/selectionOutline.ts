@@ -1,8 +1,8 @@
 /**
-  ● 파일명: selectionOutline.ts
-  ● 설명: 선택한 인스턴스의 실제 렌더링 윤곽을 화면 위에 합성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-24
+ * 파일명: selectionOutline.ts
+ * 설명: 선택한 인스턴스의 실제 렌더링 윤곽을 화면 위에 합성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-24
  */
 import * as THREE from 'three'
 
@@ -76,7 +76,12 @@ export const createSelectionOutline = (renderer: THREE.WebGLRenderer) => {
     }
     if (original.alphaTest <= 0) return opaqueMask
     const { map, alphaMap } = original as THREE.MeshStandardMaterial
-    const material = new THREE.MeshBasicMaterial({ map, alphaMap, alphaTest: original.alphaTest, side: THREE.DoubleSide })
+    const material = new THREE.MeshBasicMaterial({
+      map,
+      alphaMap,
+      alphaTest: original.alphaTest,
+      side: THREE.DoubleSide,
+    })
     material.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <opaque_fragment>',
@@ -95,9 +100,14 @@ export const createSelectionOutline = (renderer: THREE.WebGLRenderer) => {
       for (const material of cutoutMaterials.values()) material.dispose()
       cutoutMaterials.clear()
       proxies = (bindings ?? []).map((binding) => {
-        const readMask = (material: THREE.Material) => cutoutMaterials.get(material) ?? maskMaterial(material)
+        /** 선택 외곽선 마스크 조회 */
+        const readMask = (material: THREE.Material) =>
+          cutoutMaterials.get(material) ?? maskMaterial(material)
         const original = binding.mesh.material
-        const object = new THREE.Mesh(binding.mesh.geometry, Array.isArray(original) ? original.map(readMask) : readMask(original))
+        const object = new THREE.Mesh(
+          binding.mesh.geometry,
+          Array.isArray(original) ? original.map(readMask) : readMask(original),
+        )
         object.matrixAutoUpdate = false
         maskScene.add(object)
         return { binding, object }
@@ -105,7 +115,10 @@ export const createSelectionOutline = (renderer: THREE.WebGLRenderer) => {
     }
     if (!proxies.length) return
 
-    for (const { binding: { mesh, index }, object } of proxies) {
+    for (const {
+      binding: { mesh, index },
+      object,
+    } of proxies) {
       mesh.getMatrixAt(index, instanceMatrix)
       object.matrix.multiplyMatrices(mesh.matrixWorld, instanceMatrix)
       object.matrixWorldNeedsUpdate = true
@@ -114,7 +127,7 @@ export const createSelectionOutline = (renderer: THREE.WebGLRenderer) => {
     renderer.getDrawingBufferSize(dimensions)
     mask.setSize(dimensions.x, dimensions.y)
     const thickness = renderer.getPixelRatio() * 2
-    outlineMaterial.uniforms.offset!.value.set(thickness / dimensions.x, thickness / dimensions.y)
+    outlineMaterial.uniforms.offset.value.set(thickness / dimensions.x, thickness / dimensions.y)
 
     const previousTarget = renderer.getRenderTarget()
     const previousAutoClear = renderer.autoClear

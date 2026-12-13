@@ -53,6 +53,7 @@ const {
 
 <template>
   <div class="facility-canvas-wrap position-relative d-flex flex-column">
+    <slot />
     <div
       v-show="showScene"
       :ref="bindHost"
@@ -285,13 +286,17 @@ const {
   color: var(--text-secondary);
 }
 .facility-hint {
-  bottom: 12px;
+  bottom: 76px;
   left: 12px;
   right: 12px;
   pointer-events: none;
-  font-size: 10px;
+  font-size: var(--studio-caption);
   color: var(--text-secondary);
   background: var(--surface);
   padding: 6px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: auto;
+  border-radius: var(--control-radius);
 }
 </style>

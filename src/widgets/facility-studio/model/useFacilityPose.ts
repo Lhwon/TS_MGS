@@ -1,3 +1,9 @@
+/**
+ * 파일명: useFacilityPose.ts
+ * 설명: 설비 위치 및 자세 입력 동기화
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
 import { computed, reactive, ref, watch, type Ref } from 'vue'
 import {
   defaultFacilityLightAngles,
@@ -55,7 +61,7 @@ export const useFacilityPose = ({
   const wallTransparencyDraft = ref<number>()
   const mountedPositionDraft = ref<Point3>()
 
-  /** 조작 중 백분율을 우선 표시하고 저장된 불투명도를 투명도로 환산 */
+  // 조작 중 백분율을 우선 표시하고 저장된 불투명도를 투명도로 환산
   const wallTransparency = computed(
     () =>
       wallTransparencyDraft.value ??
@@ -66,16 +72,29 @@ export const useFacilityPose = ({
     wallTransparencyDraft.value = undefined
   })
 
-  const pose = reactive({
+  const pose = reactive<{
+    name: string
+    cutawayRole: FacilityCutawayRole | 'auto'
+    attachedTo: string
+    x: number
+    y: number
+    z: number
+    rotation: number
+    light: typeof defaultFacilityLightAngles
+    carrierRotation: string | number
+    size: Point3
+    portId: string
+    nodeId: string
+  }>({
     name: '',
-    cutawayRole: 'auto' as FacilityCutawayRole | 'auto',
+    cutawayRole: 'auto',
     attachedTo: '',
     x: 0,
     y: 0,
     z: 0,
     rotation: 0,
     light: { ...defaultFacilityLightAngles },
-    carrierRotation: '' as string | number,
+    carrierRotation: '',
     size: { x: 0, y: 0, z: 0 },
     portId: '',
     nodeId: '',
@@ -91,6 +110,7 @@ export const useFacilityPose = ({
         selectedModel.value,
       ),
   )
+  /** 가림 처리 역할 변경 */
   const setCutawayRole = (role: string) => {
     if (role === 'auto' || role === 'wall' || role === 'ceiling' || role === 'independent')
       pose.cutawayRole = role
@@ -160,7 +180,8 @@ export const useFacilityPose = ({
 
   /** 정수로 표시한 기존 위치는 관련 없는 속성의 편집에서 원본 좌표 보존 */
   const positionFromDraft = (instance: FacilityInstance) => {
-    const current = mountedPositionDraft.value ?? resolveFacilityInstance(instance, map.document.ports).position
+    const current =
+      mountedPositionDraft.value ?? resolveFacilityInstance(instance, map.document.ports).position
     const position = { x: Number(pose.x), y: Number(pose.y), z: Number(pose.z) }
     for (const { axis } of sizeFields) {
       if (position[axis] === Math.round(current[axis])) position[axis] = current[axis]
@@ -253,7 +274,7 @@ export const useFacilityPose = ({
     applyPose()
   }
 
-  /** 선택 모델이 부착된 벽의 편집 좌표계 조회 */
+  // 선택 모델이 부착된 벽의 편집 좌표계 조회
   const selectedMountFrame = computed(() => {
     const target = wallTargets().find(({ instance }) => instance.id === studio.selected?.attachedTo)
     return (

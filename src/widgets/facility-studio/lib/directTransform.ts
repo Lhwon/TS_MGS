@@ -1,12 +1,15 @@
 /**
-  ● 파일명: directTransform.ts
-  ● 설명: 선택한 삼차원 설비를 화면에서 직접 변형하는 조작 핸들
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-23
+ * 파일명: directTransform.ts
+ * 설명: 선택한 삼차원 설비를 화면에서 직접 변형하는 조작 핸들
+ * 작성자: 이희원
+ * 작성일자: 2026-11-23
  */
 import * as THREE from 'three'
 import type { FacilityInstance, facilityScaleLimits, Point3 } from '@bem/map3d'
-import { projectSelectionHandles, type SelectionProjection } from '@/widgets/facility-studio/lib/selectionHandles.ts'
+import {
+  projectSelectionHandles,
+  type SelectionProjection,
+} from '@/widgets/facility-studio/lib/selectionHandles.ts'
 import { roundPosition, snapToStep } from '@/widgets/facility-studio/lib/transformSnap.ts'
 
 type Handle = 'uniform' | 'x' | 'y' | 'z' | 'rotate'
@@ -27,17 +30,24 @@ const modelAxes = ['x', 'y', 'z'] as const
  * @param limits 원본 모델과 벽 부착물에 맞는 축별 배율 범위
  * @returns 편집 가능한 범위로 보정한 배치 배율
  */
-const resizeScale = (scale: Point3, handle: Exclude<Handle, 'rotate'>, factor: number, limits: ScaleLimits, baseSize: Point3) => {
+const resizeScale = (
+  scale: Point3,
+  handle: Exclude<Handle, 'rotate'>,
+  factor: number,
+  limits: ScaleLimits,
+  baseSize: Point3,
+) => {
   const { minimum, maximum } = limits
   const next = { ...scale }
   const axes = handle === 'uniform' ? modelAxes : [handle]
-  const ratio = handle === 'uniform'
-    ? THREE.MathUtils.clamp(
-        factor,
-        Math.max(...axes.map((axis) => minimum[axis] / scale[axis])),
-        Math.min(...axes.map((axis) => maximum[axis] / scale[axis])),
-      )
-    : factor
+  const ratio =
+    handle === 'uniform'
+      ? THREE.MathUtils.clamp(
+          factor,
+          Math.max(...axes.map((axis) => minimum[axis] / scale[axis])),
+          Math.min(...axes.map((axis) => maximum[axis] / scale[axis])),
+        )
+      : factor
   for (const axis of axes) {
     next[axis] = THREE.MathUtils.clamp(scale[axis] * ratio, minimum[axis], maximum[axis])
     const size = baseSize[axis] * 1000
@@ -57,11 +67,20 @@ const resizeScale = (scale: Point3, handle: Exclude<Handle, 'rotate'>, factor: n
  * @param rotation 변경할 지도 평면의 회전 각도
  * @returns 지도 밀리미터 좌표와 배율 및 회전 각도를 포함한 변형 결과
  */
-const anchoredPose = (instance: FacilityInstance, anchor: THREE.Vector3, scale: Point3, rotation: number): Pose => {
+const anchoredPose = (
+  instance: FacilityInstance,
+  anchor: THREE.Vector3,
+  scale: Point3,
+  rotation: number,
+): Pose => {
   const previousScale = instance.scale ?? identityScale
-  const before = anchor.clone().multiply(previousScale)
+  const before = anchor
+    .clone()
+    .multiply(previousScale)
     .applyAxisAngle(verticalAxis, THREE.MathUtils.degToRad(instance.rotation))
-  const after = anchor.clone().multiply(scale)
+  const after = anchor
+    .clone()
+    .multiply(scale)
     .applyAxisAngle(verticalAxis, THREE.MathUtils.degToRad(rotation))
   const offset = before.sub(after).multiplyScalar(1000)
   const position = {
@@ -71,7 +90,8 @@ const anchoredPose = (instance: FacilityInstance, anchor: THREE.Vector3, scale: 
   }
   return {
     position: modelAxes.every((axis) => scale[axis] === previousScale[axis])
-      ? position : roundPosition(position),
+      ? position
+      : roundPosition(position),
     scale,
     rotation,
   }
@@ -119,10 +139,13 @@ export const createDirectTransform = (
   }
 
   // 단일 배치와 그룹 중 현재 조작을 시작한 대상
-  let gesture: (Gesture & (
-    { instance: FacilityInstance; scale: Point3; limits: ScaleLimits } |
-    { group: GroupTarget }
-  )) | undefined
+  let gesture:
+    | (Gesture &
+        (
+          | { instance: FacilityInstance; scale: Point3; limits: ScaleLimits }
+          | { group: GroupTarget }
+        ))
+    | undefined
 
   /**
    * 선택 영역의 반대 모서리와 바닥 높이를 기준으로 그룹 배율 반영
@@ -132,9 +155,19 @@ export const createDirectTransform = (
    * @param factor 입력에서 계산한 크기 변경 비율
    * @param commit 문서 반영 또는 미리보기 여부
    */
-  const scaleGroup = (group: GroupTarget, anchor: THREE.Vector3, factor: number, commit: boolean) => {
+  const scaleGroup = (
+    group: GroupTarget,
+    anchor: THREE.Vector3,
+    factor: number,
+    commit: boolean,
+  ) => {
     const bounded = THREE.MathUtils.clamp(factor, group.minimum, group.maximum)
-    events.resizeGroup(group, { x: anchor.x * 1000, y: anchor.y * 1000, z: anchor.z * 1000 }, bounded, commit)
+    events.resizeGroup(
+      group,
+      { x: anchor.x * 1000, y: anchor.y * 1000, z: anchor.z * 1000 },
+      bounded,
+      commit,
+    )
   }
 
   /**
@@ -148,7 +181,8 @@ export const createDirectTransform = (
     const instance = events.target()
     const group = groupBase !== undefined && events.group()
     const point = handlesProjection?.points.get(placement)
-    if (event.button !== 0 || (!instance && !group) || !point || !handlesProjection || gesture) return
+    if (event.button !== 0 || (!instance && !group) || !point || !handlesProjection || gesture)
+      return
     event.preventDefault()
     const button = event.currentTarget as HTMLButtonElement
     button.focus()
@@ -169,7 +203,13 @@ export const createDirectTransform = (
       baseSize: handlesProjection.baseSize,
     }
     if (group) gesture = { ...startState, group }
-    else if (instance) gesture = { ...startState, instance, scale: instance.scale ?? identityScale, limits: events.scaleLimits(instance) }
+    else if (instance)
+      gesture = {
+        ...startState,
+        instance,
+        scale: instance.scale ?? identityScale,
+        limits: events.scaleLimits(instance),
+      }
   }
 
   /**
@@ -194,7 +234,8 @@ export const createDirectTransform = (
       let factor = 1 + movement / Math.max(28, drag.outward.length())
       const size = Math.max(drag.baseSize.x, drag.baseSize.y, drag.baseSize.z) * 1000
       const step = free ? 1 : events.snapStep()
-      if (size > 0 && movement !== 0) factor = Math.max(step, snapToStep(size * factor, step)) / size
+      if (size > 0 && movement !== 0)
+        factor = Math.max(step, snapToStep(size * factor, step)) / size
       scaleGroup(drag.group, drag.anchor, factor, commit)
       return
     }
@@ -205,14 +246,15 @@ export const createDirectTransform = (
       const to = pointer.sub(drag.center).angle()
       rotation -= THREE.MathUtils.radToDeg(to - from)
       if (!free) rotation = snapToStep(rotation, 15)
-      rotation = ((rotation + 180) % 360 + 360) % 360 - 180
+      rotation = ((((rotation + 180) % 360) + 360) % 360) - 180
     } else {
       const movement = offset.dot(drag.outward.clone().normalize())
       let factor = 1 + movement / Math.max(28, drag.outward.length())
       if (!free) {
-        const length = (drag.handle === 'uniform'
-          ? Math.max(...modelAxes.map((axis) => drag.baseSize[axis] * scale[axis]))
-          : drag.baseSize[drag.handle] * scale[drag.handle]) * 1000
+        const length =
+          (drag.handle === 'uniform'
+            ? Math.max(...modelAxes.map((axis) => drag.baseSize[axis] * scale[axis]))
+            : drag.baseSize[drag.handle] * scale[drag.handle]) * 1000
         const step = events.snapStep()
         if (length > 0) factor = Math.max(step, snapToStep(length * factor, step)) / length
       }
@@ -220,8 +262,11 @@ export const createDirectTransform = (
     }
     let pose = anchoredPose(drag.instance, drag.anchor, scale, rotation)
     if (!free && drag.handle === 'x') pose = events.snapLength(drag.instance, pose, drag.positiveX)
-    if (commit && (rotation - drag.instance.rotation) % 360 === 0 &&
-      modelAxes.every((axis) => pose.scale[axis] === drag.scale[axis])) {
+    if (
+      commit &&
+      (rotation - drag.instance.rotation) % 360 === 0 &&
+      modelAxes.every((axis) => pose.scale[axis] === drag.scale[axis])
+    ) {
       events.restore(drag.instance)
       return
     }
@@ -257,7 +302,8 @@ export const createDirectTransform = (
     button.dataset.testid = `direct-${placement}`
     button.title = label
     button.setAttribute('aria-label', label)
-    button.textContent = handle === 'rotate' ? '↻' : handle === 'uniform' ? '' : handle.toUpperCase()
+    button.textContent =
+      handle === 'rotate' ? '↻' : handle === 'uniform' ? '' : handle.toUpperCase()
     button.addEventListener('pointerdown', (event) => start(event, handle, placement))
     button.addEventListener('pointermove', (event) => applyPointer(event))
     button.addEventListener('pointerup', (event) => {
@@ -274,11 +320,24 @@ export const createDirectTransform = (
         return
       }
       const direction = ['ArrowUp', 'ArrowRight'].includes(event.key)
-        ? 1 : ['ArrowDown', 'ArrowLeft'].includes(event.key) ? -1 : 0
+        ? 1
+        : ['ArrowDown', 'ArrowLeft'].includes(event.key)
+          ? -1
+          : 0
       const instance = events.target()
       const group = groupBase !== undefined && events.group()
       const point = handlesProjection?.points.get(placement)
-      if (!direction || (!instance && !group) || !point || !handlesProjection || gesture || event.ctrlKey || event.altKey || event.metaKey) return
+      if (
+        !direction ||
+        (!instance && !group) ||
+        !point ||
+        !handlesProjection ||
+        gesture ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey
+      )
+        return
       event.preventDefault()
       const factor = 1 + direction * (event.shiftKey ? 0.1 : 0.02)
       if (group && groupBase !== undefined) {
@@ -289,10 +348,18 @@ export const createDirectTransform = (
       }
       if (!instance) return
       const previousScale = instance.scale ?? identityScale
-      const scale = handle === 'rotate'
-        ? previousScale
-        : resizeScale(previousScale, handle, factor, events.scaleLimits(instance), handlesProjection.baseSize)
-      const rotation = instance.rotation + (handle === 'rotate' ? direction * (event.shiftKey ? 15 : 1) : 0)
+      const scale =
+        handle === 'rotate'
+          ? previousScale
+          : resizeScale(
+              previousScale,
+              handle,
+              factor,
+              events.scaleLimits(instance),
+              handlesProjection.baseSize,
+            )
+      const rotation =
+        instance.rotation + (handle === 'rotate' ? direction * (event.shiftKey ? 15 : 1) : 0)
       events.update(instance, anchoredPose(instance, point.anchor, scale, rotation), true)
     })
     frame.append(button)
@@ -308,12 +375,18 @@ export const createDirectTransform = (
   const draw = (selection?: SelectionProjection, group = false) => {
     const { clientWidth, clientHeight } = host
     groupBase = group ? selection?.bounds.min.z : undefined
-    handlesProjection = selection && projectSelectionHandles(selection, camera, clientWidth, clientHeight)
+    handlesProjection =
+      selection && projectSelectionHandles(selection, camera, clientWidth, clientHeight)
     frame.hidden = !handlesProjection
     for (const { button, placement, handle } of buttons) {
       const point = handlesProjection?.points.get(placement)?.screen
-      button.hidden = (group && handle !== 'uniform') ||
-        !point || point.x < 0 || point.x > clientWidth || point.y < 0 || point.y > clientHeight
+      button.hidden =
+        (group && handle !== 'uniform') ||
+        !point ||
+        point.x < 0 ||
+        point.x > clientWidth ||
+        point.y < 0 ||
+        point.y > clientHeight
       if (!button.hidden && point) {
         button.style.left = `${point.x}px`
         button.style.top = `${point.y}px`

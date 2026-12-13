@@ -115,7 +115,7 @@ export const useFacilityRibbon = ({
   placeCenter,
   scene,
 }: RibbonContext) => {
-  /** 리본과 빠른 실행 영역에 연결하는 공통 명령 구성 */
+  // 리본과 빠른 실행 영역에 연결하는 공통 명령 구성
   const quickCommandState = computed(() => {
     const disabled = !showScene.value || sitePreview.value
     return {
@@ -151,12 +151,16 @@ export const useFacilityRibbon = ({
     })),
   )
 
+  /** 장면 열기 요청 처리 */
   const openScene = () => studio.open()
 
+  /** 장면 저장 요청 처리 */
   const saveScene = () => studio.save(map.projectToken)
 
+  /** 장면 내보내기 요청 처리 */
   const exportScene = () => studio.exportRuntime(map.document.ports, map.projectToken)
 
+  /** 선택한 객체로 시점 이동 */
   const focusSelection = () => scene.value?.focusSelected()
 
   const ribbonTitle = computed(() => ({
@@ -168,7 +172,7 @@ export const useFacilityRibbon = ({
     mapReadOnly: map.readOnly,
   }))
 
-  /** 현재 도구와 선택 상태를 리본 표시 조건 및 사용자 동작에 연결 */
+  // 현재 도구와 선택 상태를 리본 표시 조건 및 사용자 동작에 연결
   const ribbonActions = computed(() => {
     const facilityTools = menu.value === 'Facility' && workspace.value === 'equipment'
     const lighting = menu.value === 'Lighting'
@@ -214,7 +218,7 @@ export const useFacilityRibbon = ({
         run: focusSelection,
       },
       'scene.duplicate': { disabled: !studio.selected || inPreview, run: () => studio.duplicate() },
-      'scene.remove': { disabled: !studio.selected || inPreview, run: studio.remove },
+      'scene.remove': { disabled: !studio.selected || inPreview, run: studio.requestRemoval },
       'scene.catalog': {
         visible: !mounting.value || !!frame,
         disabled: locked,

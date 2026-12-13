@@ -1,5 +1,8 @@
 /**
- * 실제 편집 상태를 완료 조건으로 사용하는 삼차원 입문 연습 시나리오 정의
+ * 파일명: sceneTutorial.ts
+ * 설명: 실제 편집 상태를 완료 조건으로 사용하는 삼차원 입문 연습 시나리오 정의
+ * 작성자: hwlee
+ * 작성일자: 2026-11-27
  */
 
 /** 연습 안내에서 관찰하는 화면 및 편집 결과 정의 */
@@ -55,7 +58,7 @@ export const sceneTutorials: TutorialScenario[] = [
       {
         id: 'facility-menu',
         title: '설비 메뉴 열기',
-        description: '상단 탭을 바꾸면 아래 리본의 작업 도구가 바뀝니다.',
+        description: '왼쪽에서 작업 분류를 선택하면 그 아래에 관련 도구가 표시됩니다.',
         task: '강조된 Facility 탭을 클릭하세요.',
         target: '[data-scene-menu="Facility"]',
         done: (s) => s.menu === 'Facility',
@@ -153,7 +156,7 @@ export const sceneTutorials: TutorialScenario[] = [
         title: '저장 기능 위치 확인',
         description:
           '지도 저장과 삼차원 설계 저장은 역할이 다릅니다. File 메뉴에서 설계 프로젝트 저장 위치를 확인해 보세요.',
-        task: '상단 File 탭을 클릭하세요.',
+        task: '왼쪽 File 탭을 클릭하세요.',
         target: '[data-scene-menu="File"]',
         done: (s) => s.menu === 'File',
       },
@@ -178,7 +181,7 @@ export const sceneTutorials: TutorialScenario[] = [
         id: 'building-menu',
         title: '건물 메뉴 열기',
         description: '건물 구조를 만드는 도구는 Building 메뉴에 모여 있습니다.',
-        task: '상단 Building 탭을 클릭하세요.',
+        task: '왼쪽 Building 탭을 클릭하세요.',
         target: '[data-scene-menu="Building"]',
         done: (s) => s.menu === 'Building',
       },

@@ -1,8 +1,8 @@
 <!--
-  ● 파일명: WallDoorEditor.vue
-  ● 설명: 기존 벽의 문과 창문을 추가하고 위치와 실제 치수를 편집하는 패널
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-20
+  파일명: WallDoorEditor.vue
+  설명: 기존 벽의 문과 창문을 추가하고 위치와 실제 치수를 편집하는 패널
+  작성자: 이희원
+  작성일자: 2026-11-20
 -->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
@@ -20,10 +20,7 @@ const canLift = computed(() => isWindow.value || !!active.value?.modelId)
 
 // 자체 문짝을 렌더링하는 내장 여닫이문에만 열림 상태 편집 제공
 const canSwing = computed(() => !isWindow.value && !active.value?.modelId)
-const label = computed(() => isWindow.value ? '창문' : '문')
-watch(() => props.focus, (focus) => {
-  if (!focus || props.doors.some((door) => door.id === focus)) id.value = focus
-})
+const label = computed(() => (isWindow.value ? '창문' : '문'))
 const gaps = computed(() => {
   let left = -props.width / 2
   const ranges = []
@@ -34,31 +31,6 @@ const gaps = computed(() => {
   ranges.push([left, props.width / 2])
   return ranges.sort((a, b) => b[1] - b[0] - (a[1] - a[0]))
 })
-watch(
-  [active, gaps, () => props.height, isWindow],
-  ([door, ranges, height, window]) => {
-    if (door) {
-      Object.assign(draft, {
-        offset: door.offset,
-        width: door.width,
-        height: door.height,
-        sill: door.sill ?? 0,
-        open: !!door.open,
-      })
-      return
-    }
-    const [left, right] = ranges[0]!
-    const figureHeight = Math.max(200, Math.min(window ? 1000 : 2160, height))
-    Object.assign(draft, {
-      offset: (left + right) / 2,
-      width: Math.max(100, Math.min(window ? 1200 : 1040, right - left)),
-      height: figureHeight,
-      sill: window ? Math.max(0, Math.min(900, height - figureHeight)) : 0,
-      open: false,
-    })
-  },
-  { immediate: true },
-)
 
 /** 기존 개구부를 수정하거나 벽에 문 또는 창문 추가 */
 const apply = () => {
@@ -91,6 +63,39 @@ const remove = () => {
   )
   id.value = ''
 }
+
+watch(
+  () => props.focus,
+  (focus) => {
+    if (!focus || props.doors.some((door) => door.id === focus)) id.value = focus
+  },
+)
+
+watch(
+  [active, gaps, () => props.height, isWindow],
+  ([door, ranges, height, window]) => {
+    if (door) {
+      Object.assign(draft, {
+        offset: door.offset,
+        width: door.width,
+        height: door.height,
+        sill: door.sill ?? 0,
+        open: !!door.open,
+      })
+      return
+    }
+    const [left, right] = ranges[0]
+    const figureHeight = Math.max(200, Math.min(window ? 1000 : 2160, height))
+    Object.assign(draft, {
+      offset: (left + right) / 2,
+      width: Math.max(100, Math.min(window ? 1200 : 1040, right - left)),
+      height: figureHeight,
+      sill: window ? Math.max(0, Math.min(900, height - figureHeight)) : 0,
+      open: false,
+    })
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

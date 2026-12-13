@@ -1,3 +1,10 @@
+/**
+ * 파일명: useFacilityModelImport.ts
+ * 설명: 모델 가져오기와 광원 설정
+ * 작성자: hwlee
+ * 작성일자: 2026-12-02
+ */
+import { notify, userMessage } from '@/shared/lib/feedback.ts'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { GlbModelCache, glbModelSize } from '@bem/map3d/glb'
 import {
@@ -87,7 +94,7 @@ export const useFacilityModelImport = ({
       validateCatalogLight(lightSettings.value)
       return ''
     } catch (cause) {
-      return cause instanceof Error ? cause.message : String(cause)
+      return userMessage(cause, '모델 설정을 확인해 주세요.')
     }
   })
 
@@ -109,6 +116,7 @@ export const useFacilityModelImport = ({
   )
 
   // 대소문자와 유니코드 표기 차이를 정규화한 모델명 중복 비교
+  /** 표시용 모델 이름 정규화 */
   const normalizeModelName = (name: string) => name.trim().normalize('NFC').toLowerCase()
 
   const glbNameError = computed(() => {
@@ -185,7 +193,7 @@ export const useFacilityModelImport = ({
     selectGlbFile(file)
   }
 
-  /** 선택한 GLB를 한 번만 읽고 같은 결과를 미리보기와 등록에 사용 */
+  // 선택한 GLB를 한 번만 읽고 같은 결과를 미리보기와 등록에 사용
   watch([glbFile, glbImportOpen], async ([file, open], _, cleanup) => {
     glbDraft.value = undefined
     glbPreviewError.value = ''
@@ -197,6 +205,7 @@ export const useFacilityModelImport = ({
     glbPreviewLoading.value = true
     cleanup(() => {
       cancelled = true
+      glbDraft.value = undefined
       cache.dispose()
     })
 
@@ -206,13 +215,17 @@ export const useFacilityModelImport = ({
       const model = await cache.load(bytes)
       if (!cancelled) glbDraft.value = { file, bytes, model }
     } catch (cause) {
-      if (!cancelled) glbImportError.value = cause instanceof Error ? cause.message : String(cause)
+      if (!cancelled)
+        glbImportError.value = userMessage(
+          cause,
+          'GLB 파일을 처리할 수 없습니다. 파일 형식과 크기를 확인해 주세요.',
+        )
     } finally {
       if (!cancelled) glbPreviewLoading.value = false
     }
   })
 
-  /** 팝업 캔버스와 GLB 미리보기의 생성과 정리를 연결 */
+  // 팝업 캔버스와 GLB 미리보기의 생성과 정리를 연결
   watch(
     [glbPreviewHost, glbDraft],
     ([element, draft], _, cleanup) => {
@@ -247,19 +260,26 @@ export const useFacilityModelImport = ({
       return
     if (glbCategory.value === 'lighting' && lightError.value) return
 
+    const target = studio.document
+    const name = glbName.value.trim()
+    const category = glbCategory.value
+    const light = lightSettings.value
+
     glbImportError.value = ''
     studio.busy = true
     try {
       const resource = await stageGlbModel(file, draft.bytes)
-      if (glbFile.value !== file || !glbImportOpen.value) return
+      if (glbFile.value !== file || !glbImportOpen.value || draft !== glbDraft.value) return
+      if (target !== studio.document)
+        throw new Error('설비 문서가 변경되었습니다. 등록 대상을 다시 확인하세요.')
       const asset: FacilityAsset = {
         id: crypto.randomUUID(),
-        name: glbName.value.trim(),
+        name,
         kind: 'equipment',
         parts: [],
-        catalogCategory: glbCategory.value,
+        catalogCategory: category,
         glb: { ...resource, size, sourceName: file.name },
-        ...(glbCategory.value === 'lighting' ? { light: lightSettings.value } : {}),
+        ...(category === 'lighting' ? { light } : {}),
       }
       if (glbFloorTarget.value) {
         const area = floorAreas().find(({ id }) => id === glbFloorTarget.value)
@@ -274,7 +294,7 @@ export const useFacilityModelImport = ({
       } else studio.setAsset(asset, reference.value)
 
       onSuccess()
-      catalogCategory.value = glbCategory.value
+      catalogCategory.value = category
       glbImportOpen.value = false
       glbFile.value = undefined
       studio.message = glbFloorTarget.value
@@ -282,10 +302,14 @@ export const useFacilityModelImport = ({
         : placeAfterRegistration
           ? 'GLB 모델을 등록하고 맵 중앙에 배치했습니다.'
           : 'GLB 모델을 등록했습니다. 카탈로그에서 맵으로 끌어다 놓으세요.'
+      notify(studio.message)
       glbFloorTarget.value = ''
       placeAfterRegistration = false
     } catch (cause) {
-      glbImportError.value = cause instanceof Error ? cause.message : String(cause)
+      glbImportError.value = userMessage(
+        cause,
+        'GLB 파일을 처리할 수 없습니다. 파일 형식과 크기를 확인해 주세요.',
+      )
     } finally {
       studio.busy = false
     }
@@ -301,6 +325,7 @@ export const useFacilityModelImport = ({
     lightEditId.value = asset.id
   }
 
+  /** 모델 광원 설정 저장 */
   const saveLightSettings = () => {
     const asset = editingLight.value
     if (!asset || lightError.value) return

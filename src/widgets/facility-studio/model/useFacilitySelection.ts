@@ -108,7 +108,7 @@ export const useFacilitySelection = ({ studio, map, tool, attempt }: SelectionCo
         ?.instance,
   )
 
-  /** 선택된 모델과 함께 편집할 벽 개구부 조회 */
+  // 선택된 모델과 함께 편집할 벽 개구부 조회
   const linkedWallOpening = computed(() => {
     const wall = attachedWall.value
     const opening = wall?.wallDoors?.find(({ modelId }) => modelId === studio.selected?.id)
@@ -160,7 +160,7 @@ export const useFacilitySelection = ({ studio, map, tool, attempt }: SelectionCo
     })
   }
 
-  /** 선택 변경 시 일괄 편집 초안 초기화 */
+  // 선택 변경 시 일괄 편집 초안 초기화
   watch(
     () => studio.selectedIds,
     () => Object.assign(batchOffset, { x: 0, y: 0 }),

@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { userMessage, confirmDelete, notify } from '@/shared/lib/feedback.ts'
 import { computed, ref, shallowRef, type Ref } from 'vue'
 import { loadDefaultCatalog } from '@/entities/facility/model/catalog.ts'
 import { createInteriorModel, interiorModels } from '@/entities/facility/interiorModels.ts'
@@ -146,8 +147,8 @@ export const useFacilityCatalog = ({
   const applyModel = (asset: FacilityAsset) => {
     studio.setAsset(asset, reference.value)
     error.value = ''
-    studio.message =
-      '사용자 모델을 적용했습니다. 포트를 선택해 배치할 수 있으며 같은 모델의 기존 배치에도 변경이 반영됩니다.'
+    studio.message = '사용자 모델을 적용했습니다. 같은 모델을 사용한 기존 배치에도 반영됩니다.'
+    notify(studio.message)
   }
 
   /** 기준 맵의 배치 중심과 스냅 위치 산출 */
@@ -194,7 +195,10 @@ export const useFacilityCatalog = ({
     try {
       defaultCatalog.value = (await loadDefaultCatalog()).assets
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : String(cause)
+      error.value = userMessage(
+        cause,
+        '모델 목록을 불러올 수 없습니다. 파일과 연결 상태를 확인해 주세요.',
+      )
     } finally {
       catalogLoading.value = false
     }
@@ -288,8 +292,15 @@ export const useFacilityCatalog = ({
   }
 
   /** 삭제할 수 있는 현재 설계의 사용자 모델을 검증하고 일괄 삭제 */
-  const removeCatalogModels = (ids: string[]) => {
+  const removeCatalogModels = async (ids: string[]) => {
     if (studio.busy || !ids.length) return
+    const source = studio.document
+    if (
+      !(await confirmDelete('카탈로그 모델 ' + ids.length + '개')) ||
+      studio.busy ||
+      source !== studio.document
+    )
+      return
     if (
       attempt(() => {
         if (ids.some((id) => !registeredCatalogIds.value.has(id)))

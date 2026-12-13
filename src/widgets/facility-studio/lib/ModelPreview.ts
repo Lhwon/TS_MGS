@@ -1,10 +1,11 @@
 /**
-  ● 파일명: ModelPreview.ts
-  ● 설명: 사용자 모델의 부품 선택과 변형 및 원점 확인을 제공하는 독립 제작 화면
-  ● 작성자: 이희원
-  ● 작성일자: 2026-10-21
+ * 파일명: ModelPreview.ts
+ * 설명: 사용자 모델의 부품 선택과 변형 및 원점 확인을 제공하는 독립 제작 화면
+ * 작성자: 이희원
+ * 작성일자: 2026-10-21
  */
 import * as THREE from 'three'
+import { releaseLookup } from '@/entities/facility/lib/rendererLookup.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { surfaceForPart, surfaceMaterials, type FacilityPart } from '@bem/map3d'
@@ -72,7 +73,6 @@ export const createModelPreview = (
   let parts: FacilityPart[] = []
   let selected: string | null = null
   let batchSelected = new Set<string>()
-  let mode: 'translate' | 'rotate' | 'scale' = 'translate'
   let frame = 0
   let disposed = false
   let down: { id: number; x: number; y: number; skip: boolean } | null = null
@@ -180,7 +180,7 @@ export const createModelPreview = (
       mesh.material.roughness = roughness
       mesh.material.metalness = metalness
       const opacity = part.opacity ?? 1
-      if (mesh.material.transparent !== (opacity < 1)) {
+      if (mesh.material.transparent !== opacity < 1) {
         mesh.material.transparent = opacity < 1
         mesh.material.depthWrite = opacity === 1
         mesh.material.needsUpdate = true
@@ -233,7 +233,7 @@ export const createModelPreview = (
    */
   const setTheme = (theme: ReturnType<typeof mgsTheme>) => {
     scene.background = new THREE.Color(theme.background)
-    const material = grid.material as THREE.LineBasicMaterial
+    const material = grid.material
     material.vertexColors = false
     material.color.set(theme.grid)
     render()
@@ -242,8 +242,7 @@ export const createModelPreview = (
    * 이동과 회전 및 크기 핸들의 좌표 기준을 변경하는 제작 도구 전환
    * @param value 현재 사용할 변형 도구
    */
-  const setMode = (value: typeof mode) => {
-    mode = value
+  const setMode = (value: 'translate' | 'rotate' | 'scale') => {
     transform.setMode(value)
     transform.setSpace(value === 'scale' ? 'local' : 'world')
     render()
@@ -265,8 +264,8 @@ export const createModelPreview = (
    * 화면 크기에 맞춰 카메라 투영과 렌더러 크기를 갱신하는 제작 화면 리사이즈
    */
   const resize = () => {
-    const width = Math.max(1, host.clientWidth),
-      height = Math.max(1, host.clientHeight)
+    const width = Math.max(1, host.clientWidth)
+    const height = Math.max(1, host.clientHeight)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     renderer.setSize(width, height)
@@ -375,6 +374,7 @@ export const createModelPreview = (
    */
   const dispose = () => {
     disposed = true
+    releaseLookup(renderer, scene)
     wallOverlap.dispose()
     spacePan.dispose()
     cancelAnimationFrame(frame)
@@ -398,6 +398,7 @@ export const createModelPreview = (
     outline.geometry.dispose()
     outline.material.dispose()
     renderer.dispose()
+    renderer.forceContextLoss()
     renderer.domElement.remove()
   }
   return {

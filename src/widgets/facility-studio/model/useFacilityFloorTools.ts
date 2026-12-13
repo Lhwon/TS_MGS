@@ -68,6 +68,7 @@ export const useFacilityFloorTools = ({
   })
 
   // 바닥 영역을 선택하고 모델 선택 및 변형 핸들을 해제
+  /** 바닥 편집 대상 지정 */
   const selectFloor = (id: string) => {
     floorId.value = id
     studio.selectedId = null
@@ -113,18 +114,23 @@ export const useFacilityFloorTools = ({
     })
   }
 
+  /** 페인트 영역 확정 */
   const finishPaint = () => {
     if (!studio.busy && paint.canFinish.value) attempt(() => paint.finish())
   }
 
+  /** 바닥 경계 입력 반영 */
   const applyFloorBoundary = (points: FloorPoint[], replaceId?: string) => {
     selectFloor(writeFloorBoundary(studio, reference.value, floorMaterial.value, points, replaceId))
   }
 
+  /** 바닥 속성 변경 반영 */
   const updateFloor = (area: FloorArea) => attempt(() => updateFloorArea(studio, area))
 
+  /** 바닥 순서 이동 */
   const moveFloor = (offset: number) => attempt(() => moveFloorArea(studio, floorId.value, offset))
 
+  /** 선택한 바닥 영역 제거 */
   const removeFloor = () => {
     attempt(() => removeFloorArea(studio, floorId.value))
     floorId.value = ''

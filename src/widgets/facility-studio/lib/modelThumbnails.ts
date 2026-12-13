@@ -1,11 +1,12 @@
 /**
-  ● 파일명: modelThumbnails.ts
-  ● 설명: 모델 카탈로그의 실제 형상 미리보기 이미지 생성
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-20
+ * 파일명: modelThumbnails.ts
+ * 설명: 모델 카탈로그의 실제 형상 미리보기 이미지 생성
+ * 작성자: 이희원
+ * 작성일자: 2026-11-20
  */
 import { readSceneResource } from '@/entities/facility/api/sceneResources.ts'
 import * as THREE from 'three'
+import { rememberLookup, releaseLookup } from '@/entities/facility/lib/rendererLookup.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GlbModelCache } from '@bem/map3d/glb'
 import { facilityPartMatrix } from '@/entities/facility/facilityDimensions.ts'
@@ -78,6 +79,7 @@ export const createModelThumbnails = () => {
       camera.updateProjectionMatrix()
       scene.add(root)
       renderer.render(scene, camera)
+      rememberLookup(renderer, scene)
       return renderer.domElement.toDataURL('image/webp', 0.85)
     } finally {
       root.removeFromParent()
@@ -88,6 +90,7 @@ export const createModelThumbnails = () => {
   /** 카드 갱신이 취소되면 로더와 렌더러의 자원을 바로 회수 */
   const dispose = () => {
     disposed = true
+    releaseLookup(renderer, scene)
     cache.dispose()
     environment.dispose()
     box.dispose()

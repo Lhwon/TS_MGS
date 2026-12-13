@@ -1,18 +1,26 @@
 <!--
-  ● 파일명: ModelCatalog.vue
-  ● 설명: 기본 및 사용자 모델의 검색과 선택 및 배치를 제공하는 우측 카탈로그
-  ● 작성자: 이희원
-  ● 작성일자: 2026-11-20
+  파일명: ModelCatalog.vue
+  설명: 기본 및 사용자 모델의 검색과 선택 및 배치를 제공하는 우측 카탈로그
+  작성자: 이희원
+  작성일자: 2026-11-20
 -->
 <script setup lang="ts">
 import FormField from '@/shared/ui/FormField.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { mdiCheckboxBlankOutline, mdiCheckboxMarked, mdiClose, mdiCubeOutline, mdiFolderOpenOutline } from '@mdi/js'
+import {
+  mdiCheckboxBlankOutline,
+  mdiCheckboxMarked,
+  mdiClose,
+  mdiCubeOutline,
+  mdiFolderOpenOutline,
+} from '@mdi/js'
 import { facilityLight, type FacilityAsset } from '@bem/map3d'
 import { facilityModelSize } from '@/entities/facility/facilityDimensions.ts'
 import { createModelThumbnails } from '@/widgets/facility-studio/lib/modelThumbnails.ts'
 
-const category = defineModel<NonNullable<FacilityAsset['catalogCategory']>>('category', { required: true })
+const category = defineModel<NonNullable<FacilityAsset['catalogCategory']>>('category', {
+  required: true,
+})
 
 const props = defineProps<{
   practice?: boolean
@@ -56,18 +64,25 @@ const cards = computed(() => {
 
   return props.assets
     .filter((asset) => {
-      const type = facilityLight(asset) ? 'lighting' : asset.catalogCategory ??
-        (asset.id.startsWith('interior-') || /책상|가구|유리|벽|문틀|칸막이|TV|desk|table|chair/i.test(asset.name)
-          ? 'interior'
-          : 'equipment')
-      return (!selecting.value || props.registeredIds.has(asset.id)) &&
-        type === category.value && asset.name.toLowerCase().includes(query)
+      const type = facilityLight(asset)
+        ? 'lighting'
+        : (asset.catalogCategory ??
+          (asset.id.startsWith('interior-') ||
+          /책상|가구|유리|벽|문틀|칸막이|TV|desk|table|chair/i.test(asset.name)
+            ? 'interior'
+            : 'equipment'))
+      return (
+        (!selecting.value || props.registeredIds.has(asset.id)) &&
+        type === category.value &&
+        asset.name.toLowerCase().includes(query)
+      )
     })
     .map((asset) => {
       const { x, y, z } = facilityModelSize(asset)
       const longest = Math.max(x, y, z)
       const tier = longest < 1000 ? 'small' : longest < 3000 ? 'medium' : 'large'
-      const previewKey = asset.id + ':' + (asset.glb?.hash ?? asset.glb?.data?.length ?? JSON.stringify(asset.parts))
+      const previewKey =
+        asset.id + ':' + (asset.glb?.hash ?? asset.glb?.data?.length ?? JSON.stringify(asset.parts))
 
       return {
         asset,
@@ -98,13 +113,21 @@ const activateCard = (asset: FacilityAsset) => {
   checked.value = next
 }
 
-watch(() => props.visible, (visible) => {
-  if (!visible) setSelecting(false)
-})
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) setSelecting(false)
+  },
+)
 
-watch(() => [props.registeredIds, props.placedIds] as const, ([registered, placed]) => {
-  checked.value = new Set([...checked.value].filter((id) => registered.has(id) && !placed.has(id)))
-})
+watch(
+  () => [props.registeredIds, props.placedIds] as const,
+  ([registered, placed]) => {
+    checked.value = new Set(
+      [...checked.value].filter((id) => registered.has(id) && !placed.has(id)),
+    )
+  },
+)
 
 watch(
   [() => props.visible, cards],
@@ -154,7 +177,12 @@ watch(
   >
     <header class="px-3 pt-2 pb-3 d-flex flex-column ga-2">
       <div class="d-flex justify-space-between align-center ga-1">
-        <h2 id="model-catalog-heading" class="catalog-title">GLB 모델 카탈로그</h2>
+        <h2
+          id="model-catalog-heading"
+          class="catalog-title"
+        >
+          GLB 모델 카탈로그
+        </h2>
         <v-btn
           :icon="[mdiClose]"
           aria-label="카탈로그 닫기"
@@ -165,14 +193,34 @@ watch(
           @click="emit('close')"
         />
       </div>
-      <div class="catalog-guide text-caption" aria-live="polite">
+      <div
+        class="catalog-guide text-caption"
+        aria-live="polite"
+      >
         {{ selecting ? '삭제할 사용자 모델을 체크하세요.' : '모델을 맵으로 끌어다 놓으세요.' }}
       </div>
       <div class="d-flex flex-wrap justify-space-between align-center ga-1">
-        <v-btn-toggle v-model="category" mandatory density="compact" divided>
-          <v-btn value="equipment" text="설비" size="small" />
-          <v-btn value="interior" text="인테리어" size="small" />
-          <v-btn value="lighting" text="조명" size="small" />
+        <v-btn-toggle
+          v-model="category"
+          mandatory
+          density="compact"
+          divided
+        >
+          <v-btn
+            value="equipment"
+            text="설비"
+            size="small"
+          />
+          <v-btn
+            value="interior"
+            text="인테리어"
+            size="small"
+          />
+          <v-btn
+            value="lighting"
+            text="조명"
+            size="small"
+          />
         </v-btn-toggle>
         <v-btn
           :text="selecting ? '취소' : '선택'"
@@ -184,6 +232,7 @@ watch(
         />
       </div>
       <FormField
+        layout="auto"
         label="모델 이름 검색"
         v-slot="{ id: fieldId }"
       >
@@ -195,6 +244,7 @@ watch(
         />
       </FormField>
       <FormField
+        layout="auto"
         label="모델 크기"
         v-slot="{ id: fieldId }"
       >
@@ -209,12 +259,27 @@ watch(
     </header>
 
     <div class="catalog-body flex-grow-1 overflow-auto px-3 pb-3">
-      <v-alert v-if="error" class="mb-3" density="compact" type="error" :text="error" />
-      <v-progress-linear v-if="loading" indeterminate />
-      <p v-else-if="!cards.length" class="catalog-guide text-caption py-3">
+      <v-alert
+        v-if="error"
+        class="mb-3"
+        density="compact"
+        type="error"
+        :text="error"
+      />
+      <v-progress-linear
+        v-if="loading"
+        indeterminate
+      />
+      <p
+        v-else-if="!cards.length"
+        class="catalog-guide text-caption py-3"
+      >
         {{ selecting ? '조건에 맞는 사용자 모델이 없습니다.' : '조건에 맞는 모델이 없습니다.' }}
       </p>
-      <div v-else class="catalog-grid">
+      <div
+        v-else
+        class="catalog-grid"
+      >
         <div
           v-for="{ asset, light, previewKey, dimensions, label } in cards"
           :key="asset.id"
@@ -224,7 +289,9 @@ watch(
             type="button"
             class="model-card text-start"
             :data-testid="`catalog-model-${asset.id}`"
-            :class="{ 'model-card-selected': selecting ? checked.has(asset.id) : asset.id === selected }"
+            :class="{
+              'model-card-selected': selecting ? checked.has(asset.id) : asset.id === selected,
+            }"
             :title="asset.name"
             :role="selecting ? 'checkbox' : undefined"
             :aria-checked="selecting ? checked.has(asset.id) : undefined"
@@ -236,8 +303,17 @@ watch(
             @dragend="emit('dragEnd')"
           >
             <div class="model-preview d-flex align-center justify-center position-relative">
-              <img v-if="thumbnails.get(previewKey)" :src="thumbnails.get(previewKey)" alt="" draggable="false" />
-              <v-icon v-else :icon="[mdiCubeOutline]" size="28" />
+              <img
+                v-if="thumbnails.get(previewKey)"
+                :src="thumbnails.get(previewKey)"
+                alt=""
+                draggable="false"
+              />
+              <v-icon
+                v-else
+                :icon="[mdiCubeOutline]"
+                size="28"
+              />
               <v-icon
                 v-if="selecting"
                 :icon="[checked.has(asset.id) ? mdiCheckboxMarked : mdiCheckboxBlankOutline]"
@@ -250,8 +326,15 @@ watch(
                 <span class="model-name">{{ asset.name }}</span>
                 <small>{{ label }}</small>
               </div>
-              <small>{{ selecting && placedIds.has(asset.id) ? '배치 사용 중' : `${dimensions} mm` }}</small>
-              <small v-if="light" class="d-block">{{ light.temperature }} K</small>
+              <small>
+                {{ selecting && placedIds.has(asset.id) ? '배치 사용 중' : `${dimensions} mm` }}
+              </small>
+              <small
+                v-if="light"
+                class="d-block"
+              >
+                {{ light.temperature }} K
+              </small>
             </div>
           </button>
           <v-btn
@@ -267,18 +350,30 @@ watch(
       </div>
     </div>
 
-    <footer v-if="selecting" class="catalog-actions px-3 py-2 d-flex align-center justify-space-between ga-2">
-      <span class="catalog-guide text-caption" aria-live="polite">{{ checked.size }}개 선택</span>
+    <footer
+      v-if="selecting"
+      class="catalog-actions px-3 py-2 d-flex align-center justify-space-between ga-2"
+    >
+      <span
+        class="catalog-guide text-caption"
+        aria-live="polite"
+      >
+        {{ checked.size }}개 선택
+      </span>
       <v-btn
         text="삭제"
         color="error"
         variant="flat"
         data-testid="catalog-delete"
-        :disabled="busy || !checked.size"S
+        :disabled="busy || !checked.size"
+        S
         @click="emit('remove', [...checked])"
       />
     </footer>
-    <footer v-else class="catalog-actions pa-2 d-flex flex-column ga-1">
+    <footer
+      v-else
+      class="catalog-actions pa-2 d-flex flex-column ga-1"
+    >
       <v-btn
         text="내 GLB 가져오기"
         data-testid="glb-import"
@@ -286,7 +381,11 @@ watch(
         :disabled="busy || loading"
         @click="emit('import')"
       />
-      <v-btn text="설비 모델 파일 가져오기" :disabled="busy" @click="emit('importLibrary')" />
+      <v-btn
+        text="설비 모델 파일 가져오기"
+        :disabled="busy"
+        @click="emit('importLibrary')"
+      />
       <v-btn
         text="기본 모델 전체 등록"
         data-testid="catalog-register-defaults"
@@ -307,7 +406,7 @@ watch(
   background: var(--surface);
 }
 .catalog-title {
-  font-size: 14px;
+  font-size: var(--studio-title);
   line-height: 1.35;
 }
 .catalog-guide {
@@ -332,7 +431,7 @@ watch(
   width: 100%;
   flex-grow: 1;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   background: var(--surface);
   color: var(--text);
   overflow: hidden;
@@ -373,7 +472,7 @@ watch(
 }
 .model-info {
   width: 100%;
-  font-size: 11px;
+  font-size: var(--studio-body);
   line-height: 1.4;
 }
 .model-name {

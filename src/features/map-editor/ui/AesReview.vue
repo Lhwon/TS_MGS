@@ -5,12 +5,20 @@
   작성일자: 2026-12-12
 -->
 <script setup lang="ts">
+import { useEditor } from '../model/editor.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import type { useAesReview } from '../model/useAesReview.ts'
 
 const props = defineProps<{ state: ReturnType<typeof useAesReview> }>()
+const editor = useEditor()
 const {
   vehicleFile,
+  reference,
+  manual,
+  nearby,
+  canRemove,
+  footprints,
+  editReference,
   aesVehicle,
   aesReview,
   aesIndex,
@@ -160,6 +168,27 @@ const {
       <v-divider />
 
       <v-card-text class="text-body-2">
+        <svg
+          v-if="footprints"
+          height="140"
+          width="100%"
+          :viewBox="footprints.view"
+          aria-label="차량 및 선택 경로 검사 외곽선"
+        >
+          <polygon
+            v-for="(points, i) in footprints.polygons"
+            :key="i"
+            :points="points"
+            :stroke="
+              i < (aesPhase < 2 ? 1 : 2)
+                ? 'rgb(var(--v-theme-primary))'
+                : 'rgb(var(--v-theme-warning))'
+            "
+            fill="none"
+            stroke-width="2"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
         <p class="text-caption text-medium-emphasis">충돌 경로</p>
         <p class="text-break mb-3">
           {{ aesRow.paths[aesPhase].join(', ') || '없음' }}
@@ -168,6 +197,42 @@ const {
         <p class="text-caption text-medium-emphasis">충돌 노드</p>
         <p class="text-break">
           {{ aesRow.nodes[aesPhase].join(', ') || '없음' }}
+        </p>
+        <div class="d-flex ga-2 align-center flex-wrap mt-2">
+          <v-autocomplete
+            :model-value="canRemove ? reference : null"
+            @update:model-value="reference = $event"
+            aria-label="충돌 경로 선택"
+            placeholder="충돌 경로 선택"
+            :items="aesRow.paths[aesPhase]"
+            hide-details
+            data-testid="aes-current"
+          />
+          <v-autocomplete
+            :model-value="canRemove ? null : reference"
+            @update:model-value="reference = $event"
+            aria-label="인접 경로 선택"
+            placeholder="인접 경로 선택"
+            :items="nearby"
+            item-title="index"
+            item-value="index"
+            hide-details
+            data-testid="aes-near"
+          />
+          <v-btn
+            :disabled="!reference || !!editor.editBlockReason"
+            data-testid="aes-change"
+            @click="editReference(!canRemove)"
+          >
+            {{ canRemove ? '참조 제거' : '참조 추가' }}
+          </v-btn>
+        </div>
+        <p
+          v-if="manual"
+          class="text-caption mt-2"
+        >
+          수동 검토본 · 적용하면 AESX 파일로 저장됩니다. 다시 계산하거나 차량 치수와 지도를 바꾸면
+          수정 내용이 초기화됩니다.
         </p>
       </v-card-text>
 

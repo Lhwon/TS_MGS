@@ -130,19 +130,21 @@ const sampleContour = (vehicle: AesVehicle, degree: number) => {
 }
 
 /** 원본 수평 반직선 교점 규칙으로 표본의 장애물 내부 포함을 확인하는 충돌 판정 */
-const collides = (samples: Point[], obstacle: Point[], delta: Point) => {
+const collides = (samples: Point[], obstacle: Point[], position: Point, other: Point) => {
+  // 경계 접촉 시 원본과 같은 부동소수점 반올림 순서를 유지하기 위해 절대 좌표에서 교차 판정
   for (const sample of samples) {
-    const x = sample.x + delta.x
-    const y = sample.y + delta.y
+    const x = sample.x + position.x
+    const y = sample.y + position.y
     let crosses = 0
     for (let index = 0; index < 4; index++) {
       const start = obstacle[index]
       const end = obstacle[(index + 1) % 4]
-      if (
-        start.y > y !== end.y > y &&
-        x < ((end.x - start.x) * (y - start.y)) / (end.y - start.y) + start.x
-      )
-        crosses++
+      const y1 = start.y + other.y
+      const y2 = end.y + other.y
+      if (y1 > y === y2 > y) continue
+      const x1 = start.x + other.x
+      const x2 = end.x + other.x
+      if (x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1) crosses++
     }
     if (crosses % 2) return true
   }
@@ -210,16 +212,7 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
         obstacle: corners(vehicle, connection.degree, vehicle.detectionDistance),
       })
   }
-  const pathRows: string[] = []
-  const nodeRows: string[] = []
-  const review: {
-    index: number
-    head: number
-    target: number
-    paths: number[][]
-    nodes: number[][]
-  }[] = []
-  let collisionCount = 0
+  const review: AesRow[] = []
   for (const connection of connections) {
     const x = Math.floor(connection.pre.x / cellSize)
     const y = Math.floor(connection.pre.y / cellSize)
@@ -236,29 +229,39 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
     candidates.sort((a, b) => a.index - b.index)
     const paths: number[][] = [[], [], [], []]
     const nodes: number[][] = [[], [], [], []]
-    for (const [index, position] of ['pre', 'next'].entries()) {
+    for (const [index, position] of (['pre', 'next'] as const).entries()) {
       for (const other of candidates)
         if (
-          collides(contours.get(connection.degree)!.vehicle, contours.get(other.degree)!.obstacle, {
-            x: connection[position as 'pre' | 'next'].x - other[position as 'pre' | 'next'].x,
-            y: connection[position as 'pre' | 'next'].y - other[position as 'pre' | 'next'].y,
-          })
+          collides(
+            contours.get(connection.degree)!.vehicle,
+            contours.get(other.degree)!.obstacle,
+            connection[position],
+            other[position],
+          )
         ) {
           paths[index].push(other.index)
-          nodes[index].push(other.head)
+          // 차량의 현재 위치는 출발 노드, 다음 위치는 연결된 도착 노드로 참조
+          nodes[index].push(index === 0 ? other.head : other.target)
         }
       nodes[index] = [...new Set(nodes[index])]
     }
     paths[2] = [...new Set([...paths[0], ...paths[1]])]
     nodes[2] = [...new Set([...nodes[0], ...nodes[1]])]
+    review.push({ ...connection, paths, nodes })
+  }
+  return serializeReview(review)
+}
+
+type AesRow = Connection & { paths: number[][]; nodes: number[][] }
+
+/** 원본 AESX의 경로 및 노드 참조 행 순서를 계산과 수동 편집에서 공유 */
+const serializeReview = (review: AesRow[]) => {
+  const pathRows: string[] = []
+  const nodeRows: string[] = []
+  let collisionCount = 0
+  for (const connection of review) {
+    const { paths, nodes } = connection
     collisionCount += paths[2].length
-    review.push({
-      index: connection.index,
-      head: connection.head,
-      target: connection.target,
-      paths,
-      nodes,
-    })
     pathRows.push(
       [
         connection.head,
@@ -274,11 +277,73 @@ export const makeAesData = (map: MapDocument, input: AesVehicle, source?: Legacy
       ) + '\t',
     )
   }
-  const count = `${connections.length + 1}\t`
+  const count = `${review.length + 1}\t`
   return {
     content: [count, ...pathRows, count, ...nodeRows].join('\r\n') + '\r\n',
-    paths: connections.length,
+    paths: review.length,
     collisions: collisionCount,
     review,
+  }
+}
+
+/** 원본 AES 수정창의 차량 폭 세 배 미만 인접 경로 후보 반환 */
+export const nearAesPaths = (review: AesRow[], row: AesRow, phase: number, width: number) => {
+  const used = new Set(row.paths[phase])
+  return review.filter(
+    (path) =>
+      !used.has(path.index) &&
+      Math.trunc(Math.hypot(row.pre.x - path.pre.x, row.pre.y - path.pre.y)) < width * 3,
+  )
+}
+
+/** 원본 수정창과 같이 선택 단계의 충돌 경로만 편집하고 별도 계산된 노드 표 보존 */
+export const editAesReference = (
+  review: AesRow[],
+  index: number,
+  phase: number,
+  reference: number,
+  add: boolean,
+  width: number,
+) => {
+  const row = review[index - 1]
+  const other = review[reference - 1]
+  if (!row || !other || !row.paths[phase]) throw Error('AES 경로와 단계를 다시 선택하세요.')
+  const existing = row.paths[phase]
+  if (existing.includes(reference) === add)
+    throw Error('충돌 목록이 변경되었습니다. 다시 선택하세요.')
+  if (add && !nearAesPaths([other], row, phase, width).length)
+    throw Error('인접 경로만 추가할 수 있습니다.')
+  const paths = row.paths.slice()
+  paths[phase] = add ? [...existing, reference] : existing.filter((id) => id !== reference)
+  const next = review.slice()
+  next[index - 1] = { ...row, paths }
+  return serializeReview(next)
+}
+
+/** 현재 및 다음 위치의 차량 외곽과 검사 영역을 상대 좌표로 투영한 검토 자료 반환 */
+export const aesFootprints = (vehicle: AesVehicle, row: AesRow, phase: number, other?: AesRow) => {
+  const points = [row, ...(other ? [other] : [])].flatMap((part, i) =>
+    [part.pre, part.next].flatMap((position, j) =>
+      phase < 2 && phase !== j
+        ? []
+        : [
+            corners(vehicle, part.degree, i ? vehicle.detectionDistance : 0).map((p) => ({
+              x: p.x + position.x - row.pre.x,
+              y: -(p.y + position.y - row.pre.y),
+            })),
+          ],
+    ),
+  )
+  const xs = points.flat().map((p) => p.x)
+  const ys = points.flat().map((p) => p.y)
+  const pad = Math.max(vehicle.width, vehicle.height) * 0.12
+  return {
+    view: [
+      Math.min(...xs) - pad,
+      Math.min(...ys) - pad,
+      Math.max(...xs) - Math.min(...xs) + 2 * pad,
+      Math.max(...ys) - Math.min(...ys) + 2 * pad,
+    ].join(' '),
+    polygons: points.map((list) => list.map((p) => p.x + ',' + p.y).join(' ')),
   }
 }

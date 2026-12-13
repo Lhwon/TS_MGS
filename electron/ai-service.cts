@@ -13,9 +13,9 @@ import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
 
 import { reviewReply, needsReview, alreadyAnswered } from './ai/clarification.cjs'
 import { checkMeasurements } from './ai/measurements.cjs'
-import { mapOnly, planTask } from './ai/task-plan.cjs'
+import { mapOnly, planTask, discoveryRequest } from './ai/task-plan.cjs'
 import { describeModel } from './ai/capabilities.cjs'
-import { tools, appToolsForRequest } from './assistant-tools.cjs'
+import { tools, appToolsForRequest, followsDrawing, reviewingDrawing } from './assistant-tools.cjs'
 import { runRequest } from './ai/requests.cjs'
 import { requestJson, defaultModel, isOllamaFailure } from './ai/ollama.cjs'
 import {
@@ -31,6 +31,20 @@ import {
 } from './ai/chat-context.cjs'
 export { aiAnalyzeDrawing } from './ai/drawing.cjs'
 export { cancelAi } from './ai/requests.cjs'
+
+/**
+ * 실행 실패나 잘린 응답을 작도 완료 증거로 오인하지 않도록 실제 지도 검토 결과 확인
+ * @param content 편집 도구의 직렬화 결과
+ * @returns 성공한 편집의 관찰 데이터 존재 여부
+ */
+const hasMapReview = (content: string) => {
+  try {
+    const event = JSON.parse(content)
+    return event?.ok === true && !!event.result?.review
+  } catch {
+    return false
+  }
+}
 export {
   requestJson,
   defaultModel,
@@ -45,6 +59,7 @@ const referenceTools = new Set([
   'search_mgs_training',
   'get_app_commands',
   'get_map_context',
+  'inspect_map_profile',
   'audit_port_references',
   'measure_path',
 ])
@@ -147,11 +162,23 @@ export const aiPropose = async (
       requestSignal,
       think,
       modelContext,
+      supportsTools,
     )
     requestSignal.throwIfAborted()
     if (plan?.content) return { role: 'assistant', content: plan.content, tool_calls: [] }
     if (plan?.call)
       return { role: 'assistant', content: '', tool_calls: [{ type: 'function', ...plan.call }] }
+    if (
+      plan?.first &&
+      supportsTools &&
+      available.tools.some((tool) => tool.function.name === plan.first.name)
+    )
+      return {
+        role: 'assistant',
+        content: '',
+        target: plan.target,
+        tool_calls: [{ type: 'function', function: plan.first }],
+      }
     // 모호한 좌표나 치수를 묻기 전에 모델이 선택한 참조 자료를 읽기 전용으로 확인
     if (!supportsTools && (plan?.target === 'map' || plan?.target === 'scene'))
       return {
@@ -199,6 +226,89 @@ export const aiPropose = async (
         : plan?.target === 'scene'
           ? available.tools.filter(({ function: fn }) => !mapOnly.has(fn.name))
           : available.tools
+    // 지도 요약 조회가 도면 설계와 무관한 전체 화면 명령을 다시 활성화하지 않도록 제한
+    const drawingReview = plan?.target === 'map' && plan.pending && reviewingDrawing(messages)
+    const last = messages.at(-1)
+    // 연속 경로 생성 직후 실제 좌표와 연결 검토를 우선해 동일 경로 재생성 방지
+    if (
+      plan?.target === 'map' &&
+      plan.pending === false &&
+      last?.role === 'tool' &&
+      last.tool_name === 'draw_map' &&
+      hasMapReview(last.content) &&
+      messages
+        .at(-2)
+        ?.tool_calls?.some(
+          (call) =>
+            call.function.name === 'draw_map' && call.function.arguments.operation === 'polyline',
+        )
+    ) {
+      const review = await reviewReply(
+        model,
+        [
+          { role: 'user', content: payload.prompt },
+          { role: 'tool', content: last.content },
+        ],
+        '',
+        requestSignal,
+        modelContext,
+        think,
+      )
+      if (review?.content || review?.tool_calls?.length)
+        return { role: 'assistant', target: 'map', ...review }
+    }
+    // 첨부나 기존 도형이 없는 지도에서는 빈 데이터에 적용할 수 없는 도구 설명 비용 절감
+    const plainMap = plan?.target === 'map' && available.emptyMap
+    if (plainMap) {
+      const candidates = new Set([
+        'ask_user',
+        'draw_map',
+        'edit_map',
+        'get_app_commands',
+        'execute_app_command',
+        'get_map_context',
+        'inspect_map_profile',
+        'history',
+        'search_mgs_training',
+      ])
+      activeTools = activeTools.filter(
+        ({ function: fn }) => candidates.has(fn.name) || available.bindings.has(fn.name),
+      )
+    }
+    // 갱신 전 명령을 실행하지 않고 모델이 고른 기능의 계약만 재조회
+    if (canAct && !answering && last?.role === 'tool' && last.tool_name === 'execute_app_command') {
+      const query = await discoveryRequest(
+        last.content,
+        payload.context,
+        payload.prompt,
+        !!(editing && plan.pending),
+        model,
+        requestSignal,
+        think,
+        modelContext,
+      )
+      if (query)
+        return {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { type: 'function', function: { name: 'get_app_commands', arguments: query } },
+          ],
+        }
+    }
+    if (drawingReview) {
+      // 현재 화면에서 실제 명령을 공개한 경우에만 작도 중 공통 도구 탐색과 실행 허용
+      const capabilities = JSON.parse(payload.context)?.capabilities
+      activeTools = activeTools.filter(
+        (tool) =>
+          followsDrawing(tool) ||
+          (capabilities?.discovery === 'get_app_commands' &&
+            tool.function.name === 'get_app_commands') ||
+          (capabilities?.execution === 'execute_app_command' &&
+            tool.function.name === 'execute_app_command'),
+      )
+    }
+
     let reviewContext: { role: string; content: string }[] = []
     /** 문맥 또는 도구 구문 오류 복구에서도 실행 없이 동일 추론 요청만 재구성하는 전송 */
     const chat = (
@@ -209,21 +319,27 @@ export const aiPropose = async (
       if (!contextLimit && capabilities.context && capabilities.context < CONTEXT_TOKENS)
         contextLimit = capabilities.context
       const contextTokens = contextLimit ?? CONTEXT_TOKENS
+      // 작은 문맥에서는 확장된 도구 계약의 비용만큼 출력 예산을 조정해 관찰 이력 보존
+      const compactTools = contextLimit ? compactToolDescriptions(activeTools) : undefined
+      const toolCost = compactTools ? estimateTokens(compactTools) : 0
       const outputTokens = contextLimit
-        ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor(contextTokens / 4))
+        ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor((contextTokens - toolCost) / 4))
         : OUTPUT_TOKENS
+      if (outputTokens <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
       const inputTokens = contextLimit
         ? contextTokens - outputTokens - CONTEXT_TEMPLATE_RESERVE
         : INPUT_TOKENS
       // 긴 단일 질문이 도구 설명에 밀리지 않도록 매개변수 계약을 보존한 축약
       const compact = contextLimit || estimateTokens(payload.prompt) > inputTokens / 3
-      const requestTools = compact ? compactToolDescriptions(activeTools) : activeTools
+      const requestTools =
+        compactTools ?? (compact ? compactToolDescriptions(activeTools) : activeTools)
 
       const prepared = prepareChatMessages(messages, payload.context, supportsTools, {
         recovery,
         target: retry === 'observation' ? 'answer' : plan?.target,
         clarify: retry === 'printedTool',
         review: retry === 'decision',
+        plainMap,
         activeTools: requestTools,
         inputTokens,
       })
@@ -301,6 +417,22 @@ export const aiPropose = async (
       }
       recovered = true
     }
+    // 도면 관찰 전의 도구를 다시 요청하면 전체 호출을 폐기하고 현재 계약으로만 한 번 재판단
+    /** 현재 추론에 실제로 제공된 도구인지 확인 */
+    const offered = (name: string) => activeTools.some((tool) => tool.function.name === name)
+    if (
+      !recovered &&
+      drawingReview &&
+      activeTools.length &&
+      result.done &&
+      result.done_reason !== 'length' &&
+      Array.isArray(result.message?.tool_calls) &&
+      result.message.tool_calls.some((call) => !offered(call?.function?.name))
+    ) {
+      requestSignal.throwIfAborted()
+      result = await chat(false, undefined, 'decision')
+      recovered = true
+    }
     // 변경 후 빈 응답은 관찰 결과 확인만 한 번 재요청하고 편집 재실행 차단
     if (
       !recovered &&
@@ -326,10 +458,12 @@ export const aiPropose = async (
       !result.message?.tool_calls?.length &&
       typeof result.message?.content === 'string' &&
       result.message.content.includes('\x60\x60\x60') &&
-      activeTools.some((tool) => result.message?.content?.includes(tool.function.name))
+      ((editing && plan.pending) ||
+        activeTools.some((tool) => result.message?.content?.includes(tool.function.name)))
     if (
       !recovered &&
-      messages.at(-1)?.role === 'user' &&
+      (messages.at(-1)?.role === 'user' ||
+        (editing && plan.pending && needsReview('', last, true))) &&
       printedTool() &&
       result.done_reason !== 'length'
     ) {
@@ -346,8 +480,7 @@ export const aiPropose = async (
       result.done_reason !== 'length' &&
       !result.message?.tool_calls?.length &&
       typeof result.message?.content === 'string' &&
-      (needsReview(result.message.content, messages.at(-1)) ||
-        (editing && plan.pending && messages.at(-1)?.role === 'user'))
+      needsReview(result.message.content, messages.at(-1), editing && plan.pending)
     ) {
       requestSignal.throwIfAborted()
       const decision = await reviewReply(
@@ -386,7 +519,7 @@ export const aiPropose = async (
         (call) =>
           !supportsTools ||
           !call?.function ||
-          !activeTools.some((tool) => tool.function.name === call.function?.name) ||
+          !offered(call.function.name) ||
           !call.function.arguments ||
           typeof call.function.arguments !== 'object' ||
           Array.isArray(call.function.arguments),

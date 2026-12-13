@@ -10,14 +10,13 @@ import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 
 import type { Conversation } from '@/features/ai-assistant/model/useConversation.ts'
-import { parseDrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
 import { MAX_GLB_REFERENCE_IMAGES } from '@/features/ai-assistant/model/glbTypes.ts'
 import { prepareGlbImage } from '@/features/ai-assistant/model/glbImages.ts'
-import { emptyFacilityDocument } from '@bem/map3d'
 import { prepareDrawing } from '@/features/drawing-import/model/drawing.ts'
 import {
   patchDrawingObjects,
   drawingFacility,
+  drawingClearance,
   validateDrawingMap,
   type DrawingFinding,
 } from '@/features/drawing-import/model/enrichment.ts'
@@ -68,8 +67,7 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
     curves: true,
     tiles: 12,
     radius: 0,
-    vehicleWidth: 900,
-    clearance: 150,
+    ...drawingClearance(editor.document),
   })
 
   // 도면 및 맵 검증에서 발견한 문제 목록의 얕은 반응형 참조
@@ -274,17 +272,11 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
     return images
   }
 
-  /**
-   * 모델이 선택한 경로 복원에 한해 이번 대화의 명시적 치수와 포트 조건 보존
-   * @param question 사용자 입력 원문
-   * @returns 동일 문서와 첨부에서 확인한 보조 인수
-   */
-  const traceParameters = (question: string) => {
-    const map = editor.document
-    if (traceDocument !== map || !attachment.value) return
-    if (map.drawing && map.drawing.id !== attachment.value.id) return
-    return parseDrawingRequest(question)
-  }
+  /** 동일 대화에서 생성한 문서에만 후속 도면 부분 변경 허용 */
+  const canReuseTrace = () =>
+    traceDocument === editor.document &&
+    !!attachment.value &&
+    editor.document.drawing?.id === attachment.value.id
 
   /** 세션 변경 시 미완료 읽기와 원본 연결 해제 */
   const clear = () => {
@@ -308,6 +300,14 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
   watch(
     () => editor.document,
     (next, previous) => {
+      // 다른 도면이나 복원된 이력에 속한 검토 조건만 동기화
+      if (
+        next.drawing?.id !== previous.drawing?.id ||
+        next.drawing?.vehicleWidthMm !== previous.drawing?.vehicleWidthMm ||
+        next.drawing?.clearanceMm !== previous.drawing?.clearanceMm
+      )
+        Object.assign(drawingSettings.value, drawingClearance(next))
+
       // 변경 전 포트의 식별자와 좌표를 빠르게 조회하기 위한 맵
       const oldPorts = new Map(previous.ports.map((port) => [port.id, port]))
 
@@ -328,9 +328,6 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
 
       // 새 맵 문서에 연결된 기존 설비 편집 세션 조회
       const snapshot = sceneSessions.get(next)
-      // 동일 도면이면 현재 설비 문서를 유지하고 다른 도면이면 빈 설비 문서를 기준으로 선택
-      const baseline =
-        next.drawing?.id === previous.drawing?.id ? facility.document : emptyFacilityDocument()
 
       // Vue의 다음 갱신 시점에 삼차원 문서 변경을 처리하여 현재 맵 상태와 동기화
 
@@ -344,7 +341,17 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
           internalDrawingChange = true
           facility.restoreSession(snapshot)
           internalDrawingChange = false
-        } else if (next.drawing?.objects) {
+        } else if (
+          (portsChanged &&
+            facility.document.instances.some((item) => item.portId && oldPorts.has(item.portId))) ||
+          ((next.drawing?.objects || previous.drawing?.objects) &&
+            (previous.drawing?.id !== next.drawing?.id ||
+              portsChanged ||
+              previous.units !== next.units ||
+              previous.drawing?.scaleMmPerPixel !== next.drawing?.scaleMmPerPixel ||
+              JSON.stringify(previous.drawing?.frame) !== JSON.stringify(next.drawing?.frame) ||
+              JSON.stringify(previous.drawing?.objects) !== JSON.stringify(next.drawing?.objects)))
+        ) {
           // 복원할 세션이 없고 인식 객체가 존재하면 도면을 기준으로 설비 문서 재구성
           try {
             // 도면 기반 설비 생성에 따른 내부 변경 상태 활성화
@@ -352,89 +359,24 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
 
             facility.commit((document) => {
               // 현재 도면과 기존 설비 문서를 기준으로 삼차원 배치 데이터 생성
-              const generated = drawingFacility(
-                next,
-                baseline,
-                next.drawing?.id === previous.drawing?.id ? previous : undefined,
-              )
+              const generated = drawingFacility(next, document, previous)
 
               // 생성된 설비 문서에 현재 편집 중인 맵의 파일명 참조 설정
-              generated.mapRef.name = editor.sourceName
+              if (next.drawing) generated.mapRef.name = editor.sourceName
 
               // 설비 편집기의 커밋 흐름을 통해 생성한 데이터를 기존 문서에 반영
               Object.assign(document, generated)
             })
 
-            // 내부 설비 변경 처리 완료 후 사용자 편집 감시 정상화
-            internalDrawingChange = false
-
             // 생성된 설비 편집 상태를 현재 맵 문서의 복원 세션으로 보관
             sceneSessions.set(next, facility.captureSession())
           } catch (cause) {
-            // 설비 생성 실패 시 내부 변경 표시 해제 및 오류 내용 전달
-            internalDrawingChange = false
             editor.message = `도면 3D 동기화 실패 · ${userMessage(cause, '도면을 분석할 수 없습니다. 첨부 파일을 확인해 주세요.')}`
+          } finally {
+            internalDrawingChange = false
           }
         }
 
-        // 도면 없이 포트만 편집된 경우 포트에 연결된 설비의 위치와 참조 관계 갱신
-        if (!snapshot && !next.drawing && portsChanged) {
-          // 변경된 맵 문서의 포트 식별자별 최신 좌표 조회용 맵
-          const ports = new Map(next.ports.map((port) => [port.id, port]))
-
-          // 이전 맵에 존재했던 포트와 연결된 설비 인스턴스만 동기화 대상으로 확인
-          const attached = facility.document.instances.filter(
-            (instance) => instance.portId && oldPorts.has(instance.portId),
-          )
-
-          // 연결된 설비가 있을 때만 설비 문서 커밋과 좌표 갱신 수행
-          if (attached.length) {
-            internalDrawingChange = true
-
-            try {
-              facility.commit((document) => {
-                // 설비 인스턴스별 포트 연결 관계를 확인하여 위치 갱신
-                for (const instance of document.instances) {
-                  // 포트와 연결되지 않은 일반 설비는 자동 위치 변경 대상에서 제외
-                  if (!instance.portId) continue
-
-                  // 연결 포트의 변경 전 정보와 변경 후 정보 조회
-                  const old = oldPorts.get(instance.portId)
-                  const port = ports.get(instance.portId)
-
-                  // 이전 맵에서 해당 포트를 찾지 못하면 기존 설비 상태 유지
-                  if (!old) continue
-
-                  // 참조하던 포트가 삭제된 경우 설비 자체는 유지하고 연결 정보와 오프셋만 제거
-                  if (!port) {
-                    delete instance.portId
-                    delete instance.portOffset
-                    continue
-                  }
-
-                  // 기존 오프셋이 없으면 변경 전 포트 좌표와 설비 위치의 차이를 상대 위치로 계산
-                  const offset = instance.portOffset ?? {
-                    x: instance.position.x - old.x,
-                    y: instance.position.y - old.y,
-                    z: instance.position.z,
-                  }
-
-                  // 포트 기준 상대 위치를 저장하여 이후 포트 이동 시에도 배치 간격 유지
-                  instance.portOffset = offset
-
-                  // 최신 포트 좌표에 상대 오프셋을 합산하여 설비의 평면 위치 갱신
-                  instance.position.x = port.x + offset.x
-                  instance.position.y = port.y + offset.y
-                }
-              })
-            } finally {
-              // 동기화 도중 오류가 발생하더라도 내부 편집 상태 해제
-              internalDrawingChange = false
-            }
-          }
-          // 포트 변경이 반영된 설비 편집 세션을 현재 맵 문서에 연결
-          sceneSessions.set(next, facility.captureSession())
-        }
         // 현재 맵과 동일한 도면 첨부만 검증에 사용하고 차량 폭 및 여유 간격 기준으로 문제 목록 재계산
         findings.value = validateDrawingMap(
           next,
@@ -444,8 +386,8 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
         )
       })
     },
-    // 맵 문서 참조가 변경되는 즉시 이전 세션을 기록할 수 있도록 동기 감시 적용
-    { flush: 'sync' },
+    // 문서와 변경 번호가 모두 확정된 뒤 같은 트랜잭션의 마지막 상태만 동기화
+    { flush: 'pre' },
   )
 
   let active = true
@@ -468,7 +410,7 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
     requireDrawing,
     consumeAttachments,
     applyDrawingAttachment,
-    traceParameters,
+    canReuseTrace,
     clear,
     internal,
     invalidate,

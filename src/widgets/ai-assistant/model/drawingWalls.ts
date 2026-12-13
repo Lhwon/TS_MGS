@@ -202,16 +202,6 @@ export const createWallDraft = async (
   if (thicknessMm >= Math.min(widthMm, span)) throw Error('벽 두께가 외곽 크기보다 작아야 합니다.')
   if (!getAppCommandContracts().some((c) => c.id === 'scene.building-view')) {
     await executeAppCommand('workspace.mode', { mode: 'facility' })
-    // 비동기 Studio가 명령을 등록할 때까지 대기하며 취소와 문서 교체 감시
-    const deadline = performance.now() + 5000
-    while (!getAppCommandContracts().some((command) => command.id === 'scene.building-view')) {
-      check()
-      if (performance.now() > deadline)
-        throw Error('3D 편집 화면을 준비하지 못했습니다. 다시 시도해 주세요.')
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 40)
-      })
-    }
     check()
   }
   await executeAppCommand('scene.building-view', { view: 'structure' })

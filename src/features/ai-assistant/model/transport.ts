@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
+import type { RouteMeasurement } from '@/shared/desktop/bridge.d.ts'
 import type { AssistantStatus } from '@/shared/desktop/assistant.d.ts'
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
 import type { DrawingVision } from '@/entities/map/model/map.ts'
@@ -176,6 +177,10 @@ export const requestProposal = async (
 /**
  * 도면 비전 해석의 취소와 데스크톱 브리지를 연결하는 이미지 요청
  * @param image 축소한 도면의 데이터 주소
+ * @param task 전체 또는 개별 객체 분석 범위
+ * @param model 현재 선택한 추론 모델
+ * @param instruction 도면에서 확인할 사용자 지정 조건
+ * @param measurements 도면 원본의 색상별 연결망 관측값
  * @param signal 요청 취소 신호
  * @returns 색상과 의미 해석
  */
@@ -184,8 +189,10 @@ export const analyzeDrawing = async (
   signal: AbortSignal,
   task: 'overview' | 'objects' = 'overview',
   model?: string,
+  measurements?: RouteMeasurement[],
+  instruction?: string,
 ): Promise<DrawingVision> => {
-  const payload = { id: crypto.randomUUID(), image, task, model }
+  const payload = { id: crypto.randomUUID(), image, task, model, measurements, instruction }
   if (!window.desktop)
     return (await webRequest('drawing', {
       method: 'POST',

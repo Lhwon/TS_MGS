@@ -23,7 +23,6 @@ import { type AssistantToolCall } from '@/features/ai-assistant/model/proposal.t
 import { mapGeometryKey, designRack, type FacilityAsset, resolveFacilityInstance } from '@bem/map3d'
 import { createLayout, type LayoutOptions } from '@/features/drawing-import/model/layout.ts'
 import { recognizeDrawing } from '@/features/drawing-import/model/recognition.ts'
-import type { DrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
 import { inspectRouteCandidates, scaleDrawingMap } from '@/features/drawing-import/model/drawing.ts'
 import { supportedDimensionLine } from '@/features/drawing-import/model/routePlan.ts'
 import {
@@ -31,6 +30,11 @@ import {
   type CadDrawingSummary,
 } from '@/features/drawing-import/model/types.ts'
 import { type DrawingFinding } from '@/features/drawing-import/model/enrichment.ts'
+import { previewLegacy } from '@/entities/map/model/legacy.ts'
+import { reviewPlacement } from '@/entities/facility/placementReview.ts'
+import { emptyAreas } from '@/entities/map/model/areas.ts'
+import { mapProfile, snapshotProfile } from '@/entities/map/model/mapProfile.ts'
+import { executeDraft, pathEdits, validateEditFields } from './draftTools.ts'
 import { executeDrawingTool } from '@/widgets/ai-assistant/model/drawingTools.ts'
 import { expandCurveSelection } from '@/entities/map/model/curveSelection.ts'
 import { type MapDocument } from '@/entities/map/model/map.ts'
@@ -48,12 +52,27 @@ type MapChanges = ReturnType<ReturnType<typeof useEditor>['applyMapEdits']>
  * @returns 입력 순서와 관계없는 실제 문서 값의 제한된 표본
  */
 const mapEvidence = (map: MapDocument, changed: MapChanges) => {
-  const sample = changed.slice(0, 20)
+  const sample = changed.filter((item) => item.operation !== 'delete').slice(0, 20)
+  const portIds = new Set(sample.filter((item) => item.entity === 'port').map((item) => item.id))
+  const shapeIds = new Set(
+    sample.filter((item) => item.entity === 'shape').map((item) => Number(item.id)),
+  )
   const nodes = new Set(sample.filter((c) => c.entity === 'node').map((c) => Number(c.id)))
   const edges = new Set(sample.filter((c) => c.entity === 'edge').map((c) => c.id))
   return {
     units: map.units,
-    truncated: changed.length > sample.length,
+    truncated: changed.length > 20,
+    deleted: changed.filter((item) => item.operation === 'delete').slice(0, 20),
+    ports: portIds.size
+      ? map.ports
+          .filter((port) => portIds.has(port.id))
+          .map(({ id, nodeId, x, y, width, height }) => ({ id, nodeId, x, y, width, height }))
+      : [],
+    shapes: shapeIds.size
+      ? map.shapes
+          ?.filter((shape) => shapeIds.has(shape.id))
+          .map(({ id, type, x1, y1, x2, y2 }) => ({ id, type, x1, y1, x2, y2 }))
+      : [],
     nodes: nodes.size
       ? map.nodes.filter((n) => nodes.has(n.id)).map(({ id, x, y }) => ({ id, x, y }))
       : [],
@@ -97,8 +116,9 @@ const creationKey = (operations: unknown) => {
 
 interface Options {
   model?: string
-  trace?: DrawingRequest
+  reuseTrace?: boolean
   inspectRoutes?: boolean
+  drawingRequest?: string
   context: () => ReturnType<typeof agentContext>
   drawing: () => Promise<DrawingAttachment>
   internal: (value: boolean) => void
@@ -131,6 +151,21 @@ export const agentContext = (attachment?: DrawingAttachment, cadDrawing?: CadDra
   const available = listAppCommands({ limit: 1 })
   return {
     capabilities: {
+      // 빈 문서나 웹 실행 환경에서 조회할 수 없는 자료는 추론 도구에서 제외
+      mapDetails: !!(
+        map.portGroups?.length ||
+        Object.values(map.areas ?? {}).some((rows) => rows.length) ||
+        map.nodes.length ||
+        map.edges.length ||
+        map.ports.length ||
+        map.shapes?.length ||
+        map.drawing?.objects?.length ||
+        facility.document.assets.length ||
+        facility.document.instances.length ||
+        facility.document.floors?.length
+      ),
+      mapProfile: !!(map.nodes.length || editor.projectProfile),
+      mapVersions: !!(editor.projectToken && window.desktop?.readMapSample),
       discovery: 'get_app_commands',
       execution: 'execute_app_command',
       commands: getAppCommandContracts().filter(
@@ -145,6 +180,14 @@ export const agentContext = (attachment?: DrawingAttachment, cadDrawing?: CadDra
       name: editor.sourceName,
       units: map.units,
       readOnly: editor.readOnly,
+      editBlockReason: editor.editBlockReason,
+      tool: editor.tool,
+      drawingOptions: { ...editor.drawingOptions },
+      curveOptions: { ...editor.curveOptions },
+      areas: Object.fromEntries(
+        Object.entries(map.areas ?? {}).map(([key, list]) => [key, list.length]),
+      ),
+      portGroups: map.portGroups?.length ?? 0,
       nodes: map.nodes.length,
       edges: map.edges.length,
       ports: map.ports.length,
@@ -181,6 +224,11 @@ export const agentContext = (attachment?: DrawingAttachment, cadDrawing?: CadDra
           name: map.drawing.name,
           calibrated: map.units === 'mm',
           objects: map.drawing.objects?.length ?? 0,
+          scaleMmPerPixel: map.drawing.scaleMmPerPixel,
+          reviewCount:
+            map.drawing.objects?.filter((object) => object.status === 'review').length ?? 0,
+          vehicleWidthMm: map.drawing.vehicleWidthMm,
+          clearanceMm: map.drawing.clearanceMm,
         }
       : null,
     layout: map.layout
@@ -226,19 +274,56 @@ const readContext = (args: Record<string, unknown>) => {
     instances: facility.document.instances,
     floors: facility.document.floors ?? [],
     shapes: map.shapes ?? [],
+    portGroups: map.portGroups ?? [],
+    parts: facility.document.assets.find((asset) => asset.id === args.assetId)?.parts ?? [],
+    fillets: map.drawing?.fillets ?? [],
   }
-  const rows = tables[String(args.entity)]
+  if (
+    args.entity === 'parts' &&
+    !facility.document.assets.some((asset) => asset.id === args.assetId)
+  )
+    throw new Error('부품을 조회할 모델 ID를 확인하세요.')
+  const areas = map.areas ?? emptyAreas()
+  if (typeof args.entity === 'string' && Object.hasOwn(areas, args.entity))
+    tables[args.entity] = areas[args.entity as keyof typeof areas].map((row, index) => ({
+      number: index + 1,
+      ...row,
+    }))
+  const rows = Object.hasOwn(tables, String(args.entity)) ? tables[String(args.entity)] : undefined
   if (!rows) throw new Error('조회할 객체 종류를 확인하세요.')
   const query = String(args.query ?? '').toLowerCase()
-  const filtered = query
-    ? rows.filter((row) => JSON.stringify(row).toLowerCase().includes(query))
-    : rows
+  // 검증 결과에서 전달된 식별자는 본문 검색과 분리하여 부분 일치로 인한 오조회 방지
+  const id = args.id
+  if (id !== undefined && (query || typeof id !== 'string' || !id.trim()))
+    throw new Error('객체 ID 또는 검색어 중 하나를 지정하세요.')
+  const key =
+    args.entity === 'fillets'
+      ? 'corner'
+      : Object.hasOwn(areas, String(args.entity))
+        ? 'number'
+        : 'id'
+  const filtered =
+    id !== undefined
+      ? rows.filter(
+          (row) =>
+            row &&
+            typeof row === 'object' &&
+            Object.hasOwn(row, key) &&
+            String(Reflect.get(row, key)) === id,
+        )
+      : query
+        ? rows.filter((row) => JSON.stringify(row).toLowerCase().includes(query))
+        : rows
   const offset = Math.max(0, Math.trunc(Number(args.offset) || 0))
   const limit = Math.max(1, Math.min(100, Math.trunc(Number(args.limit) || 30)))
   return {
     total: filtered.length,
     offset,
     rows: filtered.slice(offset, offset + limit),
+    placementReview:
+      args.entity === 'instances' && typeof id === 'string' && filtered.length
+        ? reviewPlacement(facility.document, facility.document, map.ports, id)
+        : undefined,
     hasMore: offset + limit < filtered.length,
   }
 }
@@ -339,8 +424,48 @@ export const executeAgentTool = async (
       (!Number.isFinite(args[key]) || Math.abs(Number(args[key])) > 1e9)
     )
       throw new Error(`${key} 수치를 확인하세요.`)
-  if (name === 'get_map_context')
-    return args.entity === 'summary' ? options.context() : readContext(args)
+  if (name === 'inspect_map_profile') {
+    // 지도 본문은 로컬 파서에서만 처리하고 추론 모델에는 통계만 전달
+    const offset = args.versionOffset
+    if (offset !== undefined) {
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+        throw Error('저장 지도 순번을 확인하세요.')
+      if (!editor.projectToken || !window.desktop?.readMapSample)
+        throw Error('활성 데스크톱 프로젝트가 필요합니다.')
+      const { versions, content } = await window.desktop.readMapSample(editor.projectToken, offset)
+      request.signal.throwIfAborted()
+      if (!isCurrent()) throw Error('조회 중 프로젝트 또는 지도가 변경되었습니다.')
+      if (content === undefined) return { versions, offset, available: false, mapChanged: false }
+
+      try {
+        const profile = mapProfile(previewLegacy(content, 'sample.jmapx'))
+        return {
+          versions,
+          offset,
+          available: true,
+          profile,
+          mapChanged: false,
+          scope: '선택한 버전의 지도 본문 통계. 별도 영역 및 그룹 파일은 미포함.',
+        }
+      } catch {
+        throw Error('선택한 버전의 지도 구조를 해석할 수 없습니다.')
+      }
+    }
+    return {
+      saved: editor.projectProfile ?? null,
+      current: snapshotProfile(map),
+      scope:
+        '활성 프로젝트에서 연 지도와 현재 문서의 관측 통계. 직선 간격과 포트 이격 거리는 각 지도 단위 기준이며 설계 지시가 아닙니다.',
+      mapChanged: false,
+    }
+  }
+  if (name === 'get_map_context') {
+    if (args.entity !== 'summary') return readContext(args)
+
+    // 명령 카탈로그는 전용 도구에서만 조회하고 지도 관찰 문맥의 잘림 방지
+    const { capabilities: _capabilities, ...summary } = options.context()
+    return summary
+  }
   if (name === 'search_mgs_training') return searchMgsTraining(String(args.query ?? ''))
   if (name === 'audit_port_references') {
     const { checked, issues } = auditPortReferences(
@@ -386,9 +511,33 @@ export const executeAgentTool = async (
   }
   if (name === 'subdivide_paths') {
     editor.requireEditable()
+    if (
+      !['selection', 'edges', 'all'].includes(String(args.scope)) ||
+      typeof args.scope !== 'string' ||
+      typeof args.spacingMm !== 'number'
+    )
+      throw new Error('분할 범위와 간격을 지정하세요.')
+    if (args.scope !== 'edges' && args.edgeIds !== undefined)
+      throw new Error('경로 목록과 분할 범위가 일치하지 않습니다.')
     const selected = args.scope === 'selection' ? editor.selectedNodeIds : undefined
-    if (selected && !selected.length) throw new Error('선택한 노드가 없습니다.')
-    const output = mutate(() => editor.applyPathSpacing(Number(args.spacingMm), selected))
+    const exact = selected && editor.selectedEdge ? [editor.selectedEdge.id] : args.edgeIds
+    if (selected && !selected.length && !exact) throw new Error('선택한 노드가 없습니다.')
+    if (
+      args.scope === 'edges' &&
+      (!Array.isArray(exact) ||
+        !exact.length ||
+        exact.length > 200 ||
+        exact.some((id) => typeof id !== 'string'))
+    )
+      throw new Error('분할할 경로 ID를 확인하세요.')
+    const spacing = args.spacingMm
+    const output = mutate(() =>
+      editor.applyPathSpacing(
+        spacing,
+        exact ? undefined : selected,
+        Array.isArray(exact) ? exact : undefined,
+      ),
+    )
     return {
       ...(map === editor.document ? { status: 'noop' } : {}),
       added: output.added,
@@ -399,7 +548,11 @@ export const executeAgentTool = async (
       state: options.context(),
     }
   }
-  if (name === 'measure_path') return shortestMapPath(map, Number(args.from), Number(args.to))
+  if (name === 'measure_path') {
+    const basis = args.basis ?? 'editor'
+    if (basis !== 'editor' && basis !== 'planning') throw new Error('경로 확인 기준을 선택하세요.')
+    return { basis, ...shortestMapPath(map, Number(args.from), Number(args.to), [], basis) }
+  }
   if (name === 'edit_selection') {
     const context = options.context().selection
     if (args.operation === 'inspect') return context
@@ -556,7 +709,30 @@ export const executeAgentTool = async (
       ? await inspectRouteCandidates(drawing, request.signal, options.progress)
       : undefined
     request.signal.throwIfAborted()
-    const vision = await inspect(drawing.visionImage, request.signal)
+    // 시각 판단 전에도 원본에서 확인한 수치 제공. 추적 실패 메시지는 측정값에서 제외
+    const measurements = routeCandidates?.flatMap((item) =>
+      item.pixels === undefined
+        ? []
+        : [
+            {
+              color: item.color,
+              pixels: item.pixels,
+              components: item.maskComponents,
+              segments: item.segments,
+              junctions: item.junctions,
+              largestConnectedPercent: item.largestConnectedPercent,
+              meanBandPixels: item.meanBandPixels,
+            },
+          ],
+    )
+    const vision = await analyzeDrawing(
+      drawing.visionImage,
+      request.signal,
+      'overview',
+      options.model,
+      measurements,
+      options.drawingRequest,
+    )
     request.signal.throwIfAborted()
     if (!isCurrent()) throw Error('도면 분석 중 지도가 변경되었습니다.')
     drawing.vision = vision
@@ -569,6 +745,10 @@ export const executeAgentTool = async (
       summary,
       uncertainty,
       routeCandidates,
+      projectProfile: options.inspectRoutes ? editor.projectProfile : undefined,
+      evidence: routeCandidates?.length
+        ? 'routeColor는 시각 추정, routeCandidates는 원본 색상별 연결 측정값입니다. 서로 다르면 사용자의 지시, 연결성, 분포를 함께 검토하세요. 측정만으로 주행 용도가 확정되지 않습니다.'
+        : undefined,
       ...details,
       references,
       dimensionCandidatesRejected: candidates.length - references.length,
@@ -617,9 +797,24 @@ export const executeAgentTool = async (
         : '화면에 맞춘 임시 참고 배치이며 실제 치수는 미확정',
     }
   }
-  if (name === 'edit_map') {
-    const removals = Array.isArray(args.operations)
-      ? args.operations.filter((item) => item?.operation === 'delete')
+  const polyline = name === 'draw_map' && args.operation === 'polyline'
+  if (name === 'draw_map' && !polyline) return mutate(() => executeDraft(editor, args))
+  if (name === 'edit_map' || polyline) {
+    // 생성된 노드가 점유한 좌표를 검사하기 전에 동일 요청과 문서에서의 재전송 판별
+    const key = creationKey(polyline ? [{ operation: 'create', path: args }] : args.operations)
+    const previous = creations.get(request)
+    if (key && previous?.map === map && previous.key === key)
+      return {
+        replayed: true,
+        existing: previous.changed,
+        observed: mapEvidence(map, previous.changed),
+        message:
+          '이미 생성된 동일 객체입니다. 반환된 ID를 사용해 다음 단계로 진행하거나 결과를 조회하세요.',
+      }
+    const operations = polyline ? pathEdits(map, args) : args.operations
+    validateEditFields(operations)
+    const removals = Array.isArray(operations)
+      ? operations.filter((item) => item?.operation === 'delete')
       : []
     if (removals.length) {
       editor.requireEditable()
@@ -638,21 +833,11 @@ export const executeAgentTool = async (
       )
         return cancelled
     }
-    const key = creationKey(args.operations)
-    const previous = creations.get(request)
-    if (key && previous?.map === map && previous.key === key)
-      return {
-        replayed: true,
-        existing: previous.changed,
-        observed: mapEvidence(map, previous.changed),
-        message:
-          '이미 생성된 동일 객체입니다. 반환된 ID를 사용해 다음 단계로 진행하거나 결과를 조회하세요.',
-      }
-    const changed = mutate(() => editor.applyMapEdits(args.operations))
+    const changed = mutate(() => editor.applyMapEdits(operations))
     if (map === editor.document) return unchanged
     if (key) creations.set(request, { map: editor.document, key, changed })
     else creations.delete(request)
-    return { changed, ...(key ? { observed: mapEvidence(editor.document, changed) } : {}) }
+    return { changed, observed: mapEvidence(editor.document, changed) }
   }
   if (name === 'history') {
     if (!['undo', 'redo'].includes(String(args.direction)))
@@ -878,33 +1063,25 @@ const editEquipment = (args: Record<string, unknown>, mutate: (change: () => voi
     const height = Number(args.height)
     if (![width, depth, height].every((value) => Number.isFinite(value) && value > 0))
       throw new Error('모델의 폭과 깊이 및 높이가 필요합니다. 실제 크기를 자연스럽게 질문하세요.')
-    if (kind === 'rack' || kind === 'shelf')
+    if (
+      ![args.bays, args.levels, args.frame].every(
+        (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+      ) ||
+      Number(args.bays) * Number(args.levels) > 500 ||
+      Number(args.frame) >= Math.min(width, depth, height)
+    )
+      throw new Error('부품 배열 또는 유효한 프레임 두께와 열·단 수가 필요합니다.')
+    if (args.frame !== undefined && (kind === 'rack' || kind === 'shelf'))
       asset = designRack(id, name, kind, {
         width,
         depth,
         height,
-        bays: Number(args.bays) || 1,
-        levels: Number(args.levels) || 3,
-        frame: Math.max(1, Math.min(40, Math.floor(Math.min(width, depth, height / 3) / 5))),
-        color: '#8296ad',
+        bays: Number(args.bays),
+        levels: Number(args.levels),
+        frame: Number(args.frame),
+        color: String(args.color ?? '#8296ad'),
       })
-    else
-      asset = {
-        id,
-        name,
-        kind,
-        parts: [
-          {
-            id: 'body',
-            name: '본체',
-            shape: 'box',
-            position: { x: 0, y: 0, z: height / 2 },
-            size: { x: width, y: depth, z: height },
-            rotation: 0,
-            color: '#8296ad',
-          },
-        ],
-      }
+    else throw new Error('부품 배열 또는 프레임의 두께와 열·단 수를 명시하세요.')
   }
   mutate(() =>
     facility.setAsset(asset, {

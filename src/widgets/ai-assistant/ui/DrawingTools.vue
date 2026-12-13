@@ -50,7 +50,7 @@ const draft = ref<
     width: number
     height: number
     rotation: number
-    heightMm: number
+    heightMm?: number
   }
 >({
   label: '',
@@ -61,7 +61,6 @@ const draft = ref<
   width: 0,
   height: 0,
   rotation: 0,
-  heightMm: 1800,
   status: 'review',
 })
 /** 지도 단위의 수정값을 원본 픽셀 좌표로 환산하는 인식 객체 적용 */
@@ -74,7 +73,7 @@ const apply = () => {
     kind: value.kind,
     ...drawingObjectPixelBox(props.map.drawing, value),
     rotation: value.rotation,
-    heightMm: value.heightMm,
+    heightMm: typeof value.heightMm === 'number' ? value.heightMm : undefined,
     status: value.status,
   })
 }
@@ -114,7 +113,7 @@ watch(selected, (object) => {
     width: Math.round(bounds.width),
     height: Math.round(bounds.height),
     rotation: object.rotation,
-    heightMm: object.heightMm ?? (object.kind === 'conveyor' ? 700 : 1800),
+    heightMm: object.heightMm,
     status: object.status,
   }
 })
@@ -330,7 +329,7 @@ watch(selected, (object) => {
               <input
                 v-model.number="draft[key]"
                 type="number"
-                required
+                :required="key !== 'heightMm'"
                 :min="['width', 'height', 'heightMm'].includes(key) ? 1 : undefined"
               />
             </label>

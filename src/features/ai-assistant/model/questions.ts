@@ -9,10 +9,17 @@ export interface AgentChoice {
   id: string
   label: string
 }
+// 도구 인수 검증과 모델에 전달하는 오류 안내의 입력 종류 동기화
+const fieldTypes = ['text', 'number', 'select', 'multiselect', 'boolean'] as const
+
+/** 모델이 지정한 입력 종류의 계약 일치 여부 검증 */
+const isFieldType = (value: unknown): value is AgentField['type'] =>
+  fieldTypes.some((type) => type === value)
+
 export interface AgentField {
   id: string
   label: string
-  type: 'text' | 'number' | 'select' | 'multiselect' | 'boolean'
+  type: (typeof fieldTypes)[number]
   required: boolean
   placeholder?: string
   units: string[]
@@ -65,11 +72,10 @@ export const parseAgentQuestion = (input: Record<string, unknown>): AgentQuestio
   if (input.fields !== undefined && (!Array.isArray(input.fields) || input.fields.length > 6))
     throw new Error('한 번에 입력 항목 6개까지 질문할 수 있습니다.')
   const fields: AgentField[] = ((input.fields as Record<string, unknown>[]) ?? []).map((item) => {
-    if (
-      !item ||
-      !['text', 'number', 'select', 'multiselect', 'boolean'].includes(String(item.type))
-    )
-      throw new Error('지원하지 않는 질문 입력 종류입니다.')
+    if (!item || !isFieldType(item.type))
+      throw new Error(
+        `지원하지 않는 질문 입력 종류입니다. fields[].type 허용값은 ${fieldTypes.join(', ')}입니다.`,
+      )
     const options = choices(item.options, 200)
     if (['select', 'multiselect'].includes(String(item.type)) && !options.length)
       throw new Error('선택할 항목을 조회한 후 선택지를 제공하세요.')
@@ -85,7 +91,7 @@ export const parseAgentQuestion = (input: Record<string, unknown>): AgentQuestio
     const field: AgentField = {
       id,
       label: text(item.label, 200),
-      type: item.type as AgentField['type'],
+      type: item.type,
       required: item.required !== false,
       units,
       options,

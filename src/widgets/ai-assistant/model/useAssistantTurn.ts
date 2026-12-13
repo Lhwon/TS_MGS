@@ -9,6 +9,7 @@ import { userMessage } from '@/shared/lib/feedback.ts'
 import { nextTick, watch, onScopeDispose } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
+import { reviewPlacement } from '@/entities/facility/placementReview.ts'
 
 import type { DrawingAttachment } from '@/features/drawing-import/model/types.ts'
 import { prepareDrawing } from '@/features/drawing-import/model/drawing.ts'
@@ -22,6 +23,7 @@ import { useAssistantQuestions } from './useAssistantQuestions.ts'
 import { createWallDraft } from './drawingWalls.ts'
 import type { AgentQuestion } from '@/features/ai-assistant/model/questions.ts'
 import { searchMgsTraining } from '@/features/ai-assistant/model/mgsTraining.ts'
+import { reviewMap } from '@/entities/map/model/mapProfile.ts'
 import { agentContext, executeAgentTool, trainingCommands } from './tools.ts'
 
 // 실제 모델 생성 작업 이벤트별 표시 문구
@@ -414,10 +416,8 @@ export const useAssistantTurn = (
               })
             : await executeAgentTool(call, request, {
                 inspectRoutes: target === 'map',
-                trace:
-                  call.function.name === 'generate_drawing_map'
-                    ? drawing.traceParameters(question)
-                    : undefined,
+                drawingRequest: target === 'map' ? question : undefined,
+                reuseTrace: drawing.canReuseTrace(),
                 // 도구 실행 중 최신 맵과 이미지 및 CAD 첨부 문맥 조회
                 context: () => agentContext(attachment.value, cadAttachment.value),
                 // 원본 도면이 필요한 도구에서만 현재 도면 첨부를 조회하거나 복원
@@ -444,7 +444,23 @@ export const useAssistantTurn = (
           if (call.function.name === 'generate_drawing_map' && isCurrentRequest())
             drawing.rememberTrace()
           // 도구 실행 결과에 따른 화면 갱신을 기다린 이후 에이전트에 결과 전달
+          // 도구 호출 직후의 문서를 사용해 외부 편집과 분리된 관찰 결과 전달
+          const review =
+            isCurrentRequest() && mapBefore !== editor.document
+              ? reviewMap(mapBefore, editor.document, editor.projectProfile)
+              : undefined
+          const placementReview =
+            isCurrentRequest() && sceneBefore !== facility.document
+              ? reviewPlacement(sceneBefore, facility.document, editor.document.ports)
+              : undefined
           await nextTick()
+          if (
+            (review || placementReview) &&
+            result &&
+            typeof result === 'object' &&
+            !Array.isArray(result)
+          )
+            return { review, placementReview, ...result }
           return result
         },
         progress,

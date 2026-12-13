@@ -136,7 +136,9 @@ export const checkMeasurements = (
   calls: AssistantToolCall[],
 ): AssistantToolCall[] => {
   if (
-    !calls.some((call) => call.function.name === 'execute_app_command') ||
+    !calls.some((call) =>
+      ['execute_app_command', 'generate_drawing_map'].includes(call.function.name),
+    ) ||
     calls.some((call) => call.function.name === 'ask_user')
   )
     return calls
@@ -144,17 +146,27 @@ export const checkMeasurements = (
   try {
     commands = JSON.parse(context)?.capabilities?.commands
   } catch {
-    return calls
+    commands = []
   }
-  if (!Array.isArray(commands)) return calls
+
   const { lengths, confirmed } = observedLengths(history)
   for (const { function: fn } of calls) {
-    if (fn.name !== 'execute_app_command') continue
-    const contract = commands.find(
-      (cmd) => cmd?.id === fn.arguments.id && cmd.available !== false,
-    )?.parameters
+    // 전체 도면 크기는 명시한 인수만 확인하고 없는 축척을 먼저 요구하지 않음
+    const trace = fn.name === 'generate_drawing_map'
+    if (!trace && fn.name !== 'execute_app_command') continue
+    const contract = trace
+      ? {
+          required: ['widthMm', 'heightMm'].filter((key) => fn.arguments[key] !== undefined),
+          properties: {
+            widthMm: { type: 'number', unit: 'mm', description: '도면 전체 가로' },
+            heightMm: { type: 'number', unit: 'mm', description: '도면 전체 세로' },
+          },
+        }
+      : (Array.isArray(commands) ? commands : []).find(
+          (cmd) => cmd?.id === fn.arguments.id && cmd.available !== false,
+        )?.parameters
     if (!Array.isArray(contract?.required)) continue
-    const args = fn.arguments.arguments
+    const args = trace ? fn.arguments : fn.arguments.arguments
     const fields = []
     for (const id of contract.required) {
       const param = contract.properties?.[id]

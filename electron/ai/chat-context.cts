@@ -8,7 +8,7 @@ import type { AssistantHistory } from '../../src/shared/desktop/assistant.d.ts' 
   'resolution-mode': 'import',
 }
 import { measurements } from './measurements.cjs'
-import { tools, system } from '../assistant-tools.cjs'
+import { tools, system, compactSystem, reviewingDrawing } from '../assistant-tools.cjs'
 /** 출력 여유를 포함한 추론 문맥과 보수적인 입력 토큰 예산 정의 */
 const OUTPUT_TOKENS = 4096
 const INPUT_TOKENS = 14336
@@ -93,17 +93,23 @@ const prepareChatMessages = (
     target = '',
     clarify = false,
     review = false,
+    plainMap = false,
     recovery = false,
     activeTools = tools,
     inputTokens = INPUT_TOKENS,
   } = {},
 ) => {
   const isCompact = inputTokens < INPUT_TOKENS
+  const inspectingMap = target === 'map' && reviewingDrawing(messages)
   const instruction =
     supportsTools && target === 'answer'
       ? 'TS_MGS 사용을 돕는다. 자료가 부족할 때만 search_mgs_training으로 주제나 관련 ID를 검색하거나 get_app_commands로 현행 기능을 확인한다. 도구명과 내부 ID는 요청받은 경우에만 설명한다.'
       : supportsTools
-        ? system(!isCompact && target !== 'scene' && target !== 'answer') +
+        ? (inspectingMap
+            ? '도면 관찰이 끝났다. 사용자 요청에 맞는 도구를 직접 호출한다. 지정한 표시가 실측되면 시각 추정이 불확실해도 그 표시를 기준으로 처리한다. 표시선 추적은 generate_drawing_map, 경유점 설계는 plan_drawing_route, 개별 작도는 draw_map, 정확한 좌표 일괄 편집은 edit_map 중 현재 목적에 맞게 선택한다. 구간별 정렬·연결·곡선은 근거와 대상 ID를 확인하고 결정한다. 초안에서 축척 미상은 허용한다. 주어지지 않은 선택 인수는 생략한다. 현재 지도 요약은 도면 관찰을 대체하지 않는다. 이미 조회한 항목은 다시 요청하지 않는다. 원본에 없는 표시를 만들거나 실행 전에 완료로 보고하지 않는다.'
+            : isCompact || plainMap
+              ? compactSystem
+              : system(target !== 'scene' && target !== 'answer')) +
           '\nFor actions explicitly requested by the user, issue native tool calls. Never print a tool invocation as Markdown, JSON or prose. Report completion only from successful tool observations. For questions about how tools work, explain without executing.'
         : '한국어로 대화하세요. 현재 선택한 모델은 도구 호출을 지원하지 않습니다. 맵 조회·편집을 실행하거나 실행했다고 말하지 마세요. 작업 요청에는 도구 호출을 지원하는 모델을 선택하도록 안내하세요.'
   /** 기능 스키마는 정식 도구로 제공하고 지도 상태 문맥의 가독성 유지 */
@@ -112,9 +118,11 @@ const prepareChatMessages = (
       ? '설명 요청이다. 질문에 해당하는 절차나 조건만 한국어로 안내한다. 변경하거나 실행했다고 말하지 않는다. 자료가 충분하면 바로 답한다. 부족하면 제공된 조회 전용 도구로만 검색한다. 구버전 동작과 현행 지원 범위를 구분하고 근거 없는 기능은 단정하지 않는다.'
       : target === 'scene'
         ? 'The requested output belongs to the current editable scene. Resolve its commands and inspect relevant evidence. Do not substitute an asset or route map. Respect the units defined by each command. Convert metres to millimetres by multiplying by 1000 for millimetre parameters. A drawing overview is not a list of walls. Use measured coordinates only. Read ordered (x,y) pairs as endpoints. When all parameters are known execute directly, without asking again. If required inputs cannot be obtained ask only for those inputs.'
-        : target === 'map'
-          ? 'Work on the current editable map. Do not substitute a standalone model. Consider both the visual interpretation (including uncertainty) and measured routeCandidates. Pixel connectivity describes geometry, not intent. Resolve conflicts using the request and available evidence. Ask only about essential ambiguity. After generation report actual counts, units and review findings.'
-          : ''
+        : plainMap
+          ? '빈 지도다. 기존 객체 조회가 필요하지 않다. 새 연속 경로는 draw_map의 polyline으로 좌표와 연결 순서, 단위, 방향 및 폐합 여부를 함께 전달한다. 분리된 객체 편집은 edit_map을 사용한다. 조건이 부족하면 ask_user로 필수값만 확인한다.'
+          : target === 'map'
+            ? 'Work on the current editable map. Do not substitute a standalone model. Consider both the visual interpretation (including uncertainty) and measured routeCandidates. If visual claims conflict with source pixels, use measured color presence. Assess which bands form a continuous travel network versus scattered symbols or text, considering thickness, junctions and largestConnectedPercent. For requested draft generation with a clearly supported network, choose a tracing tool and state the assumption; ask when competing interpretations remain. Ask only about essential ambiguity. After generation report actual counts, units and review findings.'
+            : ''
   // 명시된 길이의 환산값만 보조 자료로 제공하고 좌표와 명령 인수는 추론 결과로 검증
   const request = messages.findLast((item) => item.role === 'user')?.content ?? ''
   const lengths = measurements(request)
@@ -173,6 +181,7 @@ const prepareChatMessages = (
           bounds: cadDrawing.bounds,
         },
         selection: selection && {
+          edgeId: selection.edge?.id,
           nodeIds: selection.nodeIds?.slice(0, 12),
           nodeCount: selection.nodeCount,
           portId: selection.portId,

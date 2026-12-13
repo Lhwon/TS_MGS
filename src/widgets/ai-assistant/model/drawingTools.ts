@@ -13,7 +13,7 @@ import {
   inspectMap,
 } from '@/features/ai-assistant/model/proposal.ts'
 import { analyzeDrawing } from '@/features/ai-assistant/model/transport.ts'
-import type { DrawingRequest } from '@/features/ai-assistant/model/turnRouting.ts'
+import { readDrawingOptions } from '@/features/ai-assistant/model/turnRouting.ts'
 import {
   addTerminalPorts,
   scaleDrawingMap,
@@ -48,7 +48,7 @@ export const executeDrawingTool = async (
   drawing: DrawingAttachment | undefined,
   options: {
     model?: string
-    trace?: DrawingRequest
+    reuseTrace?: boolean
     internal: (value: boolean) => void
     generated: () => void
     progress: (message: string) => void
@@ -66,7 +66,22 @@ export const executeDrawingTool = async (
     analyzeDrawing(image, signal, task, options.model)
   if (name === 'plan_drawing_route') {
     if (!drawing) throw new Error('맵을 설계할 도면을 첨부하세요.')
-    const { map: draft, rounded, dimensionAxes } = planDrawingRoute(drawing, args)
+    const {
+      map: draft,
+      rounded,
+      dimensionAxes,
+    } = planDrawingRoute(drawing, {
+      vehicleWidthMm: options.settings.vehicleWidth,
+      clearanceMm: options.settings.clearance,
+      ...args,
+    })
+    const findings = validateDrawingMap(
+      draft,
+      drawing,
+      Number(args.vehicleWidthMm ?? options.settings.vehicleWidth),
+      Number(args.clearanceMm ?? options.settings.clearance),
+    )
+
     if (request.signal.aborted || !isCurrent())
       throw new Error('지도 변경으로 작업을 중단했습니다.')
     options.internal(true)
@@ -75,7 +90,7 @@ export const executeDrawingTool = async (
     } finally {
       options.internal(false)
     }
-    options.findings.value = []
+    options.findings.value = findings
     options.generated()
     return {
       applied: true,
@@ -85,6 +100,9 @@ export const executeDrawingTool = async (
       rounded,
       units: draft.units,
       dimensionAxes,
+      basis: 'planning',
+      findingCount: options.findings.value.length,
+      findings: options.findings.value.slice(0, 5),
       message: '지도에 초안을 반영했습니다. 파일 저장은 Map Save에서 실행하세요.',
     }
   }
@@ -102,7 +120,6 @@ export const executeDrawingTool = async (
   const mapContext = context
   const plan = validateProposal(
     {
-      action: name,
       message: '작업 수행',
       nodeIds: [],
       portIds: [],
@@ -111,6 +128,7 @@ export const executeDrawingTool = async (
       rotation: 0,
       assetId: '',
       ...args,
+      action: name,
     },
     context,
   )
@@ -129,14 +147,17 @@ export const executeDrawingTool = async (
       throw new Error('선택한 경로 색상을 도면에서 찾을 수 없습니다.')
 
     // 단일 축척으로 두 치수를 동시에 만족하는지 편집 전에 검증
-    const trace = options.trace
+    const trace = readDrawingOptions(args)
     const sameDrawing = map.drawing?.id === drawing.id
     let scale = sameDrawing ? (map.drawing?.scaleMmPerPixel ?? null) : null
-    if (trace?.widthMm !== undefined && trace.heightMm !== undefined) {
-      scale = trace.widthMm / drawing.width
-      if (!Number.isFinite(scale) || scale <= 0 || scale > 100000 || trace.heightMm <= 0)
+    if (trace.widthMm !== undefined || trace.heightMm !== undefined) {
+      scale =
+        trace.widthMm !== undefined
+          ? trace.widthMm / drawing.width
+          : Number(trace.heightMm) / drawing.height
+      if (!Number.isFinite(scale) || scale <= 0 || scale > 100000)
         throw new Error('도면 가로와 세로 치수를 확인해 주세요.')
-      if (Math.abs(drawing.height * scale - trace.heightMm) > 0.5)
+      if (trace.heightMm !== undefined && Math.abs(drawing.height * scale - trace.heightMm) > 0.5)
         throw new Error(
           `원본 도면(${drawing.width} × ${drawing.height} px)과 입력 치수의 비율이 다릅니다. 가로 기준 세로는 ${Math.round(drawing.height * scale).toLocaleString('ko-KR')} mm입니다. 도면 전체 치수를 확인해 주세요.`,
         )
@@ -157,7 +178,7 @@ export const executeDrawingTool = async (
       const size = factor
         ? `도면 전체 ${Math.round(drawing.width * factor).toLocaleString('ko-KR')} × ${Math.round(drawing.height * factor).toLocaleString('ko-KR')} mm`
         : '실제 비율 미확정 초안'
-      const ports = !trace?.ports
+      const ports = !trace.ports
         ? ''
         : current.ports.length
           ? '\n경로 끝점에 임시 포트를 연결했습니다. 실제 입출고 위치를 확인해 주세요.'
@@ -176,7 +197,15 @@ export const executeDrawingTool = async (
     }
 
     // 같은 대화에서 방금 만든 초안은 중심선을 다시 추출하지 않고 변경분만 단일 이력으로 반영
-    if (trace && sameDrawing) {
+    if (
+      sameDrawing &&
+      (trace.ports || trace.widthMm !== undefined || trace.heightMm !== undefined) &&
+      !args.includeObjects &&
+      !args.curves &&
+      (!plan.region || plan.region === 'all')
+    ) {
+      if (!options.reuseTrace)
+        throw new Error('기존 문서가 변경되어 덮어쓰지 않았습니다. 현재 지도를 다시 확인하세요.')
       if (map.drawing?.routeColor !== color)
         throw new Error('기존 초안과 선택한 경로 색상이 달라 변경하지 않았습니다.')
       const newScale = scale !== map.drawing?.scaleMmPerPixel ? scale : null
@@ -241,7 +270,7 @@ export const executeDrawingTool = async (
     let generated = buildDrawingMap(drawing, graph, scale)
     if (map.layout?.id === drawing.id) generated = alignDrawingToLayout(generated, map.layout)
     generated.drawing!.routeColor = color
-    if (trace?.ports) addTerminalPorts(generated)
+    if (trace.ports) addTerminalPorts(generated)
 
     if (args.includeObjects === true && detected.length && (!plan.region || plan.region === 'all'))
       generated = applyDrawingObjects(generated, detected)
@@ -251,7 +280,7 @@ export const executeDrawingTool = async (
     if (args.curves === true && (!plan.region || plan.region === 'all')) {
       const result = roundDrawingPaths(
         generated,
-        plan.curveRadiusMm || drawingSettings.value.radius,
+        plan.curveRadiusMm ?? drawingSettings.value.radius,
       )
       generated = result.map
       rounded = result.rounded
@@ -317,11 +346,13 @@ export const executeDrawingTool = async (
   ) {
     if (!map.drawing) throw new Error('도면 맵을 먼저 생성하세요.')
 
-    if (editor.readOnly && plan.action !== 'validate_drawing')
+    const preview = plan.action === 'round_drawing_paths' && args.preview === true
+    if (editor.readOnly && plan.action !== 'validate_drawing' && !preview)
       throw new Error('읽기 전용 맵은 수정할 수 없습니다.')
 
     let next = map
     let report = ''
+    let curves: { nodeId: number; radius: number; limit: number }[] | undefined
 
     if (plan.action === 'recognize_drawing') {
       if (!drawing) throw new Error('분석할 도면을 첨부하세요.')
@@ -343,12 +374,85 @@ export const executeDrawingTool = async (
       next = applyDrawingObjects(map, result.objects)
       report = `설비·포트·문자 ${result.objects.length}개 인식 완료${result.warnings.length ? '\n' + result.warnings.join('\n') : ''}`
     } else if (plan.action === 'round_drawing_paths') {
-      const result = roundDrawingPaths(map, plan.curveRadiusMm || drawingSettings.value.radius)
-
+      if (args.preview !== undefined && typeof args.preview !== 'boolean')
+        throw new Error('미리보기 요청을 확인하세요.')
+      if (args.nodeIds !== undefined || args.region !== undefined)
+        throw new Error('개별 코너는 corners로 지정하세요.')
+      const targets = new Map<number, number>()
+      if (args.corners !== undefined) {
+        if (
+          !Array.isArray(args.corners) ||
+          !args.corners.length ||
+          args.corners.length > 200 ||
+          args.curveRadiusMm !== undefined
+        )
+          throw new Error('전체 반경과 코너별 반경 중 하나만 지정하세요.')
+        for (const corner of args.corners) {
+          if (
+            !Number.isSafeInteger(corner?.nodeId) ||
+            !Number.isSafeInteger(corner?.radiusMm) ||
+            targets.has(corner.nodeId)
+          )
+            throw new Error('코너별 노드 번호와 반경을 확인하세요.')
+          targets.set(corner.nodeId, corner.radiusMm)
+        }
+      } else if (args.curveRadiusMm === undefined && !preview)
+        throw new Error('개별 코너 또는 전체 반경을 명시하세요.')
+      const result = roundDrawingPaths(
+        map,
+        plan.curveRadiusMm ?? 0,
+        targets.size ? targets : undefined,
+      )
+      curves = result.applied.slice(0, 100)
+      if (preview)
+        return {
+          preview: true,
+          units: map.units,
+          curves,
+          count: result.rounded,
+          truncated: result.rounded > curves.length,
+        }
+      if (!result.rounded) return { status: 'noop', message: '적용 가능한 코너가 없습니다.' }
       next = result.map
-      report = `모서리 ${result.rounded}개를 접선 곡선으로 변경했습니다. 공간이 부족한 반경은 구간 길이에 맞춰 줄였습니다.`
+      report = `모서리 ${result.rounded}개를 접선 곡선으로 변경했습니다.`
     } else if (plan.action === 'edit_drawing_objects') {
+      const portId = args.portId
+      if (
+        args.autoConnect !== undefined &&
+        (typeof args.autoConnect !== 'boolean' ||
+          plan.operation !== 'accept' ||
+          portId !== undefined)
+      )
+        throw new Error('기존 포트 연결과 새 포트 자동 연결을 구분하세요.')
+      if (
+        portId !== undefined &&
+        (plan.operation !== 'accept' ||
+          plan.objectIds?.length !== 1 ||
+          typeof portId !== 'string' ||
+          !map.ports.some((port) => port.id === portId))
+      )
+        throw new Error('설비 하나를 승인할 때 연결할 기존 포트 ID를 지정하세요.')
       next = patchDrawingObjects(map, plan.objectIds ?? [], (object, sourceDrawing) => {
+        if (typeof portId === 'string') {
+          if (object.kind === 'obstacle' || object.kind === 'text')
+            throw new Error('연결할 설비나 포트를 확인하세요.')
+          return { status: 'accepted', portId }
+        }
+        // 승인 외의 편집으로 새 포트가 생기거나 기존 경로가 분할되는 상황 차단
+        const kind = plan.operation === 'classify' ? plan.objectKind : object.kind
+        const accepted =
+          plan.operation === 'accept' ||
+          (object.status === 'accepted' && plan.operation !== 'reject')
+        if (
+          accepted &&
+          kind !== 'obstacle' &&
+          kind !== 'text' &&
+          !map.ports.some((port) => port.id === object.portId) &&
+          args.autoConnect !== true
+        )
+          throw new Error(
+            '연결할 portId를 지정하세요. 최근접 경로에 새 포트를 만들려면 승인 시 autoConnect를 명시하세요.',
+          )
         if (plan.operation === 'move' || plan.operation === 'resize') {
           const bounds = drawingObjectBounds(map, object)
           return drawingObjectPixelBox(sourceDrawing, {
@@ -379,8 +483,8 @@ export const executeDrawingTool = async (
         options.internal(false)
       }
     }
-    const width = plan.vehicleWidthMm || drawingSettings.value.vehicleWidth
-    const clearance = plan.clearanceMm || drawingSettings.value.clearance
+    const width = plan.vehicleWidthMm ?? drawingSettings.value.vehicleWidth
+    const clearance = plan.clearanceMm ?? drawingSettings.value.clearance
     options.findings.value = validateDrawingMap(editor.document, drawing, width, clearance)
     if (plan.action === 'validate_drawing')
       report = `차량 폭 ${width}mm · 한쪽 여유 ${clearance}mm 기준 검토 ${options.findings.value.length}건\n${
@@ -390,7 +494,12 @@ export const executeDrawingTool = async (
           .join('\n') || '검사 범위에서 검토 항목이 없습니다.'
       }\n전체 결과는 도면 분석 패널에서 확인하세요.`
     updateMessage(replyId, report, 'applied')
-    return { message: lastMessage }
+    return {
+      message: lastMessage,
+      curves,
+      findingCount: options.findings.value.length,
+      findings: options.findings.value.slice(0, 10),
+    }
   }
   if (plan.action === 'calibrate_drawing') {
     const calibrated = calibrateDrawingMap(map, plan.nodeIds, plan.referenceDistanceMm!)
@@ -405,24 +514,55 @@ export const executeDrawingTool = async (
     return { message: lastMessage }
   }
   if (plan.action === 'set_path_direction') {
-    const selection = new Set(plan.nodeIds.length ? plan.nodeIds : mapContext.selectedNodeIds)
-    const region = plan.region ?? 'all'
-    if (region === 'selection' && !selection.size)
+    // 명시한 식별자가 비었거나 구역과 충돌하면 전체 범위로 확장하지 않고 거부
+    const region = plan.region ?? 'selection'
+    const selection = new Set(plan.nodeIds.length ? plan.nodeIds : editor.selectedNodeIds)
+    const explicit = args.edgeIds
+    if (
+      explicit !== undefined &&
+      (!Array.isArray(explicit) ||
+        !explicit.length ||
+        explicit.length > 200 ||
+        explicit.some((id) => typeof id !== 'string' || !id.trim()) ||
+        new Set(explicit).size !== explicit.length ||
+        args.region !== undefined ||
+        args.nodeIds !== undefined)
+    )
+      throw new Error('변경할 경로 ID만 중복 없이 지정하세요.')
+    if (args.nodeIds !== undefined && (!plan.nodeIds.length || region !== 'selection'))
+      throw new Error('노드 목록과 구역을 동시에 지정할 수 없습니다.')
+    if (!explicit && !plan.nodeIds.length && args.region == null)
+      throw new Error('경로 ID, 노드 목록 또는 적용 구역을 지정하세요.')
+
+    const selected = editor.selectedEdge
+    const exact = explicit
+      ? new Set<string>(explicit)
+      : region === 'selection' && !plan.nodeIds.length && selected
+        ? new Set([selected.id])
+        : undefined
+    if (!exact && region === 'selection' && !selection.size)
       throw new Error('방향을 변경할 노드를 선택하세요.')
     const nodes = new Map(map.nodes.map((node) => [node.id, node]))
     const targets = new Set(
       map.edges
         .filter((edge) =>
-          region === 'selection'
-            ? selection.has(edge.from) && selection.has(edge.to)
-            : inDrawingRegion(map, region, {
-                x: (nodes.get(edge.from)!.x + nodes.get(edge.to)!.x) / 2,
-                y: (nodes.get(edge.from)!.y + nodes.get(edge.to)!.y) / 2,
-              }),
+          exact
+            ? exact.has(edge.id)
+            : region === 'selection'
+              ? selection.has(edge.from) && selection.has(edge.to)
+              : inDrawingRegion(map, region, {
+                  x: (nodes.get(edge.from)!.x + nodes.get(edge.to)!.x) / 2,
+                  y: (nodes.get(edge.from)!.y + nodes.get(edge.to)!.y) / 2,
+                }),
         )
         .map((edge) => edge.id),
     )
+    if (exact && targets.size !== exact.size) throw new Error('존재하지 않는 경로 ID가 있습니다.')
     if (!targets.size) throw new Error('해당 구역에 변경할 경로가 없습니다.')
+    const changed = map.edges
+      .filter((edge) => targets.has(edge.id) && edge.direction !== plan.direction)
+      .map((edge) => edge.id)
+    if (!changed.length) return { status: 'noop', message: '선택한 경로가 이미 요청한 방향입니다.' }
     options.internal(true)
     try {
       editor.setPathDirections(targets, plan.direction!)
@@ -431,10 +571,15 @@ export const executeDrawingTool = async (
     }
     updateMessage(
       replyId,
-      `${targets.size}개 경로를 ${plan.direction === 1 ? '양방향' : '기존 연결 방향의 단방향'}으로 변경했습니다.`,
+      `${changed.length}개 경로를 ${plan.direction === 1 ? '양방향' : '기존 연결 방향의 단방향'}으로 변경했습니다.`,
       'applied',
     )
-    return { message: lastMessage }
+    return {
+      message: lastMessage,
+      changedCount: changed.length,
+      edgeIds: changed.slice(0, 200),
+      truncated: changed.length > 200,
+    }
   }
   if (plan.action === 'inspect_map') {
     const inspection = inspectMap(map, scene)

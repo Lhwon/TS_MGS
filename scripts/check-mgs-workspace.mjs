@@ -157,6 +157,15 @@ try {
       ids: tab.groups.flatMap((g) => g.buttons.map((b) => b.id)),
     })),
   )
+  // 미등록 원본 기능과 일시적으로 비활성화된 명령을 구분해 이전 점검과 대조
+  const commands = await page.evaluate(async () => {
+    const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
+    return getAppCommandContracts().map((command) => command.id)
+  })
+  const declared = mapCommands.flatMap((tab) => tab.ids)
+  const missing = declared.filter((id) => !commands.includes('map.ribbon.' + id))
+  console.log('2D ribbon', JSON.stringify({ declared: declared.length, missing }))
+  assert.deepEqual(missing, [], '리본에 정의된 명령은 공통 실행 모듈에 모두 등록해야 합니다.')
   /** 작업 탭 전환 */
   const switchTab = async (name) => {
     await page.locator('[data-ribbon-tab="' + name + '"]').click()
@@ -466,6 +475,7 @@ try {
     await menu.click()
     await tab('Data').click()
     await page.screenshot({ path: process.env.MGS_WORKSPACE_SCREENSHOT })
+    await page.keyboard.press('Escape')
   }
   // 선택한 행과 편집 대상 및 읽기 전용 명령의 실행 조건 대조
   await page.setViewportSize({ width: 1440, height: 900 })

@@ -8,12 +8,16 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
 import fs from 'node:fs/promises'
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
 const root = path.resolve(import.meta.dirname, '..')
+// 다른 브라우저 검증의 의존성 재최적화로 인한 Pinia 인스턴스 분리 방지
+const cacheDir = await fs.mkdtemp(path.join(tmpdir(), 'ts-mgs-migration-'))
 const server = await createServer({
   root,
+  cacheDir,
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
   plugins: [
     {
@@ -36,11 +40,13 @@ const server = await createServer({
     },
   ],
 })
-await server.listen()
-const browser = await chromium.launch({ headless: true, channel: 'msedge' })
+let browser
 try {
+  await server.listen()
+  browser = await chromium.launch({ headless: true, channel: 'msedge' })
   const page = await browser.newPage()
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  await page.getByTestId('open-ai').waitFor({ state: 'attached' })
   const results = await page.evaluate(async () => {
     const {
       emptyDocument,
@@ -370,8 +376,49 @@ try {
         throw Error('Curve virtual node move')
     }
     previewLegacy(serializeLegacy(e.document, e.legacySource).content, 'curve.jmapx')
+    // 실제 연결 대상이 일반 노드인 곡선 시작점의 삭제 보호 및 명시적 해제 확인
+    const { executeAppCommand } = await import('/src/shared/lib/input/commands.ts')
+    const guarded = emptyDocument()
+    guarded.nodes = [
+      { id: 1, x: 0, y: 0, name: 'start', curveStart: true },
+      { id: 2, x: 1000, y: 0, name: 'end' },
+    ]
+    guarded.edges = [{ id: '1-2', from: 1, to: 2, realConnection: 2, direction: 1, drivingType: 1 }]
+    e.load(serializeLegacy(guarded).content, 'curve-start.jmapx')
+    const guardedDocument = e.document
+    const removeStart = () => e.applyMapEdits([{ entity: 'node', operation: 'delete', id: '1' }])
+    let deletionRefused = false
+    try {
+      removeStart()
+    } catch (error) {
+      deletionRefused = error.message.includes('곡선 시작')
+    }
+    if (!deletionRefused || e.document !== guardedDocument)
+      throw Error('Curve start deletion bypass')
+    await executeAppCommand('map.ribbon.TBT_force_delete_cv_start')
+    removeStart()
+    // 삭제 후 연속 번호로 재정렬된 잔여 노드의 좌표와 연결 검증
+    if (e.document.nodes.length !== 1 || e.document.nodes[0].x !== 1000 || e.document.edges.length)
+      throw Error('Explicit curve deletion')
+    e.undo()
+    if (e.document.nodes.length !== 2) throw Error('Curve start undo')
+    const { editMapObjects } = await import('/src/entities/map/model/editing.ts')
+    const deletion = [{ entity: 'node', operation: 'delete', id: '1' }]
+    const protectedCurve = structuredClone(guarded)
+    protectedCurve.nodes[0].removable = false
+    let lockedRefused = false
+    try {
+      editMapObjects(protectedCurve, deletion, undefined, undefined, true)
+    } catch (error) {
+      lockedRefused = error.message.includes('Removable')
+    }
+    if (!lockedRefused) throw Error('Removable bypass')
+    const joint = structuredClone(guarded)
+    joint.nodes[1].curveStart = true
+    if (editMapObjects(joint, deletion).map.nodes.length !== 1) throw Error('Curve joint deletion')
     e.bayFilter = [99]
     e.newMap()
+    if (e.drawingOptions.forceDeleteCurveStart) throw Error('Stale deletion override')
     if (e.bayFilter.length) throw Error('Stale Bay filter after map replacement')
     return {
       added: output.added,
@@ -564,7 +611,23 @@ try {
   })
   await page.waitForFunction(() => !!window.__contextPoint)
   /** 테스트 대상의 좌표 반환 */
-  const point = (x, y) => page.evaluate(([x, y]) => window.__contextPoint(x, y), [x, y])
+  const point = (x, y) =>
+    page.evaluate(
+      async ([x, y]) => {
+        // 이력 적용 이후 ResizeObserver와 카메라가 동일한 화면 좌표를 반환하는지 확인
+        let previous = window.__contextPoint(x, y)
+        for (let frame = 0; frame < 60; frame++) {
+          await new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          })
+          const current = window.__contextPoint(x, y)
+          if (Math.hypot(current.x - previous.x, current.y - previous.y) < 0.01) return current
+          previous = current
+        }
+        throw Error('Unstable projection after history change')
+      },
+      [x, y],
+    )
   /** 상황 메뉴 호출 재현 */
   const rightClick = async (x, y) => {
     const screen = await point(x, y)
@@ -654,6 +717,7 @@ try {
   await context.getByRole('menuitem', { name: '차량 미리보기 지우기' }).click()
   console.log('Migration core and UI checks OK')
 } finally {
-  await browser.close()
+  await browser?.close()
   await server.close()
+  await fs.rm(cacheDir, { recursive: true, force: true })
 }

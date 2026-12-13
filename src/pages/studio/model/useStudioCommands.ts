@@ -9,6 +9,7 @@ import { nextTick, onBeforeUnmount, onMounted, type Ref } from 'vue'
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { useEditor, type Tool } from '@/features/map-editor/model/editor.ts'
+import { excludedLayers } from '@/features/map-editor/config/ribbonControls.ts'
 import {
   toggleCurveOption,
   togglePortMode,
@@ -17,6 +18,8 @@ import {
 import type { useMapFiles } from '@/features/map-editor/model/useMapFiles.ts'
 import {
   defineAppCommand,
+  executeAppCommand,
+  getAppCommandContracts,
   registerAppCommands,
   type AppCommand,
 } from '@/shared/lib/input/commands.ts'
@@ -26,6 +29,8 @@ interface StudioBindings {
   layers: Layers
   files: ReturnType<typeof useMapFiles>
   fit: (nodesOnly?: boolean) => void
+  isolate: () => void
+  previewDrawing: (step: -1 | 0 | 1) => void
   helpOpen: Ref<boolean>
   savePickerOpen: Ref<boolean>
   saveDialogOpen: Ref<boolean>
@@ -33,12 +38,20 @@ interface StudioBindings {
   loadProjectScene: () => Promise<void>
   requestSave: (saveAs?: boolean) => Promise<boolean | undefined>
 }
+// 원본 연결 설정 단축키와 리본 명령의 대응 관계
+const snapCommands = new Map([
+  ['x', 'BT_x_magnet'],
+  ['y', 'BT_y_magnet'],
+  ['a', 'BT_right_angle'],
+])
 /** 활성 작업 화면과 파일 대화상태에 맞춘 공통 명령과 키 입력 연결 */
 export const useStudioCommands = ({
   mode,
   layers,
   files,
   fit,
+  isolate,
+  previewDrawing,
   helpOpen,
   savePickerOpen,
   saveDialogOpen,
@@ -55,7 +68,11 @@ export const useStudioCommands = ({
    */
   const keyboard = async (event: KeyboardEvent) => {
     // 대화상자가 표시된 동안 작업 화면의 단축키 실행 방지
-    if (document.querySelector('.v-dialog.v-overlay--active')) {
+    if (
+      event.isComposing ||
+      event.defaultPrevented ||
+      document.querySelector('.v-dialog.v-overlay--active')
+    ) {
       return
     }
 
@@ -175,6 +192,35 @@ export const useStudioCommands = ({
     // 운영체제 및 브라우저의 다른 조합 단축키와 충돌 방지
     if (mod || event.altKey) return
 
+    if (key === 'f2' || key === 'f3') {
+      event.preventDefault()
+      if (event.repeat) return
+      if (key === 'f2') isolate()
+      else editor.focusBounds = undefined
+      return
+    }
+    if (key === 'u') layers.rulers = true
+    if (key === 'l' && !event.repeat) previewDrawing(0)
+    if (event.shiftKey && (event.code === 'NumpadAdd' || event.code === 'NumpadSubtract')) {
+      event.preventDefault()
+      previewDrawing(event.code === 'NumpadAdd' ? 1 : -1)
+      return
+    }
+
+    // 리본 실행 가능 조건과 안내 메시지를 공유하는 원본 자석 및 직각 연결 키
+    const snap = snapCommands.get(key)
+    if (snap) {
+      event.preventDefault()
+      if (!event.repeat) {
+        try {
+          await executeAppCommand('map.ribbon.' + snap)
+        } catch (cause) {
+          editor.message = userMessage(cause, '현재 지도에서 연결 설정을 변경할 수 없습니다.')
+        }
+      }
+      return
+    }
+
     // 곡선 편집 옵션 및 포트 모드 전환
     if (key === 'f') {
       toggleCurveOption(editor, 'force')
@@ -281,6 +327,17 @@ export const useStudioCommands = ({
 
         if (mode.value === 'facility') {
           await loadProjectScene()
+          // 비동기 화면에 명령이 등록된 후에만 다음 도구 호출 허용
+          const deadline = performance.now() + 5000
+          while (
+            !getAppCommandContracts().some((command) => command.id === 'scene.building-view')
+          ) {
+            if (mode.value !== value || performance.now() >= deadline)
+              throw Error('3D 편집 화면을 준비하지 못했습니다. 다시 시도해 주세요.')
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 40)
+            })
+          }
         }
 
         return { mode: mode.value }
@@ -317,6 +374,7 @@ export const useStudioCommands = ({
       },
       required: ['layer', 'visible'],
       run: ({ layer, visible }) => {
+        if (visible) for (const other of excludedLayers(layer)) layers[other] = false
         layers[layer] = visible
 
         return { layer, visible }

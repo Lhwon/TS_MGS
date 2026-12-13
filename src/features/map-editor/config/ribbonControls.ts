@@ -45,6 +45,23 @@ export const viewCommands: Record<string, keyof Layers> = {
   TBT_show_lu_height: 'portHeight',
 }
 
+// 원본 View 명령에서 한 번에 하나만 표시되는 항목 묶음
+const exclusiveLayers: (keyof Layers)[][] = [
+  ['vehicleHeadings', 'nodeDirections', 'pathTypes'],
+  ['portNames', 'portCaptions', 'portIds', 'portReports'],
+  ['pathRadii', 'positions', 'pathDistances'],
+  ['portShifts', 'portHandshake', 'portDirection', 'portHeight'],
+]
+
+/** 원본의 경로 설정 표시 버튼에서만 추가로 해제하는 수동 각도와 가중치 구분 */
+export const excludedLayers = (key: keyof Layers) => {
+  const controls: (keyof Layers)[] = ['pathSpeeds', 'pathReverses', 'pathOds', 'pathGuidance']
+  const group: (keyof Layers)[] = controls.includes(key)
+    ? [...controls, 'pathWeights', 'pathDegrees', 'pathSpinturns']
+    : (exclusiveLayers.find((items) => items.includes(key)) ?? [])
+  return group.filter((item) => item !== key)
+}
+
 export const fileTestIds: Record<string, string> = {
   BT_open_file: 'open-map',
   BT_save_file: 'save-map',

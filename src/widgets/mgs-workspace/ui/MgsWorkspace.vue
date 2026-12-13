@@ -12,6 +12,13 @@ import MapTray from './MapTray.vue'
 import MapInspector from './MapInspector.vue'
 import PanelDivider from '@/shared/ui/PanelDivider.vue'
 import FormField from '@/shared/ui/FormField.vue'
+import MapDataDialog, { type DataTool } from '@/features/map-editor/ui/MapDataDialog.vue'
+import DppTest from '@/features/map-editor/ui/DppTest.vue'
+import DatabaseDialog from '@/features/map-editor/ui/DatabaseDialog.vue'
+import MapCopyDialog from '@/features/map-editor/ui/MapCopyDialog.vue'
+import ProjectIniDialog from '@/features/map-editor/ui/ProjectIniDialog.vue'
+import type { ProjectIni } from '@/shared/desktop/bridge.d.ts'
+import type { BlankRange } from '@/features/map-editor/model/operations.ts'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { mdiFileTreeOutline, mdiMagnify, mdiInformationOutline, mdiLayersOutline } from '@mdi/js'
 import ToolButton from '@/shared/ui/ToolButton.vue'
@@ -62,7 +69,6 @@ const mapTopDirections = ['N', 'W', 'S', 'E'] as const
 const inspector = ref<InstanceType<typeof MapInspector>>()
 const summary = ref<InstanceType<typeof MgsSummary>>()
 const layoutOpen = ref(false)
-const blockReview = ref<'fmd' | 'blk' | null>(null)
 
 const curveForm = reactive({ radius: 1000, angle: 90, divide: 15, direction: 0 })
 
@@ -87,6 +93,11 @@ const overlay = ref<'left' | 'right'>()
 
 const report = ref('')
 const reportTitle = ref('')
+// 전체 채번과 구분하는 원본 빈 번호 편집 범위
+const dataTool = ref<DataTool | 'dpp' | 'database' | ProjectIni>()
+const copyOpen = ref(false)
+const gapStart = ref<number>()
+const gapEnd = ref<number>()
 
 const selectedEditor = ref<'node' | 'path' | 'port' | null>(null)
 
@@ -111,6 +122,7 @@ const selected = computed(() => editor.selectedNodeIds)
 
 const drawingChecks = computed<Record<string, boolean>>(() => ({
   TBT_auto_reverse_orthogonal: editor.drawingOptions.autoReverseOrthogonal,
+  TBT_force_delete_cv_start: editor.drawingOptions.forceDeleteCurveStart,
   TBT_stop_rendering: editor.renderPaused,
   BT_force_curve: editor.curveOptions.force,
   BT_auto_straight_curve: editor.curveOptions.autoSelect,
@@ -125,6 +137,16 @@ const drawingChecks = computed<Record<string, boolean>>(() => ({
 }))
 
 const idGaps = computed(() => nodeIdGaps(editor.document))
+const selectedGap = computed(() =>
+  idGaps.value.find(
+    (gap) =>
+      gapStart.value !== undefined &&
+      gapEnd.value !== undefined &&
+      gap.start <= gapStart.value &&
+      gapStart.value <= gapEnd.value &&
+      gapEnd.value <= gap.end,
+  ),
+)
 
 /** 지도 객체를 유지하며 선택한 배경만 적용하는 수동 명령 */
 const applyLayout = (layout: MapLayout) => {
@@ -177,15 +199,29 @@ const toggleVehiclePreviewMode = () => {
   editor.pathPlanOpen = false
 }
 
+/** 일반 블록 검토 진입 시 선점 제외 검사 상태 해제 */
+const openReview = (type: 'blk' | 'fmd') => {
+  editor.showExceptions = false
+  editor.blockReview = type
+}
+
+/** 선택한 공백 구간으로 시작 및 종료 번호 초기화 */
+const pickGap = (gap: BlankRange) => {
+  gapStart.value = gap.start
+  gapEnd.value = gap.end
+}
+
 /** 확인 후 누락 노드 번호를 참조와 함께 순서대로 정리 */
 const fillNodeGaps = async () => {
   const current = editor.captureMapContext()
-  if (!idGaps.value.length || editor.readOnly) return
+  const start = gapStart.value
+  const end = gapEnd.value
+  if (!selectedGap.value || !start || !end || editor.editBlockReason) return
 
   if (
     !(await confirmAction({
       title: '노드 ID 재정렬',
-      message: '빈 번호를 정리하고 연결된 경로와 포트의 참조 번호도 변경하시겠습니까?',
+      message: `빈 번호 ${start}–${end}만 정리하고 이후 노드와 경로, 포트의 참조 번호를 변경하시겠습니까?`,
       action: '재정렬',
     })) ||
     !current()
@@ -193,7 +229,7 @@ const fillNodeGaps = async () => {
     return
 
   try {
-    editor.renumberNodeIds()
+    editor.renumberNodeIds({ start, end })
     editor.message = '노드 ID 빈 구간 정리 완료'
     verify('Check Illegal Node')
   } catch (cause) {
@@ -207,6 +243,10 @@ const fillNodeGaps = async () => {
  */
 const verify = (title = 'Map Report') => {
   reportTitle.value = title
+  if (title === 'Check Illegal Node') {
+    gapStart.value = idGaps.value[0]?.start
+    gapEnd.value = idGaps.value[0]?.end
+  }
   try {
     report.value = buildMapReport(editor.document, editor.sourceName, selected.value.length, title)
   } catch (cause) {
@@ -217,6 +257,13 @@ const verify = (title = 'Map Report') => {
 const { handleRibbonCommand, isRibbonCommandSupported, unavailableReason, unregisterCommands } =
   useMapRibbonCommands({
     editor,
+    openData: (kind) => {
+      dataTool.value = kind
+    },
+    showExceptions: () => {
+      editor.showExceptions = true
+      editor.blockReview = 'fmd'
+    },
     layers: () => props.layers,
     busy: () => props.busy,
     drawingChecks: () => drawingChecks.value,
@@ -266,6 +313,31 @@ const ribbon = computed<MapRibbonState>(() => ({
 }))
 
 defineExpose({ ribbon })
+
+// 프로젝트 변경 이후 늦게 도착한 설정이 현재 도구를 덮어쓰지 않도록 요청 무효화
+watch(
+  [() => editor.projectToken, () => editor.sourceName],
+  async ([token, name], _, onCleanup) => {
+    const desktop = window.desktop
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    dataTool.value = undefined
+    if (!token || !desktop?.readMapData) return
+    for (const kind of ['agv', 'draw', 'grid'] as const) {
+      if (!active) return
+      try {
+        const file = await desktop.readMapData(token, name, kind)
+        if (active && file.content && !editor.projectSettings[kind])
+          editor.applyProjectSettings(kind, file.content)
+      } catch (cause) {
+        if (active) editor.message = userMessage(cause, '프로젝트 설정을 확인하세요.')
+      }
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => editor.curveSettingsOpen,
@@ -411,8 +483,9 @@ onBeforeUnmount(() => {
           </v-btn>
           <v-btn
             size="small"
-            disabled
-            title="원본 Map Copy 이관 중"
+            :disabled="editor.document.units !== 'mm'"
+            data-testid="open-map-copy"
+            @click="copyOpen = true"
           >
             Map Copy
           </v-btn>
@@ -474,7 +547,7 @@ onBeforeUnmount(() => {
     <MapTray
       @edit="selectedEditor = $event"
       @verify="verify"
-      @review="blockReview = $event"
+      @review="openReview"
       @focus="emit('focus', $event)"
     />
     <footer
@@ -502,6 +575,30 @@ onBeforeUnmount(() => {
       </span>
       <span>{{ editor.readOnly ? '읽기 전용' : editor.dirty ? '미저장' : '저장됨' }}</span>
     </footer>
+    <MapCopyDialog
+      v-if="copyOpen"
+      @close="copyOpen = false"
+    />
+    <DatabaseDialog
+      v-if="dataTool === 'database'"
+      @close="dataTool = undefined"
+    />
+    <DppTest
+      v-else-if="dataTool === 'dpp'"
+      @close="dataTool = undefined"
+    />
+    <ProjectIniDialog
+      v-else-if="dataTool === 'agv' || dataTool === 'draw' || dataTool === 'grid'"
+      :key="dataTool"
+      :kind="dataTool"
+      @close="dataTool = undefined"
+    />
+    <MapDataDialog
+      v-else-if="dataTool"
+      :key="dataTool"
+      :kind="dataTool"
+      @close="dataTool = undefined"
+    />
     <AppDialog
       v-model="nodeEditor"
       title="노드 편집"
@@ -588,17 +685,65 @@ onBeforeUnmount(() => {
       max-width="700"
       :show-apply="reportTitle === 'Check Illegal Node'"
       apply-label="Fill Blank IDs"
-      :apply-disabled="!!editor.editBlockReason || !idGaps.length"
+      :apply-disabled="!!editor.editBlockReason || !selectedGap"
       @update:model-value="report = ''"
       @apply="fillNodeGaps"
     >
       <pre class="report-content">{{ report }}</pre>
+      <template v-if="reportTitle === 'Check Illegal Node' && idGaps.length">
+        <FormField
+          label="빈 번호 구간"
+          v-slot="{ id }"
+        >
+          <v-select
+            :id="id"
+            :items="idGaps.map((gap) => ({ title: gap.start + ' – ' + gap.end, value: gap }))"
+            :model-value="selectedGap"
+            @update:model-value="pickGap"
+            hide-details
+          />
+        </FormField>
+        <FormField
+          label="시작 번호"
+          v-slot="{ id }"
+        >
+          <v-text-field
+            :id="id"
+            v-model.number="gapStart"
+            type="number"
+            min="1"
+            hide-details
+            data-testid="gap-start"
+          />
+        </FormField>
+        <FormField
+          label="종료 번호"
+          v-slot="{ id }"
+        >
+          <v-text-field
+            :id="id"
+            v-model.number="gapEnd"
+            type="number"
+            min="1"
+            hide-details
+            data-testid="gap-end"
+          />
+        </FormField>
+        <v-alert
+          v-if="!selectedGap"
+          type="warning"
+          density="compact"
+        >
+          한 구간 안의 빈 번호만 선택하세요.
+        </v-alert>
+      </template>
     </AppDialog>
   </section>
   <MapOperations @focus="emit('focus', $event)" />
   <PathPlanTest />
   <BlockReview
-    v-model="blockReview"
+    v-model="editor.blockReview"
+    :exceptions="editor.showExceptions"
     @focus="emit('focus', $event)"
   />
   <SelectedMapEditor

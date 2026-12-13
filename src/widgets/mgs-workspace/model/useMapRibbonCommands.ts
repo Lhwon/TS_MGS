@@ -6,6 +6,8 @@
  */
 import { confirmAction, notify, userMessage } from '@/shared/lib/feedback.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
+import type { ProjectIni } from '@/shared/desktop/bridge.d.ts'
+import type { DataTool } from '@/features/map-editor/ui/MapDataDialog.vue'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
   openMapOperation,
@@ -21,13 +23,16 @@ import {
   registerAppCommands,
   type AppCommand,
 } from '@/shared/lib/input/commands.ts'
+import { mapPropertyCommands } from './mapPropertyCommands.ts'
 import { MGS_RIBBON } from '@/features/map-editor/config/ribbon.ts'
-import { viewCommands } from '@/features/map-editor/config/ribbonControls.ts'
+import { excludedLayers, viewCommands } from '@/features/map-editor/config/ribbonControls.ts'
 
 type MapEditor = ReturnType<typeof useEditor>
 type FileAction = 'open' | 'save' | 'saveAs' | 'saveNative' | 'folder' | 'showFolder' | 'create'
 
 interface MapRibbonContext {
+  openData: (kind: DataTool | 'dpp' | 'database' | ProjectIni) => void
+  showExceptions: () => void
   editor: MapEditor
   layers: () => Layers
   busy: () => boolean
@@ -41,14 +46,17 @@ interface MapRibbonContext {
 }
 
 /** 방향별 경로 제어값을 원본 도구와 같은 전체 범위에 적용하는 초기화 */
-const clearControl = (editor: MapEditor, key: string, toggle = false) => {
+const clearControl = (editor: MapEditor, key: 'manualDegree' | 'vehicleCorrection' | 'reverse') => {
   const changed = editor.commit((map) => {
     for (const edge of map.edges) {
       edge.controls ??= {}
       for (const direction of ['forward', 'backward'] as const) {
         if (direction === 'backward' && (edge.direction ?? 1) === 0) continue
         edge.controls[direction] ??= {}
-        edge.controls[direction][key] = toggle ? (edge.controls[direction][key] === 1 ? 0 : 1) : 0
+        const control = edge.controls[direction]
+        // 원본 보정각 초기화는 경로 제한 속도를 유지하고 방향별 제어 속도만 함께 초기화
+        if (key === 'vehicleCorrection') control.controlSpeed = 0
+        control[key] = key === 'reverse' && control.reverse !== 1 ? 1 : 0
       }
     }
   })
@@ -77,8 +85,35 @@ export const useMapRibbonCommands = ({
   verify,
   capture,
   openLayout,
+  openData,
+  showExceptions,
 }: MapRibbonContext) => {
+  // 원본 메뉴와 에이전트의 동일한 부가 파일 편집 진입점
+  const dataDialogs = {
+    BT_setting_draw: () => openData('draw'),
+    BT_agv_type: () => openData('agv'),
+    BT_setting_grid: () => openData('grid'),
+    BT_show_except_po_node: showExceptions,
+    BT_carrier_setting: () => openData('carrier'),
+    BT_contour_setting: () => openData('contour'),
+    BT_ods_setting: () => openData('ods'),
+    BT_make_dpp_test: () => openData('dpp'),
+    BT_apply_db_data: () => openData('database'),
+    BT_pre_occupation_setting: () => openData('pof'),
+    BT_vhl_limited_area: () => openData('vla'),
+    BT_make_command_list: () => openData('repeat'),
+    BT_scmd_item_setting: () => openData('scmd'),
+    BT_schedule_list_setting: () => openData('schedule'),
+  }
   const commands: Record<string, () => void> = {
+    ...dataDialogs,
+    TBT_force_delete_cv_start: () => {
+      const options = editor.drawingOptions
+      options.forceDeleteCurveStart = !options.forceDeleteCurveStart
+      editor.message = options.forceDeleteCurveStart
+        ? '곡선 시작 노드 강제 삭제 허용'
+        : '곡선 시작 노드 삭제 보호'
+    },
     TBT_auto_reverse_orthogonal: () => {
       editor.drawingOptions.autoReverseOrthogonal = !editor.drawingOptions.autoReverseOrthogonal
       editor.message = editor.drawingOptions.autoReverseOrthogonal
@@ -128,9 +163,9 @@ export const useMapRibbonCommands = ({
     BT_check_closer_node: () => openMapOperation(editor, 'nearby'),
     BT_show_ic_jc: () => {
       const boundaries = findFeatureBoundaries(editor.document)
-      editor.selectedIds = boundaries.map((node) => node.id)
-      editor.selectedId = editor.selectedIds[0] ?? null
-      editor.message = `IC / JC 경계 후보 ${boundaries.length}개 · 지도에서 선택됨`
+      editor.exceptionNodes = []
+      editor.boundaryNodes = boundaries
+      editor.message = `IC / JC 경계 ${boundaries.length}개 · 연결 수 표시`
     },
     BT_make_lot_dist: () => {
       const { rows, content } = makeLotDistance(editor.document)
@@ -180,7 +215,7 @@ export const useMapRibbonCommands = ({
     },
     BT_clear_manual_deg: () => clearControl(editor, 'manualDegree'),
     BT_clear_correct_deg: () => clearControl(editor, 'vehicleCorrection'),
-    BT_reverse_reverse: () => clearControl(editor, 'reverse', true),
+    BT_reverse_reverse: () => clearControl(editor, 'reverse'),
     BT_clear_address_type: () => {
       editor.commit((map) => {
         for (const node of map.nodes) node.addressType = 0
@@ -193,8 +228,10 @@ export const useMapRibbonCommands = ({
     },
     BT_create_uid: () => {
       editor.commit((map) => {
-        let uid = Math.max(0, ...map.nodes.map((node) => node.uid ?? 0))
-        for (const node of map.nodes) if (!node.uid) node.uid = ++uid
+        // 원본의 버전 7 이전 파일 변환 기준인 노드 레코드 순번 적용
+        map.nodes.forEach((node, index) => {
+          node.uid = index + 1
+        })
       })
     },
     BT_force_curve: () => {
@@ -222,11 +259,10 @@ export const useMapRibbonCommands = ({
     BT_init_project: () => files.create(),
     BT_show_report: () => verify(),
     BT_clear_property: () => {
-      const ids = new Set(editor.selectedNodeIds)
       const changed = editor.commit((map) => {
-        for (const node of map.nodes) if (!ids.size || ids.has(node.id)) node.property = 0
+        for (const node of map.nodes) if (node.property) node.property = 0
       })
-      if (changed) editor.message = '선택 범위의 Property를 초기화했습니다.'
+      if (changed) editor.message = '전체 노드의 Property를 초기화했습니다.'
     },
   }
 
@@ -237,6 +273,7 @@ export const useMapRibbonCommands = ({
   const executeRibbonCommand = (id: string) => {
     const layer = viewCommands[id]
     if (layer) {
+      for (const other of excludedLayers(layer)) if (layers()[other]) setLayer(other, false)
       setLayer(layer, !layers()[layer])
       return
     }
@@ -270,9 +307,12 @@ export const useMapRibbonCommands = ({
 
   // 범위가 넓은 초기화 작업의 대상과 영향 안내
   const resets: Record<string, string> = {
+    BT_create_uid:
+      '전체 노드 UID를 저장 순서대로 1부터 다시 부여합니다. 별도 운행 파일의 기존 UID 참조를 확인하세요.',
+    BT_clear_property: '선택 여부와 관계없이 전체 노드의 Property를 초기화합니다.',
     BT_clear_path_index: '전체 경로의 인덱스와 차량 유지각을 다시 계산합니다.',
     BT_clear_manual_deg: '전체 경로의 수동 각도를 초기화합니다.',
-    BT_clear_correct_deg: '전체 경로의 차량 보정 각도를 초기화합니다.',
+    BT_clear_correct_deg: '전체 경로의 차량 보정 각도와 방향별 제어 속도를 초기화합니다.',
     BT_clear_address_type: '모든 노드의 주소 유형을 초기화합니다.',
     BT_clear_no_send_goal_loaded: '모든 노드의 적재 시 목적지 전송 제한을 해제합니다.',
   }
@@ -280,19 +320,14 @@ export const useMapRibbonCommands = ({
   const approveReset = async (id: string) => {
     const valid = editor.captureMapContext()
     const nodes = editor.selectedNodeIds
-    const ids = new Set(nodes)
-    let detail = resets[id]
-    if (id === 'BT_clear_property') {
-      if (
-        !editor.document.nodes.some(
-          (node) => (!ids.size || ids.has(node.id)) && node.property !== 0,
-        )
-      )
-        return true
-      detail =
-        (ids.size ? '선택한 노드 ' + ids.size + '개의' : '전체 노드의') +
-        ' Property를 초기화합니다.'
-    }
+    const detail = resets[id]
+    if (id === 'BT_clear_property' && !editor.document.nodes.some((node) => node.property))
+      return true
+    if (
+      id === 'BT_create_uid' &&
+      editor.document.nodes.every((node, index) => node.uid === index + 1)
+    )
+      return true
     return (
       (await confirmAction({
         title: '데이터 초기화',
@@ -309,6 +344,7 @@ export const useMapRibbonCommands = ({
 
   // 창 표시와 실제 문서 변경을 구별하는 명령 효과
   const dialogs = new Set([
+    ...Object.keys(dataDialogs),
     'BT_open_file',
     'BT_save_file',
     'TS_save_as',
@@ -352,16 +388,15 @@ export const useMapRibbonCommands = ({
     if (!isRibbonCommandSupported(id)) return '원본 기능 이관 중'
     if (busy()) return '파일 작업 진행 중'
     const effect = effectOf(id)
-    if (id === 'BT_clear_property' && (editor.selectedEdge || editor.selectedPortId))
-      return '노드를 선택하거나 선택을 해제한 뒤 전체 노드에 적용하세요.'
     if (saves.has(id) && editor.document.units === 'px') return '도면의 축척을 먼저 확정하세요.'
     if (effect === 'edit' || effect === 'interactive' || saves.has(id))
       return editor.editBlockReason
   }
 
   /** 실제 리본 정의와 실행 함수를 활용하여 활성 이차원 기능을 공통 등록 */
-  const unregisterCommands = registerAppCommands(() =>
-    MGS_RIBBON.flatMap((menu) =>
+  const unregisterCommands = registerAppCommands(() => [
+    ...mapPropertyCommands(editor, busy()),
+    ...MGS_RIBBON.flatMap((menu) =>
       menu.groups.flatMap((group) =>
         group.buttons
           .filter((button) => isRibbonCommandSupported(button.id))
@@ -377,10 +412,7 @@ export const useMapRibbonCommands = ({
               available: !reason,
               unavailableReason: reason,
               run: async () => {
-                if (
-                  (button.id === 'BT_clear_property' || resets[button.id]) &&
-                  !(await approveReset(button.id))
-                )
+                if (resets[button.id] && !(await approveReset(button.id)))
                   return {
                     commandStatus: 'cancelled',
                     changed: false,
@@ -403,7 +435,8 @@ export const useMapRibbonCommands = ({
                 }
                 // 화면 설정은 직전 문서 안내 대신 실행 직후 실제 체크 상태 반환
                 if (effect === 'view') {
-                  const checked = drawingChecks()[button.id]
+                  const layer = viewCommands[button.id]
+                  const checked = layer ? !!layers()[layer] : drawingChecks()[button.id]
                   if (typeof checked === 'boolean') return { checked }
                 }
                 return button.id === 'BT_show_report' || button.id === 'BT_search_illegal_node'
@@ -414,7 +447,7 @@ export const useMapRibbonCommands = ({
           }),
       ),
     ),
-  )
+  ])
 
   return { handleRibbonCommand, isRibbonCommandSupported, unavailableReason, unregisterCommands }
 }

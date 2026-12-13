@@ -434,6 +434,8 @@ useStudioCommands({
   layers,
   files,
   fit: (nodesOnly) => canvas.value?.fit(nodesOnly),
+  isolate: () => canvas.value?.isolate(cursor),
+  previewDrawing: (step) => canvas.value?.previewDrawing(step),
   helpOpen,
   savePickerOpen,
   saveDialogOpen,

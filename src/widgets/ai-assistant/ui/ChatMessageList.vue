@@ -10,6 +10,7 @@ import { ref } from 'vue'
 import { mdiCheck, mdiContentCopy } from '@mdi/js'
 import GlbResultCard from '@/features/ai-assistant/ui/GlbResultCard.vue'
 import AgentQuestionCard from '@/features/ai-assistant/ui/AgentQuestionCard.vue'
+import AssistantMarkdown from '@/features/ai-assistant/ui/AssistantMarkdown.vue'
 import type { AgentAnswer } from '@/features/ai-assistant/model/questions.ts'
 import type { ChatMessage } from '@/features/ai-assistant/model/useConversation.ts'
 import type { GlbResult } from '@/features/ai-assistant/model/glbTypes.ts'
@@ -20,6 +21,7 @@ const props = defineProps<{
   canApplyGlb: (message: ChatMessage) => boolean
 }>()
 const emit = defineEmits<{
+  formatted: []
   answer: [id: string, value: AgentAnswer]
   cancel: []
   preview: [model: GlbResult]
@@ -45,10 +47,12 @@ const messageStates = {
  * 메시지 본문을 클립보드에 복사하고 결과 표시
  *
  * @param message 복사할 대화 메시지
+ * @param event 현재 채팅 창에서 발생한 복사 버튼 클릭
  */
-const copyMessage = async (message: ChatMessage) => {
+const copyMessage = async (message: ChatMessage, event: MouseEvent) => {
   try {
-    await navigator.clipboard.writeText(message.content)
+    const clipboard = event.view?.navigator.clipboard ?? navigator.clipboard
+    await clipboard.writeText(message.content)
 
     // 대화가 초기화된 경우 이전 복사 결과 반영 방지
     if (props.messages.some(({ id }) => id === message.id)) {
@@ -117,7 +121,19 @@ const copyMessage = async (message: ChatMessage) => {
     />
 
     <!-- 응답 본문과 로딩 및 오류 메시지 표시 -->
+    <AssistantMarkdown
+      v-if="
+        message.role === 'assistant' &&
+        message.content &&
+        message.state !== 'loading' &&
+        message.state !== 'error'
+      "
+      :content="message.content"
+      data-testid="ai-answer"
+      @formatted="emit('formatted')"
+    />
     <p
+      v-else
       class="message-content ma-0 text-body-2"
       :class="{ 'message-error text-error': message.state === 'error' }"
       :data-testid="
@@ -209,7 +225,7 @@ const copyMessage = async (message: ChatMessage) => {
         :icon="[copiedMessageId === message.id ? mdiCheck : mdiContentCopy]"
         :title="copiedMessageId === message.id ? '복사 완료' : '응답 복사'"
         :aria-label="copiedMessageId === message.id ? '복사 완료' : '응답 복사'"
-        @click="copyMessage(message)"
+        @click="copyMessage(message, $event)"
       />
     </v-sheet>
   </v-sheet>

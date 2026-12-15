@@ -28,6 +28,89 @@ const tool = (name, args) => ({
   content: '',
   tool_calls: [{ function: { name, arguments: args } }],
 })
+
+/**
+ * 채팅 창의 마크다운 구조와 외부 콘텐츠 표시 범위 검증
+ * @param page 별도 브라우저 탭
+ */
+const verifyMarkdownReply = async (page) => {
+  const lessonUrl = 'https://example.test/manual?t=141'
+  const content = [
+    '## 2D 맵 편집',
+    '',
+    '1. **노드 추가**',
+    '2. `Ctrl+S`로 저장',
+    '',
+    '| 항목 | 입력 |',
+    '| --- | --- |',
+    '| 단위 | mm |',
+    '',
+    '```text',
+    '부품의긴이름'.repeat(40),
+    '```',
+    '',
+    '<em data-raw-html>원문 HTML</em>',
+    '',
+    '![참고 그림](https://example.test/reference.png)',
+    '',
+    '[참고 문서](' + lessonUrl + ')',
+    '',
+    'https://example.test/reference',
+    '',
+    '[로컬 파일](file:///C:/manual.txt)',
+  ].join('\n')
+  const externalRequests = []
+  await page.context().route('https://example.test/**', (route) => {
+    externalRequests.push(route.request().url())
+    return route.fulfill({ contentType: 'text/html', body: '<title>참고 문서</title>' })
+  })
+  await page.route('**/api/assistant/status', (route) =>
+    route.fulfill({ json: { ready: true, defaultModel: model, models: [{ name: model }] } }),
+  )
+  await page.route('**/api/assistant/propose', (route) =>
+    route.fulfill({ json: { role: 'assistant', content } }),
+  )
+  await page.setViewportSize({ width: 1024, height: 600 })
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  await page.getByTestId('open-ai').click()
+  await page.getByTestId('ai-prompt').fill('**맵 편집 방법**')
+  await page.getByTestId('ai-send').click()
+
+  const answer = page.getByTestId('ai-answer').last()
+  await answer.getByRole('heading', { name: '2D 맵 편집', level: 2 }).waitFor({ timeout: 5000 })
+  assert.deepEqual(await answer.locator('ol li').allTextContents(), ['노드 추가', 'Ctrl+S로 저장'])
+  assert.equal(await answer.locator('strong').textContent(), '노드 추가')
+  assert.equal(await answer.getByRole('cell', { name: 'mm' }).count(), 1)
+  assert.equal(await answer.locator('pre code').count(), 1)
+  assert.match(await answer.textContent(), /<em data-raw-html>원문 HTML<\/em>/)
+  assert.match(await answer.textContent(), /참고 그림/)
+  assert.match(await answer.textContent(), /참고 문서/)
+  assert.equal(await answer.locator('[data-raw-html], img').count(), 0)
+  const lesson = answer.getByRole('link', { name: '참고 문서', exact: true })
+  assert.equal(await lesson.getAttribute('href'), lessonUrl)
+  assert.equal(await lesson.getAttribute('rel'), 'noopener noreferrer')
+  assert.equal(
+    await answer.getByRole('link', { name: 'https://example.test/reference' }).count(),
+    1,
+  )
+  assert.equal(await answer.getByRole('link', { name: '로컬 파일' }).count(), 0)
+  assert.deepEqual(externalRequests, [])
+  assert.equal(
+    await page.locator('[data-role="user"] .message-content').textContent(),
+    '**맵 편집 방법**',
+  )
+  assert.ok(await answer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
+  const originalPage = page.url()
+  const newPage = page.waitForEvent('popup')
+  await lesson.click()
+  const destination = await newPage
+  await destination.waitForURL(lessonUrl)
+  assert.equal(page.url(), originalPage)
+  assert.deepEqual(externalRequests, [lessonUrl])
+  await destination.close()
+  await page.close()
+}
+
 /**
  * 도면 분석 뒤 모델이 요청한 질문의 입력 검증과 도구 실행 재개 확인
  * @param page 별도 브라우저 탭
@@ -743,6 +826,8 @@ try {
     errors,
   }
   if (!live) {
+    await verifyMarkdownReply(await browser.newPage())
+    report.checks.push('채팅 마크다운 구조, 좁은 화면, 웹 링크 새 탭 및 외부 이미지 차단')
     await verifyQuestionCard(await browser.newPage())
     report.checks.push('도면 질문 카드와 입력 검증, 답변 및 작업 재개와 취소')
     await verifyWallDraft(await browser.newPage())

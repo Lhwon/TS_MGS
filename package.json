@@ -32,6 +32,7 @@
   "dependencies": {
     "@bem/map3d": "file:packages/map3d",
     "@mdi/js": "^7.4.47",
+    "markdown-it": "^15.1.0",
     "pinia": "^3.0.4",
     "three": "~0.186.1",
     "vue": "~3.5.44",

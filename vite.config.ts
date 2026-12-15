@@ -89,6 +89,8 @@ const aiDevelopmentApi = (): Plugin => ({
 export default defineConfig({
   plugins: [vue(), VueDevTools(), aiDevelopmentApi()],
   base: './',
+  // 개발 환경에서 첫 답변을 표시할 때 의존성 재번들로 채팅이 초기화되는 문제 방지
+  optimizeDeps: { include: ['markdown-it'] },
   resolve: {
     dedupe: ['three'],
     alias: {

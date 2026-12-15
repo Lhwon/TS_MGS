@@ -51,8 +51,11 @@ try {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const { searchMgsTraining } = await import('/src/features/ai-assistant/index.ts')
     const { executeDrawingTool } = await import('/src/widgets/ai-assistant/model/drawingTools.ts')
-    const { planDrawingRoute, supportedDimensionLine } =
+    const { applyDrawingObjects, planDrawingRoute, supportedDimensionLine } =
       await import('/src/features/drawing-import/index.ts')
+    const { previewLegacy } = await import('/src/entities/map/model/legacy.ts')
+    const { planningEdges, serializeLegacy } =
+      await import('/src/entities/map/model/legacyWriter.ts')
     const canvas = document.createElement('canvas')
     const image = canvas.toDataURL()
     const pixels = new Uint8ClampedArray(100 * 100 * 4).fill(255)
@@ -72,6 +75,61 @@ try {
       image,
       visionImage: image,
     }
+    // 서로 다른 주행 방향과 거리 보정 기준을 가진 연속 경로의 저장 형식 검증
+    const mixed = planDrawingRoute(drawing, {
+      waypoints: [
+        { x: 100, y: 800 },
+        { x: 700, y: 800 },
+        { x: 700, y: 400 },
+      ],
+      segmentDirections: [0, 1],
+      references: [{ axis: 'x', start: 100, end: 700, mm: 3000 }],
+      spacingMm: 1500,
+    }).map
+    const directions = mixed.edges.map(({ direction }) => direction)
+    if (directions.join(',') !== '0,0,1,1') throw Error('Mixed travel directions were discarded')
+    if (mixed.nodes[3].y - mixed.nodes[2].y !== 1500)
+      throw Error('The first interval of a partial span must keep the requested spacing')
+    const serialized = serializeLegacy(mixed)
+    const links = planningEdges(previewLegacy(serialized.content, 'mixed.jmapx', serialized.groups))
+    if (
+      links.get(2)?.some(({ target }) => target === 1) ||
+      !links.get(4)?.some(({ target }) => target === 3)
+    )
+      throw Error('Mixed travel directions changed on native round trip')
+    let blocked = false
+    try {
+      await executeDrawingTool(
+        'generate_drawing_map',
+        { drawingColor: 'blue' },
+        new AbortController(),
+        { ...drawing, colors: { blue: 120 }, vision: { directionMarkerColors: ['blue'] } },
+        {
+          internal: () => {
+            throw Error('Unexpected edit')
+          },
+        },
+      )
+    } catch (error) {
+      blocked = error.message.includes('방향 표식은 중심선 추적에 사용할 수 없습니다.')
+    }
+    if (!blocked) throw Error('Direction marker contours must not become roads')
+    const text = {
+      kind: 'text',
+      status: 'accepted',
+      x: 5,
+      y: 10,
+      width: 15,
+      height: 20,
+      rotation: 0,
+      confidence: 0.8,
+    }
+    const labels = applyDrawingObjects(mixed, [
+      { ...text, id: 'unreadable', label: ' ' },
+      { ...text, id: 'legible', label: 'A1' },
+    ]).shapes
+    if (labels.map(({ text }) => text).join(',') !== 'A1')
+      throw Error('Unreadable labels must not become map text')
     /** 도면 크기에 대한 좌표 정규화 */
     const normal = (x, y) => ({ x: (x * 1000) / drawing.width, y: (y * 1000) / drawing.height })
     const request = {

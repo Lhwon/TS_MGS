@@ -25,6 +25,7 @@ type StopPort = {
 
 type Rack = { label?: string; bounds: Rect; approach: MapPoint; routeIndex: number; levels: number }
 type Reference = { axis: 'x' | 'y'; start: number; end: number; mm: number; cross?: number }
+type TravelDirection = 0 | 1
 
 /** 영상 인식 후보의 치수선이 실제 픽셀에서 이어지는지 확인하는 판정 */
 export const supportedDimensionLine = (
@@ -209,6 +210,14 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   const radius = Number(args.radiusMm ?? 0)
   const direction = args.direction ?? 0
   if (direction !== 0 && direction !== 1) throw new Error('주행 방향을 확인하세요.')
+  const directions = list<TravelDirection>(args.segmentDirections, 79)
+  if (
+    args.segmentDirections !== undefined &&
+    (args.direction !== undefined ||
+      directions.length !== waypoints.length - 1 ||
+      directions.some((value) => value !== 0 && value !== 1))
+  )
+    throw new Error('연속 경유점 사이마다 단방향 또는 양방향을 한 개씩 지정하세요.')
   const turns = list<{ routeIndex: number; radiusMm: number }>(args.turns, 78)
   if (turns.length && args.radiusMm !== undefined)
     throw new Error('전체 반경과 구간별 반경 중 하나만 지정하세요.')
@@ -301,18 +310,18 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
   if (route.some((p, i) => i > 0 && p.x === route[i - 1].x && p.y === route[i - 1].y))
     throw new Error('연속된 경유점의 좌표가 같습니다.')
   /** 경로 구성 노드 등록 */
-  const addNode = (p: MapPoint) => {
+  const addNode = (p: MapPoint, travel: TravelDirection = direction) => {
     if (map.nodes.length >= MAX_NODES) throw new Error('노드 수를 줄이도록 간격을 조정하세요.')
     const id = map.nodes.length + 1
-    const n = { ...p, id, uid: id, realId: id, name: `N${id}`, direction }
+    const n = { ...p, id, uid: id, realId: id, name: `N${id}`, direction: travel }
     map.nodes.push(n)
     return n
   }
-  const start = addNode(route[0])
+  const start = addNode(route[0], directions[0])
   let cursor: MapNode = start
   const anchors = new Map<number, MapNode>([[0, start]])
   /** 경로 구간 구성 */
-  const segment = (from: MapNode, to: MapNode, travel = direction) =>
+  const segment = (from: MapNode, to: MapNode, travel: TravelDirection) =>
     map.edges.push({
       id: `E${to.id}-${from.id}`,
       from: to.id,
@@ -321,40 +330,42 @@ export const planDrawingRoute = (drawing: DrawingAttachment, args: Record<string
       direction: travel,
     })
   /** 인접 구간까지 경로 연장 */
-  const extend = (target: MapPoint) => {
+  const extend = (target: MapPoint, travel: TravelDirection) => {
     const from = cursor
-    const count =
-      spacing === undefined
-        ? 1
-        : Math.ceil(Math.hypot(target.x - from.x, target.y - from.y) / spacing)
+    const length = Math.hypot(target.x - from.x, target.y - from.y)
+    const count = spacing === undefined ? 1 : Math.ceil(length / spacing)
     if (map.nodes.length + count > MAX_NODES) throw new Error('노드 간격이 너무 작습니다.')
     for (let i = 1; i <= count; i++) {
-      const x = Math.round(from.x + ((target.x - from.x) * i) / count)
-      const y = Math.round(from.y + ((target.y - from.y) * i) / count)
+      const fraction = spacing === undefined || i === count ? 1 : (spacing * i) / length
+      const x = Math.round(from.x + (target.x - from.x) * fraction)
+      const y = Math.round(from.y + (target.y - from.y) * fraction)
       if (x === cursor.x && y === cursor.y) continue
-      const next = addNode({ x, y })
-      segment(cursor, next)
+      const next = addNode({ x, y }, travel)
+      segment(cursor, next, travel)
       cursor = next
     }
   }
   let rounded = 0
   for (let i = 1; i < route.length; i++) {
+    const travel = directions[i - 1] ?? direction
+    const outgoing = directions[i] ?? travel
     const requested = turnRadii.get(i) ?? radius
     const curve =
-      requested && i < route.length - 1 && !stops.has(i)
+      requested && i < route.length - 1 && !stops.has(i) && travel === outgoing
         ? fillet(route[i - 1], route[i], route[i + 1], requested)
         : undefined
     if (turnRadii.has(i) && !curve)
       throw new Error(
-        `경유점 ${i}에 ${requested}mm 곡선을 적용할 수 없습니다. 정차점과 인접 거리를 확인하세요.`,
+        `경유점 ${i}에 ${requested}mm 곡선을 적용할 수 없습니다. 주행 방향과 정차점, 인접 거리를 확인하세요.`,
       )
     if (curve) {
-      extend(curve.points[0])
-      appendCurve(map, cursor.id, curve, direction, map.nodes.length)
+      extend(curve.points[0], travel)
+      appendCurve(map, cursor.id, curve, travel, map.nodes.length)
       cursor = map.nodes.at(-1)!
       rounded++
     } else {
-      extend(route[i])
+      extend(route[i], travel)
+      cursor.direction = outgoing
       anchors.set(i, cursor)
     }
   }

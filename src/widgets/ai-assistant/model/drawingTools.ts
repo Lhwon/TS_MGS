@@ -92,10 +92,13 @@ export const executeDrawingTool = async (
     }
     options.findings.value = findings
     options.generated()
+    const bidirectional = draft.edges.filter((edge) => edge.direction === 1).length
     return {
       applied: true,
       saved: false,
       nodes: draft.nodes.length,
+      edges: draft.edges.length,
+      directions: { oneWay: draft.edges.length - bidirectional, bothWays: bidirectional },
       ports: draft.ports.length,
       rounded,
       units: draft.units,

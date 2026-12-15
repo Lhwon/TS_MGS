@@ -192,7 +192,7 @@ export const applyDrawingObjects = (input: MapDocument, objects: DrawingObject[]
     return node.id
   }
   for (const object of map.drawing.objects
-    .filter((item) => item.status !== 'rejected')
+    .filter((item) => item.status !== 'rejected' && (item.kind !== 'text' || item.label.trim()))
     .sort((a, b) => Number(b.kind === 'port') - Number(a.kind === 'port'))) {
     const bounds = drawingObjectBounds(map, object)
     const label = object.label || `${object.kind} ${object.id}`

@@ -283,7 +283,7 @@ const tools = [
   ),
   drawingTool(
     'plan_drawing_route',
-    'Design a new directed editable map on an attached floorplan, with waypoints in travel order (direction 0 one-way by default, 1 both ways). Specify turns at zero-based routeIndex and include stops only when supported. All x/y points and rectangles use the same 0..1000 top-left normalized coordinates as inspect_drawing. A rack routeIndex is a zero-based index into waypoints; the approach point must be outside the rack. Use reference spans only when measured or legible, including both axes where possible. This edits the in-memory document only.',
+    'Design a new directed editable map on an attached drawing, with ordered centerline waypoints and segmentDirections where travel direction varies. Include turns at zero-based routeIndex and stops only when supported. All points and rectangles use the same 0..1000 top-left normalized coordinates as inspect_drawing. A rack routeIndex is a zero-based waypoint index, and its approach must be outside the rack. Use reference spans only when supported by an actual measurement or a legible dimension. This edits the in-memory document only.',
     {
       waypoints: { type: 'array', minItems: 2, maxItems: 80, items: point },
       references: {
@@ -340,7 +340,20 @@ const tools = [
         },
       },
       spacingMm: number,
-      direction: { type: 'integer', enum: [0, 1] },
+      direction: {
+        type: 'integer',
+        enum: [0, 1],
+        description:
+          'Uniform travel direction. 0 follows waypoint order, 1 permits both directions.',
+      },
+      segmentDirections: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 79,
+        items: { type: 'integer', enum: [0, 1] },
+        description:
+          'Instead of direction, supply one value per consecutive pair of waypoints. 0 permits travel to the next point only, 1 permits both directions.',
+      },
       turns: {
         type: 'array',
         maxItems: 78,

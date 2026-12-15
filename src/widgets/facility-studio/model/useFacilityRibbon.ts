@@ -33,7 +33,7 @@ type RibbonContext = Pick<
   BuildingState,
   'wallStart' | 'ceilingStart' | 'wallFrame' | 'ceilingFrame' | 'startCeiling'
 > &
-  Pick<FloorState, 'floorDraft' | 'paintPoints' | 'startFloor' | 'togglePaintTool'> &
+  Pick<FloorState, 'floorDraft' | 'paintPoints' | 'togglePaintTool'> &
   Pick<
     CatalogState,
     'catalogOpen' | 'catalogCategory' | 'openCatalog' | 'openDesigner' | 'placeCenter'
@@ -66,6 +66,7 @@ type RibbonContext = Pick<
     switchBuildingView: (view: FacilityBuildingView) => void
     switchWorkspace: (value: FacilityMode) => void
     startWall: () => boolean
+    startFloor: () => void
     layoutOpen: Ref<boolean>
   }
 
@@ -310,20 +311,14 @@ export const useFacilityRibbon = ({
       'scene.floor-rectangle': {
         visible: structure,
         disabled: locked,
-        active: tool.value === 'floor' && floorDraft.value?.shape === 'rectangle',
-        run: () => runBuildingTool(() => startFloor('rectangle')),
+        active: tool.value === 'floor',
+        run: () => runBuildingTool(startFloor),
       },
       'scene.floor-marking': {
         visible: structure,
         disabled: locked,
         active: tool.value === 'paint',
         run: () => runBuildingTool(togglePaintTool),
-      },
-      'scene.floor-polygon': {
-        visible: structure,
-        disabled: locked,
-        active: tool.value === 'floor' && floorDraft.value?.shape === 'polygon',
-        run: () => runBuildingTool(() => startFloor('polygon')),
       },
       'scene.place-ceiling': {
         visible: structure,

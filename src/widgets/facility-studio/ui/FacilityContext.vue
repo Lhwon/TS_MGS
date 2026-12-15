@@ -39,10 +39,8 @@ const {
   buildingView,
   openDoorOnPlacement,
   floorDraft,
-  floorGuide,
   floorMaterial,
-  finishFloor,
-  undoFloorPoint,
+  floorSeams,
 } = props.model
 </script>
 
@@ -131,11 +129,9 @@ const {
           class="text-caption"
           role="status"
         >
-          {{ floorGuide }}
-          <strong v-if="floorDraft.shape === 'polygon'">{{ floorDraft.points.length }}점</strong>
+          한쪽 모서리에서 맞은편 모서리까지 드래그하세요.
         </span>
         <FormField
-          v-if="!floorDraft.replaceId"
           label="새 바닥 재질"
           v-slot="{ id: fieldId }"
         >
@@ -154,20 +150,17 @@ const {
             </option>
           </select>
         </FormField>
-        <v-btn
-          v-if="floorDraft.shape === 'polygon'"
-          :disabled="floorDraft.points.length < 3"
-          color="primary"
-          variant="flat"
-          text="바닥 적용"
-          data-testid="floor-finish"
-          @click="finishFloor"
-        />
-        <v-btn
-          :disabled="!floorDraft.points.length"
-          text="마지막 점 취소"
-          @click="undoFloorPoint"
-        />
+        <FormField
+          label="이음새 표시"
+          v-slot="{ id }"
+        >
+          <v-checkbox
+            :id="id"
+            v-model="floorSeams"
+            data-testid="floor-draft-show-seams"
+            hide-details
+          />
+        </FormField>
         <v-btn
           text="그리기 취소"
           @click="tool = 'select'"

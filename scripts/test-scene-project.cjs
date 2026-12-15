@@ -48,6 +48,7 @@ const main = async () => {
       webContents = webContents
       loadURL = async () => {}
       on = () => {}
+      once = () => {}
     },
     ipcMain: {
       handle: (name, callback) => handlers.set(name, callback),

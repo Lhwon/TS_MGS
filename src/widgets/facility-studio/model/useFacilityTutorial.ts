@@ -38,7 +38,7 @@ import type { useFacilityFloorTools } from './useFacilityFloorTools.ts'
 
 type TutorialContext = Pick<
   ReturnType<typeof useFacilityFloorTools>,
-  'floorId' | 'floorDraft' | 'floorMaterial'
+  'floorDraft' | 'floorMaterial'
 > & {
   studio: FacilityEditor
   map: FacilityMapEditor
@@ -80,7 +80,6 @@ export const useFacilityTutorial = ({
   workspace,
   buildingView,
   tool,
-  floorId,
   floorAreas,
   wallHostId,
   ceilingHostId,
@@ -204,7 +203,6 @@ export const useFacilityTutorial = ({
       workspace: workspace.value,
       buildingView: buildingView.value,
       tool: tool.value,
-      floorId: floorId.value,
       wallHostId: wallHostId.value,
       ceilingHostId: ceilingHostId.value,
       catalogOpen: catalogOpen.value,
@@ -223,7 +221,6 @@ export const useFacilityTutorial = ({
     restoreTutorialSession = async (restoreView) => {
       tutorial.value = undefined
       tutorialStarting.value = false
-      floorDraft.value = undefined
       wallStart.value = undefined
       ceilingStart.value = undefined
       cancelWallMount()
@@ -234,7 +231,6 @@ export const useFacilityTutorial = ({
       workspace.value = previous.workspace
       buildingView.value = previous.buildingView
       tool.value = previous.tool
-      floorId.value = previous.floorId
       wallHostId.value = previous.wallHostId
       ceilingHostId.value = previous.ceilingHostId
       catalogOpen.value = previous.catalogOpen
@@ -273,7 +269,6 @@ export const useFacilityTutorial = ({
       workspace.value = 'equipment'
       buildingView.value = 'structure'
       tool.value = 'select'
-      floorId.value = ''
       wallHostId.value = ''
       ceilingHostId.value = ''
       catalogCategory.value = 'equipment'

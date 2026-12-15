@@ -187,19 +187,17 @@ export const sceneTutorials: TutorialScenario[] = [
       },
       {
         id: 'floor-tool',
-        title: '사각 바닥 도구 선택',
-        description:
-          '사각 바닥은 마주 보는 두 꼭짓점으로 영역을 만듭니다. 다각형 바닥은 여러 꼭짓점으로 만들 수 있습니다.',
-        task: '사각 바닥 버튼을 클릭하세요.',
+        title: '바닥 생성 도구 선택',
+        description: '사각형 바닥을 만든 뒤 변과 모서리의 점을 끌어 크기를 조절할 수 있습니다.',
+        task: '바닥 생성 버튼을 클릭하세요.',
         target: '[data-testid="floor-rectangle"]',
         done: (s) => s.tool === 'floor',
       },
       {
         id: 'floor-place',
         title: '바닥 영역 만들기',
-        description:
-          '시작점을 클릭한 뒤 조금 떨어진 곳의 대각선 끝점을 클릭하세요. 점이 너무 가까우면 면적이 만들어지지 않습니다.',
-        task: '화면의 서로 떨어진 두 지점을 차례로 클릭하세요.',
+        description: '시작 모서리에서 맞은편 모서리까지 드래그하면 바닥이 만들어집니다.',
+        task: '화면에서 대각선 방향으로 드래그하세요.',
         target: '[data-testid="facility-canvas"]',
         done: (s) => s.floorCount > 0,
       },
@@ -225,7 +223,7 @@ export const sceneTutorials: TutorialScenario[] = [
         id: 'wall-place',
         title: '두 점으로 벽 만들기',
         description:
-          '바닥과 마찬가지로 시작점과 끝점을 클릭하면 벽이 만들어집니다. 벽 그리기는 여러 벽을 연속으로 만들 수 있습니다.',
+          '시작점과 끝점을 클릭하면 수평 또는 수직 벽이 만들어집니다. Alt를 누르면 자유 각도로 그릴 수 있습니다.',
         task: '서로 떨어진 두 지점을 클릭해 벽을 하나 만드세요.',
         target: '[data-testid="facility-canvas"]',
         done: (s) => s.walls > 0,

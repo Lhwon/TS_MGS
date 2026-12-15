@@ -11,12 +11,14 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import {
   floorMaterials,
   resolveFloorFinish,
+  resolveFloorSeams,
   type FloorArea,
   type FloorFinish,
   type FloorMaterial,
   type SceneResource,
 } from '@bem/map3d'
 import { readSceneResource, registerFloorTexture } from '@/entities/facility/api/sceneResources.ts'
+import { floorBounds, resizeFloorBoundary } from '@/entities/facility/model/floorPlacement.ts'
 
 const props = defineProps<{ areas: FloorArea[]; selected?: FloorArea; busy: boolean }>()
 const emit = defineEmits<{
@@ -24,7 +26,6 @@ const emit = defineEmits<{
   apply: [area: FloorArea]
   order: [offset: number]
   remove: []
-  redraw: []
   modelFile: [file: File]
 }>()
 
@@ -57,6 +58,7 @@ const form = reactive<{
   color: string
   repeatMm: number
   rotation: number
+  showSeams?: boolean
 }>({
   name: '',
   material: 'concrete',
@@ -65,7 +67,22 @@ const form = reactive<{
   rotation: 0,
 })
 
+// 명시적으로 바꾼 값이 없으면 재질과 등록 이미지에 따른 기본 표시 적용
+const showSeams = computed({
+  get: () => resolveFloorSeams({ ...form, texture: texture.value }),
+  set: (value: boolean) => {
+    form.showSeams = value
+  },
+})
+
 const index = computed(() => props.areas.findIndex((area) => area.id === props.selected?.id))
+
+// 현재 바닥을 다시 그리지 않고 편집할 실측 가로와 세로 치수
+const width = ref<number | string>(0)
+const depth = ref<number | string>(0)
+const validSize = computed(() =>
+  [Number(width.value), Number(depth.value)].every((value) => Number.isFinite(value) && value >= 1),
+)
 
 // 바닥별 광택 편집 초안과 고급 코팅 항목 구성
 const finish = reactive(resolveFloorFinish({ material: 'concrete' }))
@@ -96,10 +113,22 @@ const setMaterial = (event: Event) => {
   Object.assign(finish, resolveFloorFinish({ material }))
 }
 
-/** 기존 경계와 사용자 이미지를 보존하고 표면 마감 및 반복 설정 적용 */
+/** 바닥 경계의 기준점을 유지한 치수 변경과 표면 설정 적용 */
 const apply = () => {
-  if (!props.selected) return
+  if (!props.selected || !validSize.value) return
   const area = { ...props.selected, ...form, finish: { ...finish } }
+  const bounds = floorBounds(area.points)
+  const nextWidth = Number(width.value)
+  const nextDepth = Number(depth.value)
+  const changeWidth = nextWidth !== bounds.right - bounds.left
+  const changeDepth = nextDepth !== bounds.top - bounds.bottom
+  if (changeWidth || changeDepth) {
+    area.points = resizeFloorBoundary(area.points, bounds, {
+      ...bounds,
+      right: changeWidth ? bounds.left + nextWidth : bounds.right,
+      top: changeDepth ? bounds.bottom + nextDepth : bounds.top,
+    })
+  }
   delete area.texture
   delete area.textureName
   if (texture.value) {
@@ -154,8 +183,11 @@ watch(
   () => props.selected,
   (area) => {
     if (!area) return
-    const { name, material, color, repeatMm, rotation } = area
-    Object.assign(form, { name, material, color, repeatMm, rotation })
+    const { name, material, color, repeatMm, rotation, showSeams } = area
+    Object.assign(form, { name, material, color, repeatMm, rotation, showSeams })
+    const bounds = floorBounds(area.points)
+    width.value = bounds.right - bounds.left
+    depth.value = bounds.top - bounds.bottom
     Object.assign(finish, resolveFloorFinish(area))
     texture.value = area.texture
     textureName.value = area.textureName ?? ''
@@ -225,6 +257,37 @@ watch(
       class="d-flex flex-column ga-2 mb-3"
       @submit.prevent="apply"
     >
+      <p class="text-caption ma-0">Ctrl+C 복사 · Ctrl+V 붙여넣기</p>
+      <FormField
+        label="너비 mm"
+        v-slot="{ id }"
+      >
+        <v-text-field
+          :id="id"
+          v-model.number="width"
+          data-testid="floor-width"
+          type="number"
+          min="1"
+          step="any"
+          :disabled="locked"
+          hide-details
+        />
+      </FormField>
+      <FormField
+        label="깊이 mm"
+        v-slot="{ id }"
+      >
+        <v-text-field
+          :id="id"
+          v-model.number="depth"
+          data-testid="floor-depth"
+          type="number"
+          min="1"
+          step="any"
+          :disabled="locked"
+          hide-details
+        />
+      </FormField>
       <!-- 사용자 바닥 파일 등록과 프로젝트 이미지 재사용 구성 -->
       <input
         ref="fileInput"
@@ -349,6 +412,18 @@ watch(
           />
         </label>
       </div>
+      <FormField
+        label="이음새 표시"
+        v-slot="{ id }"
+      >
+        <v-checkbox
+          :id="id"
+          v-model="showSeams"
+          :disabled="locked"
+          data-testid="floor-show-seams"
+          hide-details
+        />
+      </FormField>
       <!-- 영역별 광택과 관제 객체 반사를 조절하는 저장 설정 구성 -->
       <fieldset
         class="floor-finish-fields"
@@ -433,7 +508,7 @@ watch(
         color="primary"
         text="바닥 설정 적용"
         data-testid="floor-apply"
-        :disabled="busy"
+        :disabled="locked || !validSize"
       />
       <div class="d-flex flex-wrap ga-1">
         <v-btn
@@ -447,12 +522,6 @@ watch(
           text="뒤로"
           :disabled="busy || index <= 0"
           @click="emit('order', -1)"
-        />
-        <v-btn
-          type="button"
-          text="경계 다시 그리기"
-          :disabled="busy"
-          @click="emit('redraw')"
         />
         <v-btn
           type="button"

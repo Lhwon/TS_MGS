@@ -4,15 +4,14 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
-import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, toRef, type Ref } from 'vue'
 import {
   applyFloorBoundary as writeFloorBoundary,
   moveFloorArea,
   removeFloorArea,
   updateFloorArea,
 } from '@/features/facility-editor/model/floorEditing.ts'
-import type { FloorArea, FloorMaterial, FloorPoint } from '@bem/map3d'
-import { extendFloorBoundary } from '@/entities/facility/model/floorPlacement.ts'
+import { resolveFloorSeams, type FloorArea, type FloorMaterial, type FloorPoint } from '@bem/map3d'
 import { useFloorMarkings } from '@/widgets/facility-studio/model/useFloorMarkings.ts'
 import type {
   FacilityTool,
@@ -44,27 +43,21 @@ export const useFacilityFloorTools = ({
   preparePaintView,
   fitPaintView,
 }: FloorToolsContext) => {
-  const floorId = ref('')
+  const floorId = toRef(studio, 'selectedFloorId')
 
   const floorAreas = computed(() => studio.document.floors ?? [])
 
-  const selectedFloor = computed(() => floorAreas.value.find((area) => area.id === floorId.value))
+  const selectedFloor = toRef(() => studio.selectedFloor)
 
-  const floorDraft = shallowRef<{
-    shape: 'rectangle' | 'polygon'
-    points: FloorPoint[]
-    replaceId?: string
-  }>()
+  const floorDraft = computed(() => tool.value === 'floor')
 
   const floorMaterial = ref<FloorMaterial>('concrete')
-
-  const floorGuide = computed(() => {
-    const draft = floorDraft.value
-    if (!draft) return ''
-    if (draft.shape === 'rectangle')
-      return draft.points.length ? '맞은편 모서리를 클릭하세요.' : '첫 번째 모서리를 클릭하세요.'
-    if (draft.points.length < 3) return '경계점을 3개 이상 클릭하세요.'
-    return '첫 점 ①을 클릭하거나 Enter를 눌러 바닥을 적용하세요.'
+  const seamOverride = ref<boolean>()
+  const floorSeams = computed({
+    get: () => resolveFloorSeams({ material: floorMaterial.value, showSeams: seamOverride.value }),
+    set: (value: boolean) => {
+      seamOverride.value = value
+    },
   })
 
   // 바닥 영역을 선택하고 모델 선택 및 변형 핸들을 해제
@@ -75,17 +68,16 @@ export const useFacilityFloorTools = ({
     tool.value = 'select'
   }
 
-  /** 바닥 지점 입력을 시작하고 기존 경계를 다시 그리는 경우 수정 대상을 고정 */
-  const startFloor = (shape: 'rectangle' | 'polygon', replaceId?: string) => {
+  /** 실측 지도의 사각 바닥 드래그 시작 */
+  const startFloor = () =>
     attempt(() => {
       if (!isPractice() && map.document.units !== 'mm')
         throw new Error('바닥을 배치하기 전에 2D 맵 축척을 확정하세요.')
       studio.selectedId = null
-      floorId.value = replaceId ?? ''
-      floorDraft.value = { shape, points: [], replaceId }
+      floorId.value = ''
+      seamOverride.value = undefined
       tool.value = 'floor'
     })
-  }
 
   const paint = useFloorMarkings(studio, () => reference.value)
 
@@ -119,9 +111,19 @@ export const useFacilityFloorTools = ({
     if (!studio.busy && paint.canFinish.value) attempt(() => paint.finish())
   }
 
-  /** 바닥 경계 입력 반영 */
+  /** 새 사각형이나 현재 선택한 영역의 크기 변경을 설계 이력에 반영 */
   const applyFloorBoundary = (points: FloorPoint[], replaceId?: string) => {
-    selectFloor(writeFloorBoundary(studio, reference.value, floorMaterial.value, points, replaceId))
+    const showSeams = tool.value === 'floor' ? seamOverride.value : undefined
+    selectFloor(
+      writeFloorBoundary(
+        studio,
+        reference.value,
+        floorMaterial.value,
+        points,
+        replaceId,
+        showSeams,
+      ),
+    )
   }
 
   /** 바닥 속성 변경 반영 */
@@ -136,51 +138,14 @@ export const useFacilityFloorTools = ({
     floorId.value = ''
   }
 
-  /** 마지막 점을 첫 점과 연결하여 다각형을 완성 */
-  const finishFloor = () => {
-    const draft = floorDraft.value
-    if (draft?.shape === 'polygon' && draft.points.length >= 3)
-      attempt(() => applyFloorBoundary(draft.points, draft.replaceId))
-  }
-
-  /** 캔버스의 Enter 입력으로 작성 중인 라인과 다각형 확정 */
+  /** 캔버스의 Enter 입력으로 작성 중인 페인트 선 확정 */
   const finishDrawingOnEnter = (event: KeyboardEvent) => {
     if (!(event.target instanceof HTMLCanvasElement) || event.isComposing) return
-    if (tool.value === 'paint') {
-      if (paintStyle.value.shape === 'line' && paint.canFinish.value) {
-        event.preventDefault()
-        finishPaint()
-      }
-      return
+    if (tool.value === 'paint' && paintStyle.value.shape === 'line' && paint.canFinish.value) {
+      event.preventDefault()
+      finishPaint()
     }
-    if (!floorDraft.value) return
-    if (floorDraft.value.shape !== 'polygon' || floorDraft.value.points.length < 3) return
-    event.preventDefault()
-    finishFloor()
   }
-
-  /** 그리는 도중 마지막으로 찍은 꼭짓점을 제거 */
-  const undoFloorPoint = () => {
-    const draft = floorDraft.value
-    if (draft) floorDraft.value = { ...draft, points: draft.points.slice(0, -1) }
-  }
-
-  /** 현재 바닥 경계 초안에 뷰포트의 입력 좌표 적용 */
-  const appendFloorPoint = (point: FloorPoint) => {
-    const draft = floorDraft.value
-    if (!draft) return
-
-    const { points, closed } = extendFloorBoundary(draft.shape, draft.points, point)
-    if (closed) applyFloorBoundary(points, draft.replaceId)
-    else floorDraft.value = { ...draft, points }
-  }
-
-  watch(
-    () => studio.selectedIds,
-    (ids) => {
-      if (ids.length) floorId.value = ''
-    },
-  )
 
   return {
     floorId,
@@ -188,7 +153,7 @@ export const useFacilityFloorTools = ({
     selectedFloor,
     floorDraft,
     floorMaterial,
-    floorGuide,
+    floorSeams,
     selectFloor,
     startFloor,
     paint,
@@ -203,9 +168,6 @@ export const useFacilityFloorTools = ({
     updateFloor,
     moveFloor,
     removeFloor,
-    finishFloor,
     finishDrawingOnEnter,
-    undoFloorPoint,
-    appendFloorPoint,
   }
 }

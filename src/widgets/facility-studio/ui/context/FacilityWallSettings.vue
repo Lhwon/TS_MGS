@@ -41,6 +41,6 @@ const { tool, wallSize, wallStart } = props.model
       </label>
     </div>
     <p role="status">{{ wallStart ? '벽의 끝점을 클릭하세요.' : '벽의 시작점을 클릭하세요.' }}</p>
-    <span>가까운 벽 끝 자동 맞춤 · Shift 직각 맞춤 · Alt 자유 배치 · Esc 취소</span>
+    <span>기본 수평·수직 · 가까운 벽 끝 자동 맞춤 · Alt 자유 각도 · Esc 취소</span>
   </div>
 </template>

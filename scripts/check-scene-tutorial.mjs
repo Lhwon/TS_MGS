@@ -209,7 +209,15 @@ try {
   await next('floor-tool')
   await point(-2000, -1000)
   assert.equal(await page.getByTestId('tutorial-next').isDisabled(), true)
-  await point(2000, 1000)
+  const [from, to] = await page.evaluate(() => [
+    window.__tutorialScene.point(-2000, -1000),
+    window.__tutorialScene.point(2000, 1000),
+  ])
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 6 })
+  assert.equal(await page.getByTestId('tutorial-next').isDisabled(), true)
+  await page.mouse.up()
   await next('floor-place')
   await page.getByTestId('floor-material').selectOption('tile')
   await page.getByTestId('floor-apply').click()
@@ -259,10 +267,42 @@ try {
   await page.getByTestId('mode-facility').click()
   await menu('Help').waitFor()
   assert.deepEqual(downloads, [])
-  assert.deepEqual(errors, [])
   console.log(
     '3D tutorials: both interactive scenarios, action gates, placement, properties, undo/redo, keyboard save protection, cancellation, themes and original document/history/selection/camera restoration passed',
   )
+
+  // 일반 편집 모드에서 새 바닥의 이음새 설정과 문서 반영 검증
+  await page.evaluate(async () => {
+    const map = (await import('/src/features/map-editor/index.ts')).useEditor()
+    map.load(JSON.stringify({ ...map.document, units: 'mm' }), 'floor-fixture.tsmgs.json')
+  })
+  await menu('Building').click()
+  await page.getByTestId('floor-rectangle').click()
+  await page.getByTestId('floor-draft-material').selectOption('concrete')
+  const draftSeams = page.getByTestId('floor-draft-show-seams').getByRole('checkbox')
+  assert.equal(await draftSeams.isChecked(), false)
+  await draftSeams.check()
+  const canvas = await page
+    .getByTestId('facility-canvas')
+    .locator('canvas[tabindex="0"]')
+    .boundingBox()
+  assert.ok(canvas)
+  const x = canvas.x + canvas.width * 0.4
+  const y = canvas.y + canvas.height * 0.4
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + canvas.width * 0.2, y + canvas.height * 0.2, { steps: 6 })
+  await page.mouse.up()
+  assert.equal(await page.getByTestId('floor-show-seams').getByRole('checkbox').isChecked(), true)
+  assert.equal(
+    await page.evaluate(
+      async () =>
+        (await import('/src/features/facility-editor/index.ts')).useFacilityEditor().selectedFloor
+          ?.showSeams,
+    ),
+    true,
+  )
+  assert.deepEqual(errors, [])
 } finally {
   await browser?.close()
   await server.close()

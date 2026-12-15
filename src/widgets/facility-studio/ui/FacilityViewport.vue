@@ -244,21 +244,16 @@ const {
   border: 1px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 17%, transparent);
 }
-.facility-canvas :deep(.facility-floor-first) {
+.facility-canvas :deep(.facility-floor-handle) {
   position: absolute;
-  z-index: 3;
-  width: 24px;
-  height: 24px;
+  z-index: 4;
+  width: 15px;
+  height: 15px;
   transform: translate(-50%, -50%);
   border: 2px solid var(--surface);
-  border-radius: 50%;
+  border-radius: 3px;
   background: var(--accent-fill);
-  color: var(--on-accent);
-  font-weight: 700;
-  cursor: pointer;
-}
-.facility-canvas :deep(.facility-floor-first:disabled) {
-  cursor: default;
+  touch-action: none;
 }
 .facility-canvas :deep(.facility-measure-label) {
   position: absolute;

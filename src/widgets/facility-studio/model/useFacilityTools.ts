@@ -63,7 +63,7 @@ export const useFacilityTools = (map: FacilityMapEditor, layers: () => Layers | 
   const snapStep = ref<TransformSnapStep>(defaultTransformSnap)
   const tool = ref<FacilityTool>('select')
   const sceneTool = computed(() => {
-    if (tool.value === 'floor' || tool.value === 'ceiling') return 'place'
+    if (tool.value === 'ceiling') return 'place'
     if (tool.value === 'door' || tool.value === 'window') return 'attach'
     return tool.value
   })
@@ -73,7 +73,12 @@ export const useFacilityTools = (map: FacilityMapEditor, layers: () => Layers | 
   /** 지도 편집 위치를 보존한 채 현장 눈높이 미리보기로 전환 */
   const toggleSitePreview = () => {
     if (!scene.value) return
-    if (tool.value === 'wall' || tool.value === 'ceiling' || tool.value === 'paint')
+    if (
+      tool.value === 'wall' ||
+      tool.value === 'ceiling' ||
+      tool.value === 'paint' ||
+      tool.value === 'floor'
+    )
       tool.value = 'select'
     layoutOpen.value = false
     sitePreview.value = !sitePreview.value

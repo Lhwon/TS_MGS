@@ -116,15 +116,9 @@ export const facilityRibbon = {
         { id: 'scene.interior-wall', label: '벽 그리기', icon: 'connect', testId: 'interior-wall' },
         {
           id: 'scene.floor-rectangle',
-          label: '사각 바닥',
+          label: '바닥 생성',
           icon: 'port',
           testId: 'floor-rectangle',
-        },
-        {
-          id: 'scene.floor-polygon',
-          label: '다각형 바닥',
-          icon: 'connect',
-          testId: 'floor-polygon',
         },
         {
           id: 'scene.floor-marking',

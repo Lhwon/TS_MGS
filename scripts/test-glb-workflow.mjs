@@ -973,7 +973,6 @@ try {
   await drawWall.click()
   await page.mouse.click(...(await screenPoint([6000, 6000, 0])))
   const end = await screenPoint([10500, 6600, 0])
-  await page.keyboard.down('Shift')
   await page.mouse.move(...end)
   await page.waitForFunction(() => {
     const preview = window.__facilityView.scene.getObjectByName('facility-wall-preview')
@@ -981,9 +980,17 @@ try {
       preview.visible && preview.scale.x > 4 && preview.scale.y === 0.21 && preview.rotation.z === 0
     )
   })
+  await page.keyboard.down('Alt')
+  await page.waitForFunction(() => {
+    const preview = window.__facilityView.scene.getObjectByName('facility-wall-preview')
+    return preview.visible && preview.rotation.z > 0.05
+  })
+  await page.keyboard.up('Alt')
+  await page.waitForFunction(
+    () => window.__facilityView.scene.getObjectByName('facility-wall-preview').rotation.z === 0,
+  )
   await page.screenshot({ path: path.join(output, 'drawing-wall-on-plan.png') })
   await page.mouse.click(...end)
-  await page.keyboard.up('Shift')
   const wall = await placed()
   assert.equal(wall.assetId, 'interior-wall')
   assert.equal(wall.rotation, 0)
@@ -1020,9 +1027,7 @@ try {
   )
   await page.keyboard.up('Alt')
   await page.mouse.click(...nearWall)
-  await page.keyboard.down('Shift')
   await page.mouse.click(...(await screenPoint([wallJoin.x + 220, wallJoin.y + 2600, 0])))
-  await page.keyboard.up('Shift')
   await drawWall.click()
   const joined = await placed()
   assert.equal(joined.rotation, 90)
@@ -1192,9 +1197,74 @@ try {
   assert.deepEqual(restoredWall, JSON.parse(wallProject).instances[0])
 
   await page.getByTestId('building-structure-view').click()
+  await drawWall.click()
+  await page.mouse.click(...(await screenPoint([3000, 8500, 0])))
+  await page.keyboard.down('Alt')
+  await page.mouse.click(...(await screenPoint([5200, 10300, 0])))
+  await page.keyboard.up('Alt')
+  const diagonalWall = await placed()
+  assert.ok(Math.abs(diagonalWall.rotation - (Math.atan2(1800, 2200) * 180) / Math.PI) < 1)
+  await drawWall.click()
+  await page.keyboard.press('Control+z')
+  assert.equal(await page.getByTestId('instance-count').textContent(), '1')
+
   await page.getByTestId('floor-rectangle').click()
-  await page.mouse.click(...(await screenPoint([3000, 2000, 0])))
-  await page.mouse.click(...(await screenPoint([15000, 10000, 0])))
+  await page.mouse.move(...(await screenPoint([3000, 2000, 0])))
+  await page.mouse.down()
+  await page.mouse.move(...(await screenPoint([15000, 10000, 0])), { steps: 8 })
+  await page.mouse.up()
+  const floorWidth = page.getByTestId('floor-width').locator('input')
+  const floorDepth = page.getByTestId('floor-depth').locator('input')
+  assert.equal(await floorWidth.inputValue(), '12000')
+  assert.equal(await floorDepth.inputValue(), '8000')
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.facility-floor-handle')].filter((item) => !item.hidden)
+        .length === 8,
+  )
+  /** 바닥의 네 변 좌표를 읽어 반대쪽 경계 고정 여부를 확인 */
+  const floorBounds = () =>
+    page.evaluate(async () => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      const { floorBounds } = await import('/src/entities/facility/model/floorPlacement.ts')
+      const { left, right, bottom, top } = floorBounds(
+        useFacilityEditor().document.floors[0].points,
+      )
+      return [left, right, bottom, top]
+    })
+  const originalFloor = [3000, 15000, 2000, 10000]
+  assert.deepEqual(await floorBounds(), originalFloor)
+  for (const [side, dx, dy, expected] of [
+    ['top', 0, 500, [3000, 15000, 2000, 10500]],
+    ['bottom', 0, -500, [3000, 15000, 1500, 10000]],
+    ['left', -500, 0, [2500, 15000, 2000, 10000]],
+    ['right', 500, 0, [3000, 15500, 2000, 10000]],
+    ['top-left', -500, 500, [2500, 15000, 2000, 10500]],
+    ['top-right', 500, 500, [3000, 15500, 2000, 10500]],
+    ['bottom-left', -500, -500, [2500, 15000, 1500, 10000]],
+    ['bottom-right', 500, -500, [3000, 15500, 1500, 10000]],
+  ]) {
+    const handle = page.getByTestId('floor-resize-' + side)
+    await handle.waitFor()
+    const bounds = await handle.boundingBox()
+    assert.ok(bounds)
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
+    const [originX, originY] = await screenPoint([8000, 5000, 0])
+    const [offsetX, offsetY] = await screenPoint([8000 + dx, 5000 + dy, 0])
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + offsetX - originX, y + offsetY - originY, { steps: 4 })
+    assert.deepEqual(await floorBounds(), originalFloor)
+    await page.mouse.up()
+    assert.deepEqual(await floorBounds(), expected, side)
+    await page.keyboard.press('Control+z')
+    assert.deepEqual(await floorBounds(), originalFloor)
+  }
+  await floorWidth.fill('12500')
+  await page.getByTestId('floor-apply').click()
+  assert.equal(await floorWidth.inputValue(), '12500')
+  assert.equal(await floorDepth.inputValue(), '8000')
   await page.getByTestId('floor-material').selectOption('showroom-epoxy')
   assert.equal(await page.getByTestId('floor-repeat').locator('input').inputValue(), '4800')
   await page.getByTestId('floor-apply').click()

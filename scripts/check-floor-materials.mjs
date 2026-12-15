@@ -60,6 +60,60 @@ try {
     })
   })
   await page.getByRole('button', { name: /^등록 바닥 0/ }).click()
+  await page.getByTestId('floor-material').selectOption({ label: '철제' })
+  await page.getByTestId('floor-apply').click()
+  await page.waitForFunction(() => {
+    const surface = window.floorView?.scene.getObjectByName('등록 바닥 0')
+    return surface?.material.metalness === 0.55 && surface.material.roughness === 0.45
+  })
+  const seams = page.getByTestId('floor-show-seams').getByRole('checkbox')
+  assert.equal(await seams.isChecked(), true)
+  await seams.uncheck()
+  await page.getByTestId('floor-apply').click()
+  const canvas = page.getByTestId('facility-canvas').locator('canvas[tabindex="0"]')
+  await canvas.focus()
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  await page.keyboard.press('Control+v')
+  const copies = await page.evaluate(async () => {
+    const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
+    return { floors: studio.document.floors, selected: studio.selectedFloorId }
+  })
+  const source = copies.floors[0]
+  assert.equal(source.material, 'steel')
+  assert.equal(source.repeatMm, 1200)
+  assert.equal(source.showSeams, false)
+  assert.equal(copies.floors.length, 4)
+  for (const [index, x] of [
+    [2, 4300],
+    [3, 8600],
+  ]) {
+    const copy = copies.floors[index]
+    assert.notEqual(copy.id, source.id)
+    assert.deepEqual(copy, {
+      ...source,
+      id: copy.id,
+      name: source.name + ' 복사',
+      points: source.points.map((point) => ({ ...point, x: point.x + x })),
+    })
+  }
+  assert.equal(copies.selected, copies.floors[3].id)
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  /** 선택이 해제되어 속성 패널이 접히더라도 설계 문서의 실행 취소 결과 검증 */
+  const currentFloors = () =>
+    page.evaluate(
+      async () =>
+        (await import('/src/features/facility-editor/index.ts')).useFacilityEditor().document
+          .floors,
+    )
+  assert.deepEqual(await currentFloors(), copies.floors.slice(0, 2))
+  await page.keyboard.press('Control+Shift+z')
+  assert.deepEqual(await currentFloors(), copies.floors.slice(0, 3))
+  await page.keyboard.press('Control+z')
+  await page.getByRole('button', { name: /^등록 바닥 0/ }).click()
+  await page.getByTestId('floor-repeat').locator('input').fill('1000')
+  await page.getByTestId('floor-apply').click()
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 16
@@ -109,6 +163,16 @@ try {
   assert.equal(registered.u, 4)
   assert.equal(registered.v, 4)
   assert.match(registered.uri, /^textures\/[a-f0-9]{64}\.webp$/)
+  await canvas.focus()
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  const texturedCopy = await page.evaluate(async () => {
+    const studio = (await import('/src/features/facility-editor/index.ts')).useFacilityEditor()
+    return studio.selectedFloor
+  })
+  assert.deepEqual(texturedCopy.texture, { uri: registered.uri, hash: registered.hash })
+  assert.equal(texturedCopy.textureName, registered.name)
+  await page.keyboard.press('Control+z')
   await page.getByRole('button', { name: /^등록 바닥 1/ }).click()
   await page.getByTestId('floor-texture').selectOption(registered.hash)
   await page.waitForFunction(
@@ -119,6 +183,8 @@ try {
         .floors[0].texture.hash,
   )
   await page.getByTestId('floor-material').selectOption('wood')
+  assert.equal(await seams.isChecked(), false)
+  await seams.check()
   /** 조작 중 표시 백분율과 영역별 저장 및 실행 취소의 광택 설정 검증 */
   await page.getByTestId('floor-gloss').fill('85')
   await page.getByTestId('floor-reflection-strength').fill('0.65')
@@ -139,6 +205,10 @@ try {
     }
   })
   savedFinishDocument = editedFinish.document
+  assert.deepEqual(
+    savedFinishDocument.floors.map((area) => area.showSeams),
+    [false, true],
+  )
   assert(Math.abs(editedFinish.finish.roughness - 0.15) < 0.000001)
   assert.equal(editedFinish.finish.reflectionStrength, 0.65)
   assert.equal(editedFinish.finish.reflectionBlur, 0.2)
@@ -338,6 +408,7 @@ try {
         file.suggestedFilename() === '3D-project.zip' ? 'project.map3d.json' : 'map3d.json'
       const doc = JSON.parse(new TextDecoder().decode(archive['3D/' + manifest]))
       assert.ok(doc.floors[0].texture)
+      assert.equal(doc.floors[0].material, 'steel')
       for (const area of doc.floors.filter((area) => area.texture))
         assert.ok(archive['3D/' + area.texture.uri]?.length)
     }
@@ -400,11 +471,13 @@ import {MODEL_RENDER_LAYER} from '/src/widgets/digital-twin/materials/industrial
 import {createFloorSurfaces as createEditorFloors} from '/@fs/${process.cwd().replace(/\\/g, '/')}/packages/map3d/floorSurfaces.ts'
 const parsed=parseFacilityDocument(${JSON.stringify(JSON.stringify(savedFinishDocument))})
 const finish=parsed.floors[1].finish
+window.parsedSeams=parsed.floors.map(area=>area.showSeams)
 const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(1000,700);document.body.append(renderer.domElement)
 const scene=new THREE.Scene();scene.background=new THREE.Color('#262f40')
 scene.add(new THREE.AmbientLight(0xffffff,1.8));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(2,6,4);scene.add(light)
 const camera=new THREE.PerspectiveCamera(40,1000/700,0.1,100);camera.position.set(8,6,9);camera.lookAt(0,0,0)
-const surfaces=createFloorSurfaces(0.001,()=>{});surfaces.group.rotation.x=-Math.PI/2;scene.add(surfaces.group)
+const viewerTextureReady=Promise.withResolvers()
+const surfaces=createFloorSurfaces(0.001,viewerTextureReady.resolve);surfaces.group.rotation.x=-Math.PI/2;scene.add(surfaces.group)
 for(const x of [-2.2,2.2]){const mesh=new THREE.Mesh(new THREE.BoxGeometry(1.2,1.8,1.2),new THREE.MeshStandardMaterial({color:x<0?'#fd8b26':'#4b9cdf'}));mesh.position.set(x,0.9,0);mesh.layers.enable(MODEL_RENDER_LAYER);scene.add(mesh)}
 const reflection=new FloorReflection();let passes=0
 const originalRender=renderer.render.bind(renderer);renderer.render=(...args)=>{passes++;return originalRender(...args)}
@@ -418,20 +491,31 @@ window.drawFloor=(enabled)=>{
 window.compareFloorAppearance=async()=>{
   renderer.toneMapping=THREE.NeutralToneMapping;renderer.toneMappingExposure=1.08
   floorReflectionUniforms.floorReflectionStrength.value=0
-  const editor=createEditorFloors(0.001,null,()=>{});editor.group.rotation.x=-Math.PI/2
+  const editorTextureReady=Promise.withResolvers()
+  const editor=createEditorFloors(0.001,null,editorTextureReady.resolve);editor.group.rotation.x=-Math.PI/2
   const results=[]
-  for(const material of ['concrete','epoxy','tile','wood','showroom-epoxy']){
+  for(const material of ['concrete','epoxy','tile','wood','showroom-epoxy','steel']){
     for(const custom of [false,true]){
-      const area={id:'same',name:'same',material,color:'#c9c9c9',repeatMm:1000,rotation:0,points:[{x:-4500,y:-3000},{x:4500,y:-3000},{x:4500,y:3000},{x:-4500,y:3000}],...(custom?{finish:{...finish,reflectionStrength:0}}:{})}
-      surfaces.setAreas([area]);editor.setAreas([area])
-      await Promise.all([surfaces.group.children[0].material.map,editor.group.children[0].material.map].map(texture=>texture.image?.decode?.().catch(()=>{})))
-      const a=surfaces.group.children[0].material,b=editor.group.children[0].material
-      const keys=['roughness','clearcoat','clearcoatRoughness','specularIntensity','envMapIntensity']
-      const settings=keys.every(key=>Math.abs((a[key]??0)-(b[key]??0))<0.000001)&&a.color.equals(b.color)
-      const render=(group)=>{surfaces.group.visible=false;editor.group.visible=false;group.visible=true;renderer.render(scene,camera);const bytes=new Uint8Array(1000*700*4);renderer.getContext().readPixels(0,0,1000,700,renderer.getContext().RGBA,renderer.getContext().UNSIGNED_BYTE,bytes);return bytes}
-      scene.add(editor.group);const first=render(surfaces.group),second=render(editor.group)
-      let difference=0;for(let i=0;i<first.length;i++)difference+=Math.abs(first[i]-second[i])
-      results.push({material,custom,settings,meanPixelDifference:difference/first.length})
+      let withoutSeams
+      for(const showSeams of [false,true]){
+        const area={id:'same',name:'same',material,showSeams,color:'#c9c9c9',repeatMm:1000,rotation:0,points:[{x:-4500,y:-3000},{x:4500,y:-3000},{x:4500,y:3000},{x:-4500,y:3000}],...(custom?{finish:{...finish,reflectionStrength:0}}:{})}
+        surfaces.setAreas([area]);editor.setAreas([area])
+        // TextureLoader는 이미지 요청을 시작한 시점에 비어 있는 Texture를 반환
+        if(material==='showroom-epoxy') await Promise.all([viewerTextureReady.promise,editorTextureReady.promise])
+        const a=surfaces.group.children[0].material,b=editor.group.children[0].material
+        const keys=['roughness','metalness','clearcoat','clearcoatRoughness','specularIntensity','envMapIntensity']
+        const settings=keys.every(key=>Math.abs((a[key]??0)-(b[key]??0))<0.000001)&&a.color.equals(b.color)
+        const render=(group)=>{surfaces.group.visible=false;editor.group.visible=false;group.visible=true;renderer.render(scene,camera);const bytes=new Uint8Array(1000*700*4);renderer.getContext().readPixels(0,0,1000,700,renderer.getContext().RGBA,renderer.getContext().UNSIGNED_BYTE,bytes);return bytes}
+        scene.add(editor.group);const first=render(surfaces.group),second=render(editor.group)
+        let difference=0
+        let seamDifference=0
+        for(let i=0;i<first.length;i++){
+          difference+=Math.abs(first[i]-second[i])
+          if(withoutSeams) seamDifference+=Math.abs(first[i]-withoutSeams[i])
+        }
+        if(!showSeams) withoutSeams=first
+        results.push({material,custom,showSeams,settings,seamDifference,meanPixelDifference:difference/first.length})
+      }
     }
   }
   scene.remove(editor.group);editor.dispose();surfaces.group.visible=true
@@ -493,12 +577,16 @@ try {
   assert.equal(enabled.textures, repeated.textures)
   assert.equal(repeated.meshes, 2)
   const parity = await page.evaluate(() => window.compareFloorAppearance())
+  assert.deepEqual(errors, [])
+  assert.deepEqual(await page.evaluate(() => window.parsedSeams), [false, true])
   assert(
-    parity.every(({ settings, meanPixelDifference }) => settings && meanPixelDifference < 1),
+    parity.every(
+      ({ settings, meanPixelDifference, showSeams, seamDifference }) =>
+        settings && meanPixelDifference < 1 && (!showSeams || seamDifference > 0),
+    ),
     JSON.stringify(parity),
   )
   console.log(JSON.stringify({ floorAppearanceParity: parity }))
-  assert.deepEqual(errors, [])
   console.log(
     JSON.stringify({
       result: '편집 문서의 관제 로딩 및 영역별 반사와 무반사 패스 생략 검증 통과',

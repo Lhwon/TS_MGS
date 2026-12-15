@@ -103,7 +103,7 @@ export const useStudioCommands = ({
         return
       }
 
-      // 선택한 설비의 복사 및 붙여넣기
+      // 선택한 설비 또는 바닥의 복사 및 붙여넣기
       if (mod && (key === 'c' || key === 'v')) {
         // 일반 텍스트 선택 영역이 존재하면 브라우저 복사 동작 유지
         if (key === 'c' && window.getSelection()?.isCollapsed === false) return

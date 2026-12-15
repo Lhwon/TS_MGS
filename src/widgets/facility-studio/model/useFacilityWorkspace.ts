@@ -122,9 +122,9 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     selectedFloor,
     floorDraft,
     floorMaterial,
-    floorGuide,
+    floorSeams,
     selectFloor,
-    startFloor,
+    startFloor: beginFloor,
     paint,
     paintStyle,
     paintSelection,
@@ -137,10 +137,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     updateFloor,
     moveFloor,
     removeFloor,
-    finishFloor,
     finishDrawingOnEnter,
-    undoFloorPoint,
-    appendFloorPoint,
   } = useFacilityFloorTools({
     studio,
     map,
@@ -255,6 +252,17 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     return true
   }
 
+  /** 바닥을 그릴 때 도면 기준 평면 카메라 적용 */
+  const startFloor = () => {
+    if (tool.value === 'floor') {
+      tool.value = 'select'
+      return
+    }
+    if (!beginFloor()) return
+    catalogOpen.value = false
+    fitTop()
+  }
+
   const showScene = computed(
     () =>
       sitePreview.value || workspace.value === 'equipment' || buildingView.value === 'structure',
@@ -327,16 +335,12 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     })
   }
 
-  /** 활성 도구에 따라 바닥 클릭을 경계 입력이나 벽 및 모델 배치로 전달 */
+  /** 활성 도구에 따라 바닥 클릭을 벽 및 설비 또는 페인트 배치로 전달 */
   const handleFloorClick = (worldX: number, worldY: number) => {
     attempt(() => {
       const point = { x: worldX, y: worldY }
       if (tool.value === 'paint') {
         if (!studio.busy) paint.addPoint(point)
-        return
-      }
-      if (tool.value === 'floor' && floorDraft.value) {
-        appendFloorPoint(point)
         return
       }
       if (tool.value === 'ceiling' || tool.value === 'wall') return appendStructurePoint(point)
@@ -573,7 +577,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     workspace,
     buildingView,
     tool,
-    floorId,
     floorAreas,
     wallHostId,
     ceilingHostId,
@@ -674,11 +677,9 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       wallDraft: () => [wallStart.value, wallSize.thickness],
       paintDraft: () => (tool.value === 'paint' ? paint.draft.value : undefined),
       floorOutline: () => [
-        ceilingStart.value
-          ? [ceilingStart.value]
-          : (floorDraft.value?.points ?? selectedFloor.value?.points ?? []),
-        !floorDraft.value && !!selectedFloor.value,
-        floorDraft.value?.shape === 'polygon',
+        ceilingStart.value ? [ceilingStart.value] : (selectedFloor.value?.points ?? []),
+        !ceilingStart.value && !!selectedFloor.value,
+        !studio.busy && tool.value === 'select' ? selectedFloor.value : undefined,
       ],
       floorPlanVisible,
       mountAsset: () => (tool.value === 'mount' ? mountAsset.value : undefined),
@@ -687,10 +688,17 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         error: (message) => {
           error.value = userMessage(message)
         },
-        select: selectInstances,
+        select: (ids, operation) => {
+          if (operation === 'replace') floorId.value = ''
+          selectInstances(ids, operation)
+        },
+        selectFloor,
         preview: syncPose,
         place: handleFloorClick,
-        finishFloor,
+        applyFloor: (points, area) => {
+          if (studio.busy || (area ? selectedFloor.value !== area : tool.value !== 'floor')) return
+          attempt(() => applyFloorBoundary(points, area?.id))
+        },
         placeAtPort,
         attachOpening,
         mountWall: mountWallAtPointer,
@@ -741,7 +749,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
   )
 
   watch(tool, (value) => {
-    if (value !== 'floor') floorDraft.value = undefined
     if (value !== 'paint') paint.reset()
   })
 
@@ -910,10 +917,8 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       openDoorOnPlacement,
       measurement,
       floorDraft,
-      floorGuide,
       floorMaterial,
-      finishFloor,
-      undoFloorPoint,
+      floorSeams,
     },
     viewport: {
       showScene,
@@ -1001,7 +1006,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       updateFloor,
       moveFloor,
       removeFloor,
-      startFloor,
       floorId,
       importFloorModel,
       canAttachSelection,

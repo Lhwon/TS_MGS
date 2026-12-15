@@ -36,6 +36,8 @@ import {
   wallDoorLimits,
   canDrawFloorMarking,
   floorMarkingPointCount,
+  MAX_FLOOR_POINTS,
+  type FloorArea,
   type FloorMarkingDraft,
   type FloorPoint,
 } from '@bem/map3d'
@@ -54,6 +56,7 @@ import { drawFacilityRulers } from '@/widgets/facility-studio/lib/facilityRulers
 
 import { snapMeasureHit } from '@/widgets/facility-studio/lib/measureSnap.ts'
 import { createDirectTransform } from '@/widgets/facility-studio/lib/directTransform.ts'
+import { createFloorInteraction } from './floorInteraction.ts'
 import { createSelectionOutline } from '@/widgets/facility-studio/lib/selectionOutline.ts'
 import {
   defaultTransformSnap,
@@ -70,7 +73,7 @@ import {
 type BuildingRole = 'wall' | 'ceiling'
 
 type FacilitySceneTool =
-  'select' | 'paint' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount'
+  'select' | 'paint' | 'place' | 'port' | 'attach' | 'measure' | 'wall' | 'mount' | 'floor'
 
 /** 확정 좌표와 동일한 벽 윤곽 및 모델 배치 미리보기 정보 */
 export type WallMountPreview = {
@@ -91,9 +94,10 @@ export const createFacilityScene = (
   callbacks: {
     error(message: string): void
     select(ids: string[], operation: 'replace' | 'add' | 'toggle'): void
+    selectFloor(id: string): void
     preview(instance: FacilityInstance): void
     place(x: number, y: number): void
-    finishFloor(): void
+    applyFloor(points: FloorPoint[], area?: FloorArea): void
     placeAtPort(id: string): void
     attachOpening(id: string | undefined, point: Point3, free: boolean): void
     mountWall(
@@ -210,11 +214,16 @@ export const createFacilityScene = (
   let paintPointer: PointerEvent | undefined
   let paintMesh: ReturnType<typeof createFloorMarkingMesh> | undefined
   let paintPreviewDirty = false
+  const floorPositions = new THREE.BufferAttribute(new Float32Array((MAX_FLOOR_POINTS + 1) * 3), 3)
+  floorPositions.setUsage(THREE.DynamicDrawUsage)
+  const floorOutlineGeometry = new THREE.BufferGeometry().setAttribute('position', floorPositions)
+  floorOutlineGeometry.setDrawRange(0, 0)
   const floorOutline = new THREE.Line(
-    new THREE.BufferGeometry(),
+    floorOutlineGeometry,
     new THREE.LineBasicMaterial({ color: 0x25cfbb, depthWrite: false }),
   )
   floorOutline.visible = false
+  floorOutline.frustumCulled = false
   const measurement = new THREE.Group()
   measurement.name = 'facility-measurement'
   const measurementPositions = new THREE.BufferAttribute(new Float32Array(6), 3)
@@ -284,14 +293,6 @@ export const createFacilityScene = (
   const measureFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 })
   let measuredPoints: Point3[] = []
   let measurementPointer: PointerEvent | undefined
-  const firstFloorPoint = document.createElement('button')
-  firstFloorPoint.type = 'button'
-  firstFloorPoint.className = 'facility-floor-first'
-  firstFloorPoint.dataset.testid = 'facility-floor-first'
-  firstFloorPoint.textContent = '1'
-  firstFloorPoint.hidden = true
-  let floorStartPoint: FloorPoint | undefined
-  const floorStartScreen = new THREE.Vector3()
   const floorPlan = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({
@@ -346,7 +347,7 @@ export const createFacilityScene = (
   wallPreview.renderOrder = 9
   wallPreview.visible = false
   let wallDraft: { start: FloorPoint; thickness: number } | undefined
-  let wallPointer: Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey'> | undefined
+  let wallPointer: Pick<PointerEvent, 'clientX' | 'clientY' | 'altKey'> | undefined
   // 확정된 직선 벽의 끝면 중심 좌표
   let wallEnds: { id: string; point: Point3; height: number }[] = []
   const mountGhost = new THREE.Group()
@@ -431,19 +432,40 @@ export const createFacilityScene = (
   let downWasSpace = false
   const { ray, plane, setPointerRay, firstModelHit, dragBounds, selectInArea } =
     createFacilityPicking(renderer, camera, registry, (id) => outlinedStructures.has(id))
-  /** 카메라가 이동해도 첫 점의 완료 버튼을 도면 좌표에 맞춰 표시 */
-  const drawFloorStart = () => {
-    if (!floorStartPoint) {
-      firstFloorPoint.hidden = true
-      return
-    }
-    const p = floorStartScreen.set(floorStartPoint.x / 1000, floorStartPoint.y / 1000, 0.02)
-    p.project(camera)
-    firstFloorPoint.hidden = Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1
-    if (firstFloorPoint.hidden) return
-    firstFloorPoint.style.left = `${((p.x + 1) / 2) * viewportHost.clientWidth}px`
-    firstFloorPoint.style.top = `${((1 - p.y) / 2) * viewportHost.clientHeight}px`
+  // 선택 경계와 드래그 경계의 독립 관리
+  let floorBoundary: FloorPoint[] = []
+  let closeFloorBoundary = false
+
+  /** 확정 경계나 드래그 중인 윤곽선을 바닥 위에 표시 */
+  const showFloorBoundary = (points: FloorPoint[] = floorBoundary, closed = closeFloorBoundary) => {
+    const outline = closed && points.length ? [...points, points[0]] : points
+    outline.forEach((p, i) => floorPositions.setXYZ(i, p.x / 1000, p.y / 1000, 0.02))
+    floorPositions.needsUpdate = true
+    floorOutline.geometry.setDrawRange(0, outline.length)
+    floorOutline.visible = !siteView && outline.length > 1
+    requestRender()
   }
+
+  const floorInteraction = createFloorInteraction({
+    host,
+    canvas: renderer.domElement,
+    camera,
+    pick: (event) => {
+      setPointerRay(event)
+      return pickFloorPlacement(true)
+    },
+    step: () => snapStep,
+    canResize: () =>
+      toolMode === 'select' &&
+      !siteView &&
+      !spacePan.active() &&
+      requestedDocument === facilityDocument,
+    preview: (points) => {
+      if (points) showFloorBoundary(points, true)
+      else showFloorBoundary()
+    },
+    commit: events.applyFloor,
+  })
 
   /** 카메라가 바뀌어도 측정선의 화면 중앙에 치수 배지를 배치 */
   const drawMeasurementLabel = () => {
@@ -505,9 +527,9 @@ export const createFacilityScene = (
       )
     }
     drawMeasurementLabel()
+    floorInteraction.draw()
     if (!siteView) {
       drawLabels()
-      drawFloorStart()
     }
   }
   /**
@@ -684,6 +706,7 @@ export const createFacilityScene = (
     marquee.hidden = true
     cancelDirectMove()
     directTransform.cancel()
+    floorInteraction.cancel()
   }
   /**
    * 비동기 모델 로딩 뒤 최신 요청에 한해 배치 버퍼와 변환 행렬 반영
@@ -1278,7 +1301,8 @@ export const createFacilityScene = (
       mountPointer = undefined
       mountGhost.visible = mountOutline.visible = false
     }
-    placing = tool === 'paint' || tool === 'place' || tool === 'port' || tool === 'wall'
+    placing =
+      tool === 'paint' || tool === 'place' || tool === 'port' || tool === 'wall' || tool === 'floor'
     renderer.domElement.style.cursor = spacePan.active()
       ? 'grab'
       : (placing || tool === 'attach' || tool === 'measure' || tool === 'mount') && !siteView
@@ -1331,10 +1355,10 @@ export const createFacilityScene = (
     ground.visible = !enabled
     grid.visible = !enabled && visibleLayers.grid
     labels.style.visibility = enabled ? 'hidden' : ''
-    firstFloorPoint.style.visibility = enabled ? 'hidden' : ''
+    floorInteraction.cancel()
     paintPointer = undefined
     paintPreviewDirty = true
-    floorOutline.visible = !enabled && floorOutline.geometry.getAttribute('position')?.count > 1
+    floorOutline.visible = !enabled && floorOutline.geometry.drawRange.count > 1
     measurement.visible = !enabled && toolMode === 'measure'
     if (enabled) measurementPointer = undefined
     siteFloor.visible = enabled
@@ -1386,6 +1410,10 @@ export const createFacilityScene = (
     if (siteView) return
     downWasSpace = spacePan.active()
     down = { x: e.clientX, y: e.clientY }
+    if (toolMode === 'floor' && !downWasSpace) {
+      floorInteraction.begin(e)
+      return
+    }
     if (
       e.button !== 0 ||
       !e.isPrimary ||
@@ -1502,6 +1530,7 @@ export const createFacilityScene = (
 
   /** 포인터 위치에 맞춰 드래그와 측정 및 영역 선택의 미리보기 갱신 */
   const pointerMove = (e: PointerEvent) => {
+    if (floorInteraction.move(e)) return
     if (e.buttons & 4) return
     if (e.pointerId === moveDrag?.id) {
       updateMoveDrag(e)
@@ -1633,13 +1662,13 @@ export const createFacilityScene = (
     return free ? { x, y } : { x: snapToStep(x, snapStep), y: snapToStep(y, snapStep) }
   }
 
-  /** 미리보기 및 확정의 벽 끝점과 Shift 축 맞춤 및 격자 좌표 계산 */
-  const pickWallPoint = (alignAxis: boolean, free: boolean) => {
+  /** 자유 배치를 제외한 벽 입력에서 주 이동 방향의 축과 격자 적용 */
+  const pickWallPoint = (free: boolean) => {
     const point = pickFloorPlacement(true)
     if (!point) return
     const start = wallDraft?.start
     const axis =
-      alignAxis && start
+      !free && start
         ? Math.abs(point.x - start.x) >= Math.abs(point.y - start.y)
           ? 'y'
           : 'x'
@@ -1655,7 +1684,7 @@ export const createFacilityScene = (
             (!axis || Math.abs(target[axis] - start[axis]) < 1e-5)),
         true,
       )
-      if (match) return match.to
+      if (match) return axis && start ? { ...match.to, [axis]: start[axis] } : match.to
       point.x = snapToStep(point.x, snapStep)
       point.y = snapToStep(point.y, snapStep)
     }
@@ -1674,7 +1703,7 @@ export const createFacilityScene = (
     if (wallPointer && !spacePan.active()) {
       camera.updateMatrixWorld()
       setPointerRay(wallPointer)
-      const point = pickWallPoint(wallPointer.shiftKey, wallPointer.altKey)
+      const point = pickWallPoint(wallPointer.altKey)
       end = point ?? end
       if (point && 'z' in point) snappedStart = point
     }
@@ -1718,15 +1747,15 @@ export const createFacilityScene = (
     const transforming = directTransform.refreshSnap(free)
     if (moveDrag?.pointer) updateMoveDrag(moveDrag.pointer, free)
     if (wallPointer) {
-      const { clientX, clientY, shiftKey } = wallPointer
-      wallPointer = { clientX, clientY, shiftKey, altKey: free }
+      const { clientX, clientY } = wallPointer
+      wallPointer = { clientX, clientY, altKey: free }
       requestRender()
     }
     if (mountPointer) {
       mountPointer = { clientX: mountPointer.clientX, clientY: mountPointer.clientY, altKey: free }
       requestRender()
     }
-    if (transforming || moveDrag || mountPointer) event.preventDefault()
+    if (transforming || moveDrag || mountPointer || wallPointer) event.preventDefault()
   }
 
   /** 객체 바깥쪽 여백에서도 가까운 실루엣이나 노출된 꼭짓점 탐색 */
@@ -1876,6 +1905,7 @@ export const createFacilityScene = (
   const pointerUp = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return
     pointerId = undefined
+    if (floorInteraction.finish(e) || (toolMode === 'floor' && !downWasSpace)) return
     if (e.pointerId === moveDrag?.id) {
       const drag = moveDrag
       updateMoveDrag(e, e.altKey, false)
@@ -1925,8 +1955,7 @@ export const createFacilityScene = (
       return
     }
     if (placing) {
-      const point =
-        toolMode === 'wall' ? pickWallPoint(e.shiftKey, e.altKey) : pickFloorPlacement(e.altKey)
+      const point = toolMode === 'wall' ? pickWallPoint(e.altKey) : pickFloorPlacement(e.altKey)
       if (point) events.place(point.x, point.y)
       return
     }
@@ -1938,6 +1967,19 @@ export const createFacilityScene = (
       const position = { x: point.x * 1000, y: point.y * 1000, z: point.z * 1000 }
       events.attachOpening(id, position, e.altKey)
       return
+    }
+    if (!id && !drag?.additive) {
+      const floor = ray
+        .intersectObjects(floorSurfaces.group.children)
+        .reduce<THREE.Object3D | undefined>(
+          (front, hit) =>
+            !front || front.renderOrder < hit.object.renderOrder ? hit.object : front,
+          undefined,
+        )
+      if (typeof floor?.userData.floorId === 'string') {
+        events.selectFloor(floor.userData.floorId)
+        return
+      }
     }
     events.select(id ? [id] : [], drag?.additive ? 'toggle' : 'replace')
   }
@@ -1972,11 +2014,13 @@ export const createFacilityScene = (
     renderer.domElement.removeEventListener('pointerup', pointerUp)
     renderer.domElement.removeEventListener('pointercancel', clearMarquee)
     renderer.domElement.removeEventListener('pointercancel', cancelDirectMove)
+    renderer.domElement.removeEventListener('pointercancel', floorInteraction.cancel)
     renderer.domElement.removeEventListener('lostpointercapture', clearMarquee)
     renderer.domElement.removeEventListener('lostpointercapture', cancelDirectMove)
+    renderer.domElement.removeEventListener('lostpointercapture', floorInteraction.cancel)
     directTransform.dispose()
     marquee.remove()
-    firstFloorPoint.remove()
+    floorInteraction.dispose()
     buildingGuide.geometry.dispose()
     buildingGuide.material.dispose()
     batchOutline.geometry.dispose()
@@ -2009,12 +2053,7 @@ export const createFacilityScene = (
   }
 
   host.append(marquee)
-  host.append(firstFloorPoint)
   host.append(measurementLabel)
-  firstFloorPoint.addEventListener('click', () => {
-    callbacks.finishFloor()
-    renderer.domElement.focus()
-  })
 
   const spacePan = createSpacePan((pressed) => {
     controls.mouseButtons.LEFT = pressed ? THREE.MOUSE.PAN : null
@@ -2028,6 +2067,7 @@ export const createFacilityScene = (
     if (pressed) {
       cancelDirectMove()
       directTransform.cancel()
+      floorInteraction.cancel()
     }
     requestRender()
   })
@@ -2060,8 +2100,10 @@ export const createFacilityScene = (
   renderer.domElement.addEventListener('pointerup', pointerUp)
   renderer.domElement.addEventListener('pointercancel', clearMarquee)
   renderer.domElement.addEventListener('pointercancel', cancelDirectMove)
+  renderer.domElement.addEventListener('pointercancel', floorInteraction.cancel)
   renderer.domElement.addEventListener('lostpointercapture', clearMarquee)
   renderer.domElement.addEventListener('lostpointercapture', cancelDirectMove)
+  renderer.domElement.addEventListener('lostpointercapture', floorInteraction.cancel)
 
   window.addEventListener('keydown', refreshSnapModifier)
   window.addEventListener('keyup', refreshSnapModifier)
@@ -2082,19 +2124,11 @@ export const createFacilityScene = (
       requestRender()
     },
     /** 지정 중이거나 목록에서 선택한 바닥 경계를 지도 위에 표시 */
-    setFloorOutline: (points: FloorPoint[], closed = false, polygonDraft = false) => {
-      const outline = closed && points.length ? [...points, points[0]] : points
-      floorStartPoint = polygonDraft ? points[0] : undefined
-      firstFloorPoint.disabled = points.length < 3
-      const label = firstFloorPoint.disabled ? '다각형 시작점' : '첫 점에 연결해 바닥 적용'
-      firstFloorPoint.setAttribute('aria-label', label)
-      firstFloorPoint.title = label
-      floorOutline.geometry.dispose()
-      floorOutline.geometry = new THREE.BufferGeometry().setFromPoints(
-        outline.map((p) => new THREE.Vector3(p.x / 1000, p.y / 1000, 0.02)),
-      )
-      floorOutline.visible = !siteView && outline.length > 1
-      requestRender()
+    setFloorOutline: (points: FloorPoint[], closed = false, area?: FloorArea) => {
+      floorBoundary = points
+      closeFloorBoundary = closed
+      floorInteraction.setArea(area)
+      showFloorBoundary()
     },
     /** 3D 편집 화면에서 도면 배경의 표시 상태를 독립적으로 설정 */
     setFloorPlanVisible: (visible?: boolean) => {

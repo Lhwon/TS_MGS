@@ -5,7 +5,7 @@
  * 작성일자: 2026-11-16
  */
 import { confirmAction, confirmDelete } from '@/shared/lib/feedback.ts'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   emptyFacilityDocument,
@@ -25,9 +25,11 @@ import {
   type FacilityAsset,
   type FacilityDocument,
   type FacilityInstance,
+  type FloorArea,
   type Point3,
 } from '@bem/map3d'
 import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
+import { floorBounds } from '@/entities/facility/model/floorPlacement.ts'
 import { fillLegacyStainlessPipe } from '@/entities/facility/interiorModels.ts'
 
 import { useFacilityFiles } from '@/features/facility-editor/model/useFacilityFiles.ts'
@@ -41,6 +43,13 @@ type PlacementOptions = Partial<
   Pick<FacilityInstance, 'rotation' | 'scale' | 'attachedTo' | 'cutawayRole'>
 > & { z?: number }
 
+type FacilityClipboard = (
+  { kind: 'instances'; instances: FacilityInstance[] } | { kind: 'floor'; area: FloorArea }
+) & { offsetX: number; gap: number }
+
+/** 원본 외곽과 300mm 간격을 유지하는 공통 붙여넣기 이동량 계산 */
+const copyGap = (width: number) => Math.ceil((width + 300) / 10) * 10
+
 /**
  * 설비 모델과 개별 배치 및 독립 저장 이력을 제공하는 설비 편집 저장소 생성
  * @returns 설비 모델과 배치 및 파일 명령을 제공하는 상태 저장소
@@ -49,6 +58,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   const document = shallowRef(emptyFacilityDocument())
   const saved = shallowRef(document.value)
   const selectedIds = shallowRef<string[]>([])
+  const selectedFloorId = ref('')
 
   const selectedId = computed({
     get: () => (selectedIds.value.length === 1 ? selectedIds.value[0] : null),
@@ -63,14 +73,17 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
 
   const busy = ref(false)
 
-  // 복사 시점의 배치 목록과 연속 붙여넣기에 사용할 가로 배치 간격
-  let copied: { instances: FacilityInstance[]; offsetX: number; gap: number } | undefined
+  // 복사 시점의 설비 또는 바닥과 연속 붙여넣기의 배치 간격
+  let copied: FacilityClipboard | undefined
 
   const past = shallowRef<FacilityDocument[]>([])
   const future = shallowRef<FacilityDocument[]>([])
 
   const dirty = computed(() => document.value !== saved.value)
   const selected = computed(() => document.value.instances.find((i) => i.id === selectedId.value))
+  const selectedFloor = computed(() =>
+    document.value.floors?.find((floor) => floor.id === selectedFloorId.value),
+  )
   const asset = computed(() => document.value.assets.find((a) => a.id === selectedAssetId.value))
 
   /** 검증한 편집 결과와 이전 문서를 같은 실행 취소 이력에 기록 */
@@ -526,13 +539,22 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   }
 
   /**
-   * 선택한 배치와 부착된 개구부 모델을 복사하고 연속 붙여넣기 간격 계산
+   * 선택한 바닥 또는 설비와 부착된 개구부를 복사하고 연속 붙여넣기 간격 계산
    *
    * @param ports 포트에 연결된 배치의 실제 좌표를 확인할 현재 포트 목록
    * @returns 선택한 객체의 배치 정보를 복사했는지 여부
    */
   const copySelection = (ports: FacilityPort[]) => {
-    if (!selectedIds.value.length || busy.value) return false
+    if (busy.value) return false
+    const floor = selectedFloor.value
+    if (floor) {
+      const { left, right } = floorBounds(floor.points)
+      const gap = copyGap(right - left)
+      copied = { kind: 'floor', area: structuredClone(floor), offsetX: gap, gap }
+      message.value = `${floor.name} 복사 완료`
+      return true
+    }
+    if (!selectedIds.value.length) return false
     const ids = new Set(selectedIds.value)
 
     // 선택된 벽의 개구부를 그대로 복제할 수 있도록 연결된 모델을 복사 대상에 포함
@@ -581,8 +603,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
       })
     if (!instances.length) return false
 
-    const gap = Math.ceil((right - left + 300) / 10) * 10
-    copied = { instances, gap, offsetX: gap }
+    const gap = copyGap(right - left)
+    copied = { kind: 'instances', instances, gap, offsetX: gap }
     message.value =
       instances.length === 1
         ? `${instances[0].name} 복사 완료`
@@ -599,6 +621,23 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   const pasteSelection = () => {
     const clipboard = copied
     if (!clipboard || busy.value) return false
+    if (clipboard.kind === 'floor') {
+      const source = clipboard.area
+      const duplicate: FloorArea = {
+        ...source,
+        id: crypto.randomUUID(),
+        name: `${source.name.slice(0, 297)} 복사`,
+        points: source.points.map(({ x, y }) => ({ x: x + clipboard.offsetX, y })),
+      }
+      commit((doc) => {
+        doc.floors = [...(doc.floors ?? []), duplicate]
+      })
+      selectedId.value = null
+      selectedFloorId.value = duplicate.id
+      copied = { ...clipboard, offsetX: clipboard.offsetX + clipboard.gap }
+      message.value = `${duplicate.name} 배치 완료`
+      return true
+    }
     const models = new Set(document.value.assets.map(({ id }) => id))
     if (clipboard.instances.some(({ assetId }) => !models.has(assetId)))
       throw new Error('복사한 시설의 모델이 현재 라이브러리에 없습니다.')
@@ -665,6 +704,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     document.value = doc
     past.value = past.value.slice(0, -1)
     selectedId.value = null
+    if (!selectedFloor.value) selectedFloorId.value = ''
   }
 
   /**
@@ -677,6 +717,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     document.value = doc
     future.value = future.value.slice(0, -1)
     selectedId.value = null
+    if (!selectedFloor.value) selectedFloorId.value = ''
   }
 
   /**
@@ -688,6 +729,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   const loadDocument = (doc: FacilityDocument, name: string) => {
     doc.assets = doc.assets.map(fillLegacyStainlessPipe)
     copied = undefined
+    selectedFloorId.value = ''
     document.value = doc
     saved.value = doc
     filename.value = name
@@ -788,6 +830,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     document: document.value,
     saved: saved.value,
     selectedIds: [...selectedIds.value],
+    selectedFloorId: selectedFloorId.value,
     selectedAssetId: selectedAssetId.value,
     filename: filename.value,
     message: message.value,
@@ -803,12 +846,22 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     document.value = snapshot.document
     saved.value = snapshot.saved
     selectedIds.value = snapshot.selectedIds
+    selectedFloorId.value = snapshot.selectedFloorId
     selectedAssetId.value = snapshot.selectedAssetId
     filename.value = snapshot.filename
     message.value = snapshot.message
     past.value = snapshot.past
     future.value = snapshot.future
   }
+
+  // 설비와 바닥의 단일 편집 대상 유지
+  watch(
+    selectedIds,
+    (ids) => {
+      if (ids.length) selectedFloorId.value = ''
+    },
+    { flush: 'sync' },
+  )
   return {
     commit,
     setFloorMarkings,
@@ -817,6 +870,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     restoreSession,
     selectedId,
     selectedIds,
+    selectedFloorId,
+    selectedFloor,
     selectedAssetId,
     selected,
     asset,

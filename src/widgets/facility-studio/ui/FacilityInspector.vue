@@ -43,8 +43,6 @@ const {
   updateFloor,
   moveFloor,
   removeFloor,
-  startFloor,
-  floorId,
   importFloorModel,
   canAttachSelection,
   markAsWall,
@@ -176,7 +174,6 @@ const sceneSummary = computed(() => {
       @apply="updateFloor"
       @order="moveFloor"
       @remove="removeFloor"
-      @redraw="startFloor('polygon', floorId)"
       @model-file="importFloorModel"
     />
     <div

@@ -96,7 +96,7 @@ export const useMapInteraction = ({
       }
       if (draft.open) {
         const node = nodeId === null ? undefined : picking.nodesById.value.get(nodeId)
-        drafts.pickDraftPoint(node ?? { x: worldX, y: worldY })
+        drafts.pickDraftPoint({ x: worldX, y: worldY }, node)
         return
       }
       if (editor.tool === 'measure') {

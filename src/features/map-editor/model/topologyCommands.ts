@@ -244,6 +244,7 @@ export const useTopologyCommands = (
    * @param connection 연결 기준 노드 또는 단독 작도 표시
    * @param anchor 실제 연결 여부와 독립적인 직각 보정 기준 노드
    * @param exact 직접 입력한 직선 좌표 보존 여부
+   * @param unitsPerPixel 포인터 작도 시 화면 한 픽셀의 지도 거리
    * @returns 보정된 입력점과 곡선 계산 결과
    * @throws 좌표나 연결 대상이 유효하지 않은 경우
    */
@@ -253,6 +254,7 @@ export const useTopologyCommands = (
     connection: number | null,
     anchor = connection,
     exact = false,
+    unitsPerPixel = 0,
   ) => {
     const map = document.value
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('노드 좌표를 확인하세요.')
@@ -266,7 +268,7 @@ export const useTopologyCommands = (
     const placement =
       curve || exact
         ? { point: { x, y }, guides: {} }
-        : snapMapPoint(map, { x, y }, anchor, drawingOptions)
+        : snapMapPoint(map, { x, y }, anchor, drawingOptions, unitsPerPixel)
     return { ...placement, point: curve?.points.at(-1) ?? placement.point, curve }
   }
 
@@ -300,10 +302,17 @@ export const useTopologyCommands = (
     y: number,
     connection: number | null = null,
     anchor = connection,
-    input?: { exact: boolean; direction: number },
+    input?: { exact?: boolean; direction?: number; unitsPerPixel?: number },
   ) => {
     requireEditable()
-    const { point, curve } = previewNode(x, y, connection, anchor, input?.exact)
+    const { point, curve } = previewNode(
+      x,
+      y,
+      connection,
+      anchor,
+      input?.exact,
+      input?.unitsPerPixel,
+    )
     const direction = input?.direction ?? (curve ? curveOptions.direction : 0)
     if (direction !== 0 && direction !== 1) throw new Error('경로 방향을 확인하세요.')
     x = point.x

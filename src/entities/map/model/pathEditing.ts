@@ -17,11 +17,20 @@ export interface MapNodePlacement {
 const magnetDistance = { mm: 500, px: 8 } as const
 
 /**
+ * 원본 지도 자석 거리와 화면상 최소 감지 폭 중 넓은 범위 반환
+ * @param units 지도 좌표 단위
+ * @param unitsPerPixel 화면 한 픽셀의 지도 거리
+ */
+export const mapMagnetDistance = (units: MapDocument['units'], unitsPerPixel = 0) =>
+  Math.max(magnetDistance[units], 8 * unitsPerPixel)
+
+/**
  * 직각 보정 이후 기존 노드에 가까운 축을 정렬한 좌표 반환
  * @param map 기준 지도
  * @param point 입력 좌표
  * @param anchor 직각 보정 기준 노드 식별자
  * @param options 직각과 축별 정렬 옵션
+ * @param unitsPerPixel 축소 화면의 최소 감지 폭 계산용 지도 거리
  * @returns 보정된 좌표와 축별 안내선의 기준점
  */
 export const snapMapPoint = (
@@ -29,12 +38,14 @@ export const snapMapPoint = (
   point: MapPoint,
   anchor: number | null,
   options: { rightAngle: boolean; xMagnet: boolean; yMagnet: boolean },
+  unitsPerPixel = 0,
 ): MapNodePlacement => {
   let { x, y } = point
   const guides: MapNodePlacement['guides'] = {}
-  const origin = options.rightAngle ? map.nodes.find((node) => node.id === anchor) : undefined
-  if (origin) {
-    if (Math.abs(x - origin.x) > Math.abs(y - origin.y)) {
+  const origin = anchor === null ? undefined : map.nodes.find((node) => node.id === anchor)
+  const horizontal = origin && Math.abs(x - origin.x) > Math.abs(y - origin.y)
+  if (origin && options.rightAngle) {
+    if (horizontal) {
       y = origin.y
       guides.y = origin
     } else {
@@ -46,7 +57,7 @@ export const snapMapPoint = (
   const snapX = options.xMagnet && !guides.x
   const snapY = options.yMagnet && !guides.y
   if (snapX || snapY) {
-    let dx: number = magnetDistance[map.units]
+    let dx = mapMagnetDistance(map.units, unitsPerPixel)
     let dy = dx
     for (const node of map.nodes) {
       // 경로를 내부적으로 분할하는 곡선 노드는 일반 노드의 정렬 기준에서 제외
@@ -62,6 +73,12 @@ export const snapMapPoint = (
         dy = deltaY
       }
     }
+  }
+
+  // 짧은 이동에서 두 자석이 출발점으로 되돌릴 때 진행 축의 입력 거리 보존
+  if (origin && (guides.x?.x ?? x) === origin.x && (guides.y?.y ?? y) === origin.y) {
+    if (horizontal) delete guides.x
+    else delete guides.y
   }
 
   return { point: { x: guides.x?.x ?? x, y: guides.y?.y ?? y }, guides }

@@ -6,9 +6,9 @@
  */
 import { createSpacePan } from '@/shared/lib/input/spacePan.ts'
 import type * as THREE from 'three'
-import { toCanvasPoint } from './coordinates.ts'
+import { toCanvasPoint, toScreen } from './coordinates.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
-import { pickMgsNode } from '@/entities/map/model/interaction.ts'
+import { pickMgsNode, type MapPoint } from '@/entities/map/model/interaction.ts'
 
 export interface MapEvents {
   captureContext?: () => () => boolean
@@ -33,7 +33,7 @@ export interface MapEvents {
     },
     adding: boolean,
   ): void
-  cursor(x: number, y: number): void
+  cursor(x: number, y: number): MapPoint | void
   cursorLeave(): void
   zoom(value: number): void
 }
@@ -186,6 +186,28 @@ export const bindMapInput = ({
     requestRender()
   }
   /**
+   * 작도 미리보기와 같은 지도 좌표를 회전 및 확대 상태에 맞춰 십자선에 투영
+   * @param pointer 캔버스의 실제 입력 위치
+   * @param world 지도 평면과의 교점
+   */
+  const updateCursor = (pointer: MapPoint, world: THREE.Vector3) => {
+    const placement = events.cursor(world.x, world.y)
+    if (!showCrosshair || drag) return
+
+    const { viewportWidth, viewportHeight } = bounds()
+    const cursor = placement
+      ? toScreen(
+          world.set(placement.x, placement.y, 0).project(camera),
+          viewportWidth,
+          viewportHeight,
+        )
+      : pointer
+    crosshair.style.setProperty('--pointer-x', `${cursor.x}px`)
+    crosshair.style.setProperty('--pointer-y', `${cursor.y}px`)
+    crosshair.hidden = false
+  }
+
+  /**
    * 지도 커서 좌표를 알리고 드래그 미리보기 또는 선택 상자를 갱신하는 포인터 이동 처리
    *
    * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
@@ -193,12 +215,7 @@ export const bindMapInput = ({
   const pointerMove = (event: PointerEvent) => {
     const p = getPointerPosition(event)
     const world = screenToWorld(p.x, p.y)
-    events.cursor(world.x, world.y)
-    if (showCrosshair && !drag) {
-      crosshair.style.setProperty('--pointer-x', `${p.x}px`)
-      crosshair.style.setProperty('--pointer-y', `${p.y}px`)
-      crosshair.hidden = false
-    }
+    updateCursor(p, world)
     if (!drag || drag.pointerId !== event.pointerId) return
     crosshair.hidden = true
     if (drag.isCurrent && !drag.isCurrent()) return cancelDrag()
@@ -305,6 +322,7 @@ export const bindMapInput = ({
     const after = screenToWorld(p.x, p.y)
     camera.position.x += before.x - after.x
     camera.position.y += before.y - after.y
+    updateCursor(p, screenToWorld(p.x, p.y))
     requestRender()
   }
   const spacePan = createSpacePan((pressed) => {

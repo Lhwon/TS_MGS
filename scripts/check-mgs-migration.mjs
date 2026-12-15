@@ -677,14 +677,85 @@ try {
     await page.mouse.click(screen.x, screen.y, { button: 'right' })
   }
   const context = page.getByRole('menu')
+  // 기본 작도 설정에서 짧은 이동과 선택 해제 후 두 기존 노드의 교차 축 확인
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
-    useEditor().selectedId = 2
+    const editor = useEditor()
+    editor.selectedId = 2
+    editor.tool = 'add'
   })
-  await rightClick(1700, 100)
-  await page.getByTestId('context-add').click()
+  const short = await point(2690, 50)
+  await page.mouse.click(short.x, short.y)
+  const shortNode = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const { x, y } = editor.selectedNode
+    editor.undo()
+    editor.clearSelection()
+    editor.tool = 'add'
+    return { x, y }
+  })
+  console.log('Short step', shortNode)
+  assert.equal(shortNode.y, 0)
+  assert.ok(Math.abs(shortNode.x - 2690) <= 10, '짧은 수평 이동 시 기준 노드와 중첩 방지')
+  const vertical = await point(2920, 950)
+  await page.mouse.move(vertical.x, vertical.y)
+  const cursorX = await page
+    .locator('.map-crosshair')
+    .evaluate(
+      (el) =>
+        parseFloat(el.style.getPropertyValue('--pointer-x')) +
+        el.parentElement.querySelector('canvas').getBoundingClientRect().left,
+    )
+  assert.ok(Math.abs(cursorX - (await point(3000, 950)).x) < 1, '선택 없이 기존 노드의 X축에 정렬')
+  await page.mouse.click(vertical.x, vertical.y)
+  const crossing = await point(95, 1050)
+  await page.mouse.click(crossing.x, crossing.y)
+  const positions = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const points = editor.document.nodes.slice(-2).map(({ x, y }) => [x, y])
+    editor.undo()
+    editor.undo()
+    editor.selectedId = 2
+    editor.tool = 'select'
+    return points
+  })
+  assert.equal(positions[0][0], 3000)
+  assert.deepEqual(positions[1], [0, positions[0][1]], '서로 다른 노드의 X와 Y 동시 정렬')
   const xInput = page.getByTestId('add-x')
   const yInput = page.getByLabel(/^Y\s*\(\s*mm\s*\)$/)
+  // 선택 도구에서 우클릭 직전의 십자선과 추가 창, 다시 찍은 위치와 실제 저장 좌표 비교
+  const nearAxis = await point(1700, 100)
+  const axis = await point(1700, 0)
+  await page.mouse.move(nearAxis.x, nearAxis.y)
+  const cursorY = await page
+    .locator('.map-crosshair')
+    .evaluate(
+      (el) =>
+        parseFloat(el.style.getPropertyValue('--pointer-y')) +
+        el.parentElement.querySelector('canvas').getBoundingClientRect().top,
+    )
+  await rightClick(1700, 100)
+  await page.getByTestId('context-add').click()
+  assert.equal(await yInput.inputValue(), '0')
+  const repick = await point(1350, 160)
+  await page.mouse.click(repick.x, repick.y)
+  const resultY = Number(await yInput.inputValue())
+  await page.getByTestId('confirm-add').click()
+  const savedY = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const y = editor.selectedNode.y
+    editor.undo()
+    editor.selectedId = 2
+    return y
+  })
+  console.log('Horizontal snap', { cursorY, axis: axis.y, resultY, savedY })
+  assert.deepEqual([resultY, savedY], [0, 0])
+  assert.ok(Math.abs(cursorY - axis.y) < 1, '우클릭 직전 십자선 정렬')
+  await rightClick(1700, 100)
+  await page.getByTestId('context-add').click()
   await xInput.press('f')
   await xInput.fill('-1350')
   await yInput.fill('200')
@@ -694,6 +765,11 @@ try {
   await page.mouse.click(picked.x, picked.y)
   assert.ok(Math.abs(Number(await xInput.inputValue()) + 1500) < 15)
   assert.equal(await yInput.inputValue(), '200')
+  await xInput.press('x')
+  const axisOnly = await point(90, 1100)
+  await page.mouse.click(axisOnly.x, axisOnly.y)
+  assert.equal(await xInput.inputValue(), '-3000', '상대 좌표에서 X만 자석으로 지정')
+  assert.equal(await yInput.inputValue(), '200', '직접 입력한 Y 유지')
   await xInput.fill('-1350')
   await page.getByTestId('confirm-add').click()
   const added = await page.evaluate(async () => {
@@ -808,6 +884,34 @@ try {
   await rightClick(0, 0)
   await context.getByText('차량 배치 미리보기', { exact: true }).click()
   await context.getByRole('menuitem', { name: '차량 미리보기 지우기' }).click()
+  // 넓은 지도의 전체 보기에서 기존 500mm보다 먼 위치도 화면상 가까운 축으로 정렬
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const { emptyDocument } = await import('/src/entities/map/index.ts')
+    const editor = useEditor()
+    const map = emptyDocument()
+    map.nodes = [
+      { id: 1, name: 'Left', x: -90000, y: -45000 },
+      { id: 2, name: 'Right', x: 90000, y: 45000 },
+      { id: 3, name: 'Center', x: 0, y: 0 },
+    ]
+    editor.load(JSON.stringify(map), 'wide.tsmgs.json')
+    editor.vehiclePreviewMode = false
+    editor.clearSelection()
+    editor.tool = 'add'
+  })
+  const center = await point(0, 0)
+  const scale = (await point(1000, 0)).x - center.x
+  assert.ok(scale > 0 && scale * 0.5 < 5, '축소 상태에서 확인')
+  await page.mouse.click(center.x + 5, center.y - 65)
+  const zoomed = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const { x, y } = useEditor().selectedNode
+    return { x, y }
+  })
+  assert.equal(zoomed.x, 0, '축소 상태에서 화면 기준 X 자석 적용')
+  assert.ok(Math.abs((zoomed.y * scale) / 1000 - 65) < 1, '자유 이동 축 거리 보존')
+  console.log('Zoomed', { scale, zoomed })
   console.log('Migration core and UI checks OK')
 } finally {
   await browser?.close()

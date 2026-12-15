@@ -109,6 +109,7 @@ const { resetViewport } = useMapViewport({
     cursor: (x, y) => {
       const point = previewPointer(x, y)
       emit('cursor', point?.x ?? x, point?.y ?? y)
+      return point
     },
     cursorLeave: clearPointerPreview,
     zoom: (value) => emit('zoom', value),

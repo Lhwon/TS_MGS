@@ -6,8 +6,16 @@
 -->
 <script setup lang="ts">
 import { notify } from '@/shared/lib/feedback.ts'
-import { ref, watch, nextTick, shallowRef, defineAsyncComponent } from 'vue'
-import { mdiCogOutline, mdiChatPlusOutline, mdiCreation, mdiClose } from '@mdi/js'
+import { computed, ref, watch, nextTick, shallowRef, defineAsyncComponent } from 'vue'
+import {
+  mdiCogOutline,
+  mdiChatPlusOutline,
+  mdiCreation,
+  mdiClose,
+  mdiOpenInNew,
+  mdiWindowRestore,
+} from '@mdi/js'
+import { VDefaultsProvider } from 'vuetify/components'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
 import { useConversation, type ChatMessage } from '@/features/ai-assistant/model/useConversation.ts'
@@ -17,6 +25,7 @@ import type { GlbResult } from '@/features/ai-assistant/model/glbTypes.ts'
 import { useAssistantDrawing } from '../model/useAssistantDrawing.ts'
 import { useAssistantConnection } from '../model/useAssistantConnection.ts'
 import { useAssistantTurn } from '../model/useAssistantTurn.ts'
+import { useAssistantWindow } from '../model/useAssistantWindow.ts'
 import ChatMessageList from './ChatMessageList.vue'
 import ChatComposer from './ChatComposer.vue'
 import DrawingTools from './DrawingTools.vue'
@@ -44,6 +53,8 @@ const editor = useEditor()
 
 const chat = useConversation()
 const { messages, prompt, error, phase, awaiting, sending } = chat
+const assistantWindow = useAssistantWindow(open, error)
+const { available: canDetach, host: popupHost, opening: detaching, visible } = assistantWindow
 const connection = useAssistantConnection(error)
 const {
   checking,
@@ -113,6 +124,29 @@ const GlbComparisonDialog = defineAsyncComponent(
 const GlbPreviewDialog = defineAsyncComponent(
   () => import('@/features/ai-assistant/ui/GlbPreviewDialog.vue'),
 )
+
+// 별도 창에서 열린 설정과 모델 미리보기 및 선택 목록의 표시 대상
+const popupBody = computed(() => popupHost.value?.ownerDocument.body)
+const popupDefaults = computed(() => {
+  const attach = popupBody.value
+  if (!attach) return
+  // 분리 창의 요소에 메인 문서 기준의 팝업 애니메이션과 포커스 제한 적용 방지
+  const menu = { attach, transition: false }
+  return {
+    VDialog: {
+      attach,
+      transition: false,
+      retainFocus: false,
+      captureFocus: false,
+      scrollStrategy: 'none',
+    },
+    VMenu: menu,
+    VTooltip: menu,
+    VSelect: { menuProps: menu },
+  }
+})
+const detachLabel = computed(() => (popupHost.value ? '메인 화면에 붙이기' : '별도 창으로 분리'))
+
 /**
  * 메시지와 작업 기록의 DOM 렌더링 완료를 기다린 뒤 대화 목록을 가장 아래로 스크롤
  *
@@ -243,13 +277,13 @@ const newConversation = () => {
   glbCompare.value = undefined
 }
 // AI 패널이 열리는 시점에 서비스 연결 및 모델 정보 확인
-watch(open, (value) => {
+watch(visible, (value) => {
   if (value) void connect()
 })
 
 // 대화 목록이 비어 있고 패널이 열린 경우 안내 문구를 선택하고 타이핑 효과를 실행하는 감시 등록
 watch(
-  [open, () => messages.value.length === 0, greetingVersion],
+  [visible, () => messages.value.length === 0, greetingVersion],
   ([visible, empty], _, onCleanup) => {
     // 패널이 닫혀 있거나 대화 기록이 존재하면 안내 문구 갱신 생략
     if (!visible || !empty) return
@@ -291,7 +325,8 @@ watch(
     ),
     sending.value,
     awaiting.value?.question.id,
-    open.value,
+    visible.value,
+    popupHost.value,
   ],
   scrollLatest,
   // 메시지 렌더링이 반영된 이후 스크롤 처리가 실행되도록 후처리 감시 적용
@@ -300,190 +335,221 @@ watch(
 </script>
 
 <template>
-  <!-- 맵 편집 화면과 함께 사용하는 비모달 AI 대화 패널이며 키보드 이벤트 전파 차단과 도면 붙여넣기 및 드롭 처리 -->
-  <v-sheet
-    v-show="open"
-    tag="aside"
-    class="assistant-panel flex-column flex-shrink-0"
-    data-testid="ai-assistant"
-    aria-label="AI 작업 도우미"
-    @keydown.stop
-    @paste="pasteDrawing"
-    @dragover.prevent
-    @drop="dropDrawing"
+  <Teleport
+    :to="popupHost ?? 'body'"
+    :disabled="!popupHost"
   >
-    <!-- 서비스 상태와 대화 관리 도구 -->
-    <v-sheet
-      tag="header"
-      class="assistant-header d-flex align-center ga-2 px-3 py-2 flex-shrink-0 border-b"
-    >
+    <VDefaultsProvider :defaults="popupDefaults">
+      <!-- 맵 편집 화면과 함께 사용하는 비모달 AI 대화 패널이며 키보드 이벤트 전파 차단과 도면 붙여넣기 및 드롭 처리 -->
       <v-sheet
-        color="transparent"
-        class="flex-grow-1 overflow-hidden"
+        v-show="visible"
+        tag="aside"
+        class="assistant-panel flex-column flex-shrink-0"
+        :class="{ detached: !!popupHost }"
+        data-testid="ai-assistant"
+        aria-label="AI 작업 도우미"
+        @keydown.stop
+        @paste="pasteDrawing"
+        @dragover.prevent
+        @drop="dropDrawing"
       >
-        <strong class="d-block text-truncate text-body-2 font-weight-medium">AI 에이전트</strong>
-
-        <span
-          class="connection-state d-block text-caption"
-          :class="connected ? 'connected text-success' : 'text-medium-emphasis'"
-          role="status"
+        <!-- 서비스 상태와 대화 관리 도구 -->
+        <v-sheet
+          tag="header"
+          class="assistant-header d-flex align-center ga-2 px-3 py-2 flex-shrink-0 border-b"
         >
-          {{ checking ? '연결 확인 중' : connected ? '사용 가능' : '연결 확인 필요' }}
-        </span>
-      </v-sheet>
+          <v-sheet
+            color="transparent"
+            class="flex-grow-1 overflow-hidden"
+          >
+            <strong class="d-block text-truncate text-body-2 font-weight-medium">
+              AI 에이전트
+            </strong>
 
-      <v-btn
-        class="chat-icon-button flex-shrink-0"
-        variant="text"
-        size="small"
-        width="32"
-        height="32"
-        rounded="circle"
-        :icon="[mdiCogOutline]"
-        title="AI 에이전트 설정"
-        aria-label="AI 에이전트 설정"
-        data-testid="ai-settings"
-        :disabled="sending"
-        @click="openSettings"
-      />
+            <span
+              class="connection-state d-block text-caption"
+              :class="connected ? 'connected text-success' : 'text-medium-emphasis'"
+              role="status"
+            >
+              {{ checking ? '연결 확인 중' : connected ? '사용 가능' : '연결 확인 필요' }}
+            </span>
+          </v-sheet>
 
-      <v-btn
-        class="chat-icon-button flex-shrink-0"
-        variant="text"
-        size="small"
-        width="32"
-        height="32"
-        rounded="circle"
-        :icon="[mdiChatPlusOutline]"
-        title="새 대화"
-        aria-label="새 대화"
-        data-testid="ai-new-chat"
-        @click="newConversation"
-      />
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            size="small"
+            width="32"
+            height="32"
+            rounded="circle"
+            :icon="[mdiCogOutline]"
+            title="AI 에이전트 설정"
+            aria-label="AI 에이전트 설정"
+            data-testid="ai-settings"
+            :disabled="sending"
+            @click="openSettings"
+          />
 
-      <v-btn
-        class="chat-icon-button flex-shrink-0"
-        variant="text"
-        size="small"
-        width="32"
-        height="32"
-        rounded="circle"
-        :icon="[mdiClose]"
-        title="닫기"
-        aria-label="AI 대화 닫기"
-        @click="open = false"
-      />
-    </v-sheet>
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            size="small"
+            width="32"
+            height="32"
+            rounded="circle"
+            :icon="[mdiChatPlusOutline]"
+            title="새 대화"
+            aria-label="새 대화"
+            data-testid="ai-new-chat"
+            @click="newConversation"
+          />
 
-    <!-- 대화 목록의 스크롤과 화면 낭독용 요소의 위치 기준 관리 -->
-    <div
-      ref="conversation"
-      class="conversation position-relative flex-grow-1 px-4 py-5 overflow-y-auto overflow-x-hidden"
-      :class="{ 'conversation-empty d-flex align-center justify-center': !messages.length }"
-      role="log"
-      aria-label="AI 대화 내용"
-      aria-live="polite"
-      aria-relevant="additions text"
-      data-testid="ai-conversation"
-    >
-      <!-- 대화 기록이 없는 경우에만 표시하는 초기 안내 및 타이핑 효과 -->
-      <v-sheet
-        v-if="!messages.length"
-        color="transparent"
-        class="empty-chat d-flex flex-column align-center text-center ga-3 py-3 px-1"
-        data-testid="ai-greeting"
-      >
-        <v-icon
-          class="empty-chat-icon"
-          color="primary"
-          :icon="[mdiCreation]"
-          size="32"
-          aria-hidden="true"
+          <v-btn
+            v-if="canDetach"
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            size="small"
+            width="32"
+            height="32"
+            rounded="circle"
+            :icon="[popupHost ? mdiWindowRestore : mdiOpenInNew]"
+            :title="detachLabel"
+            :aria-label="detachLabel"
+            :disabled="detaching"
+            data-testid="ai-detach"
+            @click="assistantWindow.toggle"
+          />
+
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
+            variant="text"
+            size="small"
+            width="32"
+            height="32"
+            rounded="circle"
+            :icon="[mdiClose]"
+            title="닫기"
+            aria-label="AI 대화 닫기"
+            @click="assistantWindow.close"
+          />
+        </v-sheet>
+
+        <!-- 대화 목록의 스크롤과 화면 낭독용 요소의 위치 기준 관리 -->
+        <div
+          ref="conversation"
+          class="conversation position-relative flex-grow-1 px-4 py-5 overflow-y-auto overflow-x-hidden"
+          :class="{ 'conversation-empty d-flex align-center justify-center': !messages.length }"
+          role="log"
+          aria-label="AI 대화 내용"
+          aria-live="polite"
+          aria-relevant="additions text"
+          data-testid="ai-conversation"
+        >
+          <!-- 대화 기록이 없는 경우에만 표시하는 초기 안내 및 타이핑 효과 -->
+          <v-sheet
+            v-if="!messages.length"
+            color="transparent"
+            class="empty-chat d-flex flex-column align-center text-center ga-3 py-3 px-1"
+            data-testid="ai-greeting"
+          >
+            <v-icon
+              class="empty-chat-icon"
+              color="primary"
+              :icon="[mdiCreation]"
+              size="32"
+              aria-hidden="true"
+            />
+            <strong class="empty-chat-greeting">
+              <span class="d-sr-only">{{ greeting }}</span>
+              <span
+                class="empty-chat-placeholder"
+                aria-hidden="true"
+              >
+                {{ greeting }}
+              </span>
+              <span
+                class="empty-chat-typed"
+                aria-hidden="true"
+              >
+                {{ typedGreeting }}
+              </span>
+            </strong>
+          </v-sheet>
+
+          <ChatMessageList
+            :messages="messages"
+            v-model:error="error"
+            :busy="busy || phase === 'running'"
+            :can-apply-glb="canApplyGlb"
+            @formatted="scrollLatest"
+            @answer="answerQuestion"
+            @cancel="cancel()"
+            @preview="openGlbPreview"
+            @compare="openGlbComparison"
+            @regenerate="rerunGlb"
+            @use="useGlbResult"
+          />
+        </div>
+
+        <!-- 도면 첨부 또는 맵 도면이 존재하는 경우 노출되는 인식 객체 수정과 곡선 편집 및 검증 도구 -->
+        <DrawingTools
+          v-if="showTools && (attachment || editor.document.drawing)"
+          v-model="drawingSettings"
+          :map="editor.document"
+          :findings="findings"
+          :disabled="sending || busy || editor.readOnly"
+          @patch="patchDrawingObject"
+          @recognize="drawingTask('도면의 설비와 포트 및 문자를 다시 인식해줘')"
+          @round="drawingTask('도면 경로의 모서리에 곡선을 만들어줘')"
+          @verify="drawingTask('도면 맵의 통로 폭과 설비 간섭을 검사해줘')"
+          @focus="emit('focus', $event)"
         />
-        <strong class="empty-chat-greeting">
-          <span class="d-sr-only">{{ greeting }}</span>
-          <span
-            class="empty-chat-placeholder"
-            aria-hidden="true"
-          >
-            {{ greeting }}
-          </span>
-          <span
-            class="empty-chat-typed"
-            aria-hidden="true"
-          >
-            {{ typedGreeting }}
-          </span>
-        </strong>
+
+        <ChatComposer
+          v-model="prompt"
+          v-model:show-tools="showTools"
+          :error="error"
+          :drawing="drawing"
+          :busy="busy"
+          :sending="sending"
+          :awaiting="!!awaiting"
+          :think="requestedThink"
+          :thinking-levels="thinkingLevels"
+          :attach="popupBody"
+          :has-drawing="!!editor.document.drawing"
+          @select-thinking="selectThinking"
+          @send="handleSendMessage"
+          @cancel="cancel()"
+        />
       </v-sheet>
-
-      <ChatMessageList
-        :messages="messages"
-        v-model:error="error"
-        :busy="busy || phase === 'running'"
-        :can-apply-glb="canApplyGlb"
-        @answer="answerQuestion"
-        @cancel="cancel()"
-        @preview="openGlbPreview"
-        @compare="openGlbComparison"
-        @regenerate="rerunGlb"
-        @use="useGlbResult"
+      <!-- 헤더 설정 버튼과 연결하는 공통 AI 설정 팝업 -->
+      <AssistantSettings
+        v-if="settingsOpen"
+        v-model="settingsOpen"
+        :attach="popupBody"
+        :models="models"
+        :selected="selectedModel"
+        :loading="checking"
+        :model-error="modelError"
+        @select="selectModel"
+        @server-applied="syncAssistantStatus"
+        @refresh="connect(true)"
       />
-    </div>
-
-    <!-- 도면 첨부 또는 맵 도면이 존재하는 경우 노출되는 인식 객체 수정과 곡선 편집 및 검증 도구 -->
-    <DrawingTools
-      v-if="showTools && (attachment || editor.document.drawing)"
-      v-model="drawingSettings"
-      :map="editor.document"
-      :findings="findings"
-      :disabled="sending || busy || editor.readOnly"
-      @patch="patchDrawingObject"
-      @recognize="drawingTask('도면의 설비와 포트 및 문자를 다시 인식해줘')"
-      @round="drawingTask('도면 경로의 모서리에 곡선을 만들어줘')"
-      @verify="drawingTask('도면 맵의 통로 폭과 설비 간섭을 검사해줘')"
-      @focus="emit('focus', $event)"
-    />
-
-    <ChatComposer
-      v-model="prompt"
-      v-model:show-tools="showTools"
-      :error="error"
-      :drawing="drawing"
-      :busy="busy"
-      :sending="sending"
-      :awaiting="!!awaiting"
-      :think="requestedThink"
-      :thinking-levels="thinkingLevels"
-      :has-drawing="!!editor.document.drawing"
-      @select-thinking="selectThinking"
-      @send="handleSendMessage"
-      @cancel="cancel()"
-    />
-  </v-sheet>
-  <!-- 헤더 설정 버튼과 연결하는 공통 AI 설정 팝업 -->
-  <AssistantSettings
-    v-if="settingsOpen"
-    v-model="settingsOpen"
-    :models="models"
-    :selected="selectedModel"
-    :loading="checking"
-    :model-error="modelError"
-    @select="selectModel"
-    @server-applied="syncAssistantStatus"
-      @refresh="connect(true)"
-  />
-  <GlbComparisonDialog
-    v-if="glbCompareOpen && glbCompare"
-    v-model="glbCompareOpen"
-    :result="glbCompare"
-  />
-  <GlbPreviewDialog
-    v-if="glbPreviewOpen"
-    v-model="glbPreviewOpen"
-    :result="glbPreview"
-    :dark="editor.colorMode === 'dark'"
-  />
+      <GlbComparisonDialog
+        v-if="glbCompareOpen && glbCompare"
+        v-model="glbCompareOpen"
+        :attach="popupBody"
+        :result="glbCompare"
+      />
+      <GlbPreviewDialog
+        v-if="glbPreviewOpen"
+        v-model="glbPreviewOpen"
+        :attach="popupBody"
+        :result="glbPreview"
+        :dark="editor.colorMode === 'dark'"
+      />
+    </VDefaultsProvider>
+  </Teleport>
 </template>
 
 <style scoped lang="scss">
@@ -497,6 +563,13 @@ watch(
   background: var(--surface);
   border-left: 1px solid var(--app-border);
   box-shadow: -8px 0 32px color-mix(in srgb, var(--app-background) 24%, transparent);
+}
+
+.assistant-panel.detached {
+  width: 100%;
+  height: 100%;
+  border-left: 0;
+  box-shadow: none;
 }
 
 // 기존 애플리케이션 헤더 배경 유지

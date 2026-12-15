@@ -41,6 +41,7 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
 })
 let app
+const lessonUrl = 'https://youtu.be/V6LayDRDOIw?t=141'
 const longReply = Array.from(
   { length: 12 },
   (_, index) => `응답 문단 ${index + 1}. 긴 대화에서 채팅 목록과 작업 화면의 스크롤을 확인합니다.`,
@@ -52,9 +53,21 @@ try {
   await writeFile(
     main,
     `const {app,BrowserWindow,ipcMain}=require('electron');
+const {createBridge}=require(${JSON.stringify(path.join(root, 'dist-electron/ipc/bridge.cjs'))});
+const {registerAssistantWindow}=require(${JSON.stringify(path.join(root, 'dist-electron/ipc/assistantWindow.cjs'))});
 app.setPath('userData',${JSON.stringify(temp)});
+global.openedAssistantLinks=[];
 ipcMain.handle('map:list-projects',()=>({root:app.getPath('temp'),projects:[]}));
-let count=0;global.payloads=[];global.glbPayloads=[];ipcMain.handle('ai:status',()=>({ready:true,glbAvailable:true,defaultModel:'model-a',models:[{name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4'},{name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8'}]}));ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
+let count=0;global.payloads=[];global.glbPayloads=[];global.statusQueries=[];
+ipcMain.handle('ai:status',(_event,detail)=>{
+  global.statusQueries.push(detail);
+  const reasoning = (name) => (detail===true || detail===name) ? {thinking:true,thinkingLevels:['low','medium','high']} : undefined;
+  return {ready:true,glbAvailable:true,defaultModel:'model-a',models:[
+    {name:'model-a',size:1024,parameterSize:'20B',quantization:'Q4',features:reasoning('model-a')},
+    {name:'model-b',size:2048,parameterSize:'7B',quantization:'Q8',features:reasoning('model-b')},
+  ]};
+});
+ipcMain.on('map:dirty',()=>{});ipcMain.on('ai:cancel',()=>{});
 ipcMain.handle('ai:glb-turn',(_event,payload)=>{
   global.glbPayloads.push(payload);
   if(!payload.prompt.includes('GLB로 만들어')) throw Error('테스트에서 맵 요청이 GLB 분기로 전달됨');
@@ -64,6 +77,14 @@ const drawingOptions=[{},{widthMm:160000,heightMm:100000},{terminalPorts:true},{
 ipcMain.handle('ai:propose',(_event,payload)=>{
   global.payloads.push(payload);
   count++;
+  if(payload.prompt==='분리 중에도 응답을 이어갈 수 있나요?')
+    return new Promise(resolve=>{ global.releaseAssistantReply=()=>resolve({role:'assistant',content:${JSON.stringify('분리하기 전 요청에 대한 응답\n\n[교육 영상](' + lessonUrl + ')')}}); });
+  if(payload.prompt==='분리 창에서 노드를 하나 추가해줘.') {
+    if(payload.history.at(-1).role==='tool') return {role:'assistant',content:'메인 지도에 노드 추가 완료'};
+    return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'edit_map',arguments:{operations:[
+      {entity:'node',operation:'create',value:{x:4200,y:1800}},
+    ]}}}]};
+  }
   if (JSON.parse(payload.context).attachment?.colors?.green) {
     const last = payload.history.at(-1);
     if (last?.tool_name === 'generate_drawing_map')
@@ -82,7 +103,12 @@ ipcMain.handle('ai:propose',(_event,payload)=>{
   return {role:'assistant',content:payload.prompt.startsWith('layout turn ')?${JSON.stringify(longReply)}:'desktop reply '+count};
 });
 ipcMain.handle('ai:ollama-settings',()=>({address:'http://127.0.0.1:11434',defaultAddress:'http://127.0.0.1:11434'}));
-app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'dist-electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});w.loadURL(${JSON.stringify(server.resolvedUrls.local[0])})});`,
+app.whenReady().then(()=>{
+  const url=${JSON.stringify(server.resolvedUrls.local[0])};
+  const w=new BrowserWindow({show:false,webPreferences:{preload:${JSON.stringify(path.join(root, 'dist-electron/preload.cjs'))},contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  registerAssistantWindow(createBridge(ipcMain,w,url),w,async(address)=>{global.openedAssistantLinks.push(address)});
+  w.loadURL(url);
+});`,
   )
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -103,28 +129,38 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     false,
   )
   await page.getByTestId('open-ai').click()
+  const thinking = page.getByTestId('ai-thinking-menu')
+  const levels = page.getByTestId('ai-thinking-options')
+  const settings = page.getByTestId('ai-settings-dialog')
+  const closeSettings = settings.getByRole('button', { name: '취소', exact: true })
+  assert.equal((await thinking.textContent()).trim(), 'Medium')
+  assert.equal(await page.getByRole('button', { name: 'AI 모델 설정', exact: true }).count(), 0)
+  await thinking.click()
+  assert.deepEqual(await levels.locator('.v-list-item-title').allTextContents(), [
+    'Low',
+    'Medium',
+    'High',
+  ])
+  await levels.getByText('Low', { exact: true }).click()
+  assert.equal((await thinking.textContent()).trim(), 'Low')
+  assert.ok((await app.evaluate(() => global.statusQueries)).includes('model-a'))
   await page.getByTestId('ai-settings').click()
-  await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
   await page.locator('[data-model="model-b"]').click()
-  await page
-    .getByTestId('ai-settings-dialog')
-    .getByRole('button', { name: '취소', exact: true })
-    .click()
-  assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'model-a')
+  await closeSettings.click()
+  assert.equal((await thinking.textContent()).trim(), 'Low')
   await page.getByTestId('ai-settings').click()
-  await page.getByRole('button', { name: 'AI 모델', exact: true }).click()
+  await settings.locator('[data-model="model-a"][aria-pressed="true"]').waitFor()
   await page.locator('[data-model="model-b"]').click()
   await page.getByTestId('ai-settings-apply').click()
-  assert.equal(
-    await page
-      .getByTestId('ai-selected-model')
-      .textContent()
-      .then((text) => text.trim()),
-    'model-b',
-  )
+  assert.equal((await thinking.textContent()).trim(), 'Medium')
   assert.equal(await page.getByRole('button', { name: '재연결', exact: true }).count(), 0)
   assert.equal(await page.getByTestId('ai-send').locator('svg path').count(), 1)
-  for (let turn = 1; turn <= 3; turn++) {
+  for (const [index, level] of ['Medium', 'High', 'Low'].entries()) {
+    const turn = index + 1
+    if (index > 0) {
+      await thinking.click()
+      await levels.getByText(level, { exact: true }).click()
+    }
     await page.getByTestId('ai-prompt').fill('message ' + turn)
     await page.getByTestId('ai-send').click()
     await page.waitForFunction(() => !document.querySelector('[data-testid="ai-cancel"]'))
@@ -135,6 +171,11 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     )
     assert.equal(await page.getByTestId('ai-answer').last().textContent(), 'desktop reply ' + turn)
   }
+  assert.deepEqual(await app.evaluate(() => global.payloads.map(({ think }) => think)), [
+    'medium',
+    'high',
+    'low',
+  ])
   // 긴 대화 검사와 동일한 창에서 두 테마와 Chromium 확대 시 입력창 및 작업 영역 검증
   const captures = await mkdtemp(path.join(tmpdir(), 'mgs-desktop-theme-'))
   const originalSize = await app.evaluate(({ BrowserWindow }) => {
@@ -383,7 +424,9 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
     await page.getByTestId('ai-prompt').fill('layout turn ' + turn)
     await page.getByTestId('ai-send').click()
     await page.waitForFunction(() => !document.querySelector('[data-testid="ai-cancel"]'))
-    assert.equal(await page.getByTestId('ai-answer').last().textContent(), longReply)
+    const paragraphs = page.getByTestId('ai-answer').last().locator('p')
+    await paragraphs.first().waitFor()
+    assert.deepEqual(await paragraphs.allTextContents(), longReply.split('\n\n'))
   }
   assert.equal(await page.getByTestId('ai-answer').count(), 11)
   const conversation = page.getByRole('log', { name: 'AI 대화 내용' })
@@ -594,6 +637,99 @@ app.whenReady().then(()=>{const w=new BrowserWindow({show:false,webPreferences:{
   assert.equal(await app.evaluate(() => global.payloads.length), proposalCount + 8)
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
   console.log('Desktop IPC: drawing dimensions, terminal ports, duplicate requests and undo OK')
+
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+    useEditor().newMap()
+  })
+  const detach = page.getByTestId('ai-detach')
+  const windowErrors = []
+  page.on('pageerror', (error) => windowErrors.push(error.message))
+  assert.equal(
+    await detach.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
+    'AI 대화 닫기',
+  )
+  assert.equal(await page.evaluate(() => window.open('about:blank', 'unrequested') === null), true)
+  await page.getByTestId('ai-prompt').fill('분리 중에도 응답을 이어갈 수 있나요?')
+  await page.getByTestId('ai-send').click()
+  await page.getByTestId('ai-cancel').waitFor()
+
+  const opening = app.waitForEvent('window')
+  await detach.click()
+  const popup = await opening
+  popup.on('pageerror', (error) => windowErrors.push(error.message))
+  await popup.getByTestId('ai-prompt').waitFor()
+  await page.getByTestId('ai-assistant').waitFor({ state: 'hidden' })
+  await popup.getByTestId('ai-cancel').waitFor()
+  const layout = await popup.getByTestId('ai-assistant').evaluate((panel) => {
+    const style = getComputedStyle(panel)
+    return {
+      fillsWindow: Math.abs(panel.getBoundingClientRect().width - window.innerWidth) <= 1,
+      surfaceColor: Boolean(style.getPropertyValue('--surface').trim()),
+    }
+  })
+  assert.deepEqual(layout, { fillsWindow: true, surfaceColor: true })
+  await app.evaluate(() => global.releaseAssistantReply())
+  await popup.getByText('분리하기 전 요청에 대한 응답', { exact: true }).waitFor()
+  await popup.getByRole('link', { name: '교육 영상', exact: true }).click()
+  assert.deepEqual(await app.evaluate(() => global.openedAssistantLinks), [lessonUrl])
+  assert.equal(popup.url(), 'about:blank')
+
+  await popup.getByTestId('ai-settings').click()
+  const popupSettings = popup.getByTestId('ai-settings-dialog')
+  await popupSettings.waitFor()
+  await popupSettings.getByRole('combobox', { name: '프로토콜' }).press('Enter')
+  await popup.getByRole('option', { name: 'HTTPS', exact: true }).click()
+  await popupSettings.getByRole('button', { name: '취소', exact: true }).click()
+  await popupSettings.waitFor({ state: 'hidden' })
+
+  await popup.getByTestId('ai-prompt').fill('분리 창에서 노드를 하나 추가해줘.')
+  await popup.getByTestId('ai-send').click()
+  await popup.getByText('메인 지도에 노드 추가 완료', { exact: true }).waitFor()
+  assert.equal(
+    await page.evaluate(async () => {
+      const { useEditor } = await import('/src/features/map-editor/model/editor.ts')
+      return useEditor().document.nodes.some(({ x, y }) => x === 4200 && y === 1800)
+    }),
+    true,
+  )
+  await popup.getByTestId('ai-prompt').fill('창 전환 중에도 유지할 입력')
+  await popup.getByTestId('drawing-file').setInputFiles({
+    name: 'window-reference.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(markedImage, 'base64'),
+  })
+  await popup.getByTestId('drawing-attachment').getByAltText('window-reference.png').waitFor()
+  const returned = popup.waitForEvent('close')
+  await popup.getByTestId('ai-detach').click()
+  await returned
+  await page.getByTestId('ai-prompt').waitFor()
+  assert.equal(await page.getByTestId('ai-prompt').inputValue(), '창 전환 중에도 유지할 입력')
+  await page.getByTestId('drawing-attachment').getByAltText('window-reference.png').waitFor()
+  await page.getByText('메인 지도에 노드 추가 완료', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '교육 영상', exact: true }).press('Enter')
+  assert.deepEqual(await app.evaluate(() => global.openedAssistantLinks), [lessonUrl, lessonUrl])
+  await assert.rejects(
+    page.evaluate(() => window.desktop.openAssistantLink('file:///C:/manual.txt')),
+    /웹 링크의 주소를 확인/,
+  )
+
+  const reopening = app.waitForEvent('window')
+  await detach.click()
+  const reopened = await reopening
+  reopened.on('pageerror', (error) => windowErrors.push(error.message))
+  await reopened.getByTestId('ai-prompt').waitFor()
+  const nativeClose = reopened.waitForEvent('close')
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((window) => window.webContents.getURL() === 'about:blank')
+      ?.close(),
+  )
+  await nativeClose
+  await page.getByTestId('ai-prompt').waitFor()
+  assert.equal(await page.getByTestId('ai-prompt').inputValue(), '창 전환 중에도 유지할 입력')
+  assert.deepEqual(windowErrors, [])
+  console.log('Desktop IPC: detached chat, active reply, settings, map command and redock OK')
 } finally {
   if (app) await app.close()
   await server.close()

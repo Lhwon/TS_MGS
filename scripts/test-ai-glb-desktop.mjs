@@ -154,6 +154,38 @@ try {
   await page.getByTestId('map-project-dialog').getByText('사업장', { exact: true }).waitFor()
   await page.getByTestId('map-project-apply').click()
   await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
+
+  if (useSource) {
+    /** 메인 창에 단축키를 입력하고 개발자 도구의 열림 또는 닫힘 이벤트 확인 */
+    const pressDevToolsKey = (input) =>
+      app.evaluate(({ BrowserWindow }, keyboardInput) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        const contents = window.webContents
+        const event = contents.isDevToolsOpened() ? 'devtools-closed' : 'devtools-opened'
+
+        window.focus()
+        contents.focus()
+        return new Promise((resolve, reject) => {
+          const timeout = setTimeout(
+            () => reject(new Error(event + ' 이벤트가 발생하지 않았습니다.')),
+            8000,
+          )
+          contents.once(event, () => {
+            clearTimeout(timeout)
+            resolve(contents.isDevToolsOpened())
+          })
+          contents.sendInputEvent({ ...keyboardInput, type: 'keyDown' })
+          contents.sendInputEvent({ ...keyboardInput, type: 'keyUp' })
+        })
+      }, input)
+
+    assert.equal(await pressDevToolsKey({ keyCode: 'F12' }), true)
+    assert.equal(await pressDevToolsKey({ keyCode: 'I', modifiers: ['control', 'shift'] }), false)
+    assert.equal(await pressDevToolsKey({ keyCode: 'I', modifiers: ['control', 'shift'] }), true)
+    assert.equal(await pressDevToolsKey({ keyCode: 'F12' }), false)
+    console.log('개발 실행의 F12 및 Ctrl+Shift+I 개발자 도구 전환 통과')
+  }
+
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
   assert.equal(await page.getByRole('button', { name: 'GLB 생성', exact: true }).count(), 0)

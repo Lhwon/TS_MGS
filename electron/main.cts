@@ -59,6 +59,20 @@ app.whenReady().then(async () => {
   // 최초 렌더링 전 비어 있는 데스크톱 창 노출 방지
   window.once('ready-to-show', () => window.show())
 
+  // 개발 실행에서만 편집 화면의 단축키 처리 전에 개발자 도구 전환
+  if (!app.isPackaged) {
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || input.isComposing || input.alt || input.meta) return
+
+      const functionKey = input.key === 'F12' && !input.control && !input.shift
+      const inspectorKey = input.code === 'KeyI' && input.control && input.shift
+      if (!functionKey && !inspectorKey) return
+
+      event.preventDefault()
+      if (!input.isAutoRepeat) window.webContents.toggleDevTools()
+    })
+  }
+
   const bridge = createBridge(ipcMain, window, entryURL)
   const lookup = registerMap(bridge, window, dialog, shell, userData)
   const disposeScene = registerScene(bridge, window, dialog, lookup)

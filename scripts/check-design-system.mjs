@@ -61,7 +61,31 @@ try {
   await page.route('**/api/assistant/status', (route) =>
     route.fulfill({ json: { ready: true, models: [] } }),
   )
-  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
+  // 편집기 모듈 로드를 보류해 빠른 환경에서도 시작 화면의 표시와 종료를 분리 검증
+  const startup = page.getByTestId('startup')
+  const editorRequest = '**/src/app/mountStudio.ts*'
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route(editorRequest, async (route) => {
+    await pending
+    await route.continue()
+  })
+  try {
+    const loading = page.waitForRequest(editorRequest)
+    await page.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' })
+    await loading
+    await startup.getByRole('status').waitFor()
+    assert.equal(await page.getByTestId('mgs-workspace').count(), 0)
+    await page.screenshot({ path: path.join(output, 'startup.png') })
+  } finally {
+    release()
+  }
+  await startup.waitFor({ state: 'detached' })
+  await page.unroute(editorRequest)
+  await page.getByTestId('mgs-workspace').waitFor()
+  console.log('시작 화면 표시 및 편집기 전환 확인')
   // 공통 도움말과 브라우저 기본 툴팁의 중복 표시 방지
   const assistant = page.getByTestId('open-ai')
   const help = page.getByRole('tooltip', { name: 'AI 에이전트' })

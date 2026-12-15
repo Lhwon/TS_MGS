@@ -1,0 +1,99 @@
+// 파일명: startup.scss
+// 설명: 편집기 스타일 로드 전 시작 화면과 초기화 오류 안내
+// 작성자: 이희원
+// 작성일자: 2026-12-14
+
+#startup {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  text-align: center;
+  background: var(--app-background, #f3f6f8);
+  color: var(--app-text, #20323e);
+  font:
+    13px/1.5 'Segoe UI',
+    'Malgun Gothic',
+    sans-serif;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(currentColor 1px, transparent 1px) center / 24px 24px;
+    mask-image: radial-gradient(ellipse 510px 370px, transparent 18%, black 52%, transparent);
+    opacity: 0.12;
+    pointer-events: none;
+  }
+
+  .startup-content {
+    position: relative;
+    padding: 24px;
+  }
+
+  .startup-logo {
+    display: block;
+    margin: 0 auto 12px;
+  }
+
+  .startup-name {
+    font:
+      700 40px/1.15 'Segoe UI',
+      sans-serif;
+    letter-spacing: -0.04em;
+  }
+
+  .startup-product {
+    margin-top: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.24em;
+  }
+
+  .startup-track {
+    width: min(240px, 70vw);
+    margin: 40px auto 16px;
+    border-radius: 2px;
+    background: var(--app-border-subtle, #e1e7ed);
+    overflow: hidden;
+
+    &::after {
+      content: '';
+      display: block;
+      height: 3px;
+      width: 40%;
+      background: var(--app-accent, #ff9900);
+      animation: startup-slide 1.2s ease-in-out infinite alternate;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .startup-track::after {
+      width: 100%;
+      animation: none;
+    }
+  }
+
+  [role='status'] {
+    color: var(--app-secondary, #586d7b);
+  }
+
+  button:not([hidden]) {
+    margin-top: 16px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--on-accent);
+    background: var(--app-accent);
+    cursor: pointer;
+  }
+}
+
+@keyframes startup-slide {
+  to {
+    transform: translateX(150%);
+  }
+}

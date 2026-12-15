@@ -45,6 +45,7 @@ app.whenReady().then(async () => {
     height: 980,
     minWidth: 1120,
     minHeight: 720,
+    show: false,
     backgroundColor: '#101923',
     autoHideMenuBar: true,
     webPreferences: {
@@ -54,6 +55,9 @@ app.whenReady().then(async () => {
       sandbox: true,
     },
   })
+
+  // 최초 렌더링 전 비어 있는 데스크톱 창 노출 방지
+  window.once('ready-to-show', () => window.show())
 
   const bridge = createBridge(ipcMain, window, entryURL)
   const lookup = registerMap(bridge, window, dialog, shell, userData)

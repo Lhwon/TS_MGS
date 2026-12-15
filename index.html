@@ -24,8 +24,40 @@
       type="image/png"
       href="/ts-mgs.png"
     />
+    <link
+      rel="stylesheet"
+      href="/src/app/startup.scss"
+    />
   </head>
   <body>
+    <!-- 편집 모듈을 불러오는 동안에도 표시되는 시작 화면 -->
+    <div
+      id="startup"
+      data-testid="startup"
+    >
+      <div class="startup-content">
+        <img
+          class="startup-logo"
+          src="/ts-mgs.png"
+          alt=""
+          width="144"
+          height="144"
+        />
+        <div class="startup-name">TS_MGS</div>
+        <div class="startup-product">Map Studio</div>
+        <div
+          class="startup-track"
+          aria-hidden="true"
+        ></div>
+        <div role="status">작업 화면을 준비하고 있습니다</div>
+        <button
+          type="button"
+          hidden
+        >
+          다시 시도
+        </button>
+      </div>
+    </div>
     <div id="app"></div>
     <script
       type="module"

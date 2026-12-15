@@ -6,6 +6,7 @@
  */
 
 import { computed, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import { readColorMode } from '@/shared/theme/palette.ts'
 import type { ProjectIni } from '@/shared/desktop/bridge.d.ts'
 import { parseSettings, gridParameters, encodeSettings } from './projectIni.ts'
 import { mgsTheme, type PortDisplayType } from '@/entities/map/model/view.ts'
@@ -84,21 +85,6 @@ export const useMapWorkspace = (
   const nodeEditorOpen = ref(false)
   const objectEditor = ref<'ports' | 'edges' | 'shapes' | 'portGroups' | null>(null)
   const objectEditorTarget = ref<{ id?: string; nodeId?: number; add?: boolean }>()
-
-  /**
-   * 저장소 사용이 가능한 실행 환경에서 이전 밝기 설정을 복원하는 초기 테마 조회
-   * @returns 저장한 밝기 모드 또는 기본 라이트 모드
-   */
-  const readColorMode = (): 'light' | 'dark' => {
-    try {
-      return typeof window !== 'undefined' &&
-        window.localStorage.getItem('mgs-color-mode') === 'dark'
-        ? 'dark'
-        : 'light'
-    } catch {
-      return 'light'
-    }
-  }
 
   const colorMode = ref<'light' | 'dark'>(readColorMode())
 

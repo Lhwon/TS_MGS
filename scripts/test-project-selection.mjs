@@ -35,6 +35,8 @@ const launch = async () => {
   const page = await app.firstWindow()
   page.setDefaultTimeout(12000)
   await page.getByTestId('map-project-dialog').waitFor()
+  await page.getByTestId('startup').waitFor({ state: 'detached' })
+  assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()))
   const list = await page.evaluate(() => window.desktop.listMapProjects())
   assert.equal(list.root, base)
   return page

@@ -4,15 +4,28 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-16
  */
-import 'vuetify/styles'
-import { createApp } from 'vue'
-import { createPinia } from 'pinia'
-import App from '@/app/App.vue'
-import { vuetify } from '@/app/plugins/vuetify.ts'
+import { applySystemPalette, readColorMode } from '@/shared/theme/palette.ts'
 
-/** 로컬 글꼴 준비 후 지도 라벨과 화면을 함께 시작하는 앱 초기화 */
+/** 편집기 의존성 로드 전에 테마를 적용하고 첫 화면 준비 후 시작 화면 해제 */
 const startApplication = async () => {
-  await document.fonts.load('13px Pretendard').catch(() => undefined)
-  createApp(App).use(createPinia()).use(vuetify).mount('#app')
+  const startup = document.getElementById('startup')
+  applySystemPalette(readColorMode())
+
+  try {
+    const { mountStudio } = await import('@/app/mountStudio.ts')
+    await mountStudio()
+    requestAnimationFrame(() => startup?.remove())
+  } catch (error) {
+    console.error('TS_MGS 초기화 실패', error)
+    const status = startup?.querySelector('[role="status"]')
+    const retry = startup?.querySelector('button')
+    if (!startup || !status || !retry) throw error
+
+    startup.querySelector('.startup-track')?.remove()
+    status.textContent = '작업 화면을 열 수 없습니다. 다시 시도해 주세요.'
+    retry.hidden = false
+    retry.addEventListener('click', () => location.reload(), { once: true })
+  }
 }
+
 void startApplication()

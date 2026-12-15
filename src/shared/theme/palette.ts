@@ -52,6 +52,20 @@ const light: typeof dark = {
 export const systemPalette = { dark, light }
 
 /**
+ * 시작 화면과 편집기에 공통으로 적용할 저장 테마 조회
+ * @returns 저장소를 읽을 수 없으면 기본 라이트 모드 반환
+ */
+export const readColorMode = (): keyof typeof systemPalette => {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem('mgs-color-mode') === 'dark'
+      ? 'dark'
+      : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+/**
  * 공통 팔레트에서 Vuetify 테마에 필요한 색상 역할 구성
  * @param mode 화면 밝기 모드
  * @returns 컴포넌트와 화면 배경의 공통 색상

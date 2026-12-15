@@ -135,6 +135,9 @@ export const useMapRibbonCommands = ({
     BT_select_pre_node: () => {
       editor.drawingOptions.autoPrevious = !editor.drawingOptions.autoPrevious
     },
+    TS_pick_overlaps: () => {
+      editor.drawingOptions.pickOverlaps = !editor.drawingOptions.pickOverlaps
+    },
     BT_check_overlab: () => {
       editor.drawingOptions.checkOverlap = !editor.drawingOptions.checkOverlap
     },

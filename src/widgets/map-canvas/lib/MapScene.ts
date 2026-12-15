@@ -18,6 +18,7 @@ import {
   PORT_DISPLAY_STYLES,
 } from '@/entities/map/model/view.ts'
 import { mapDrawingBackdrop, mgsFit, layoutCorners } from '@/entities/map/model/interaction.ts'
+import type { MapNodePlacement } from '@/entities/map/model/pathEditing.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 
 import { bindMapInput, type MapEvents } from './mapInput.ts'
@@ -76,6 +77,31 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   )
   curvePreview.visible = false
   curvePreview.renderOrder = 20
+  // 포인터 이동마다 자석 안내선과 노드 표시의 GPU 버퍼 재사용
+  const guidePositions = new THREE.BufferAttribute(new Float32Array(12), 3)
+  guidePositions.setUsage(THREE.DynamicDrawUsage)
+  const nodePlacementGuides = new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute('position', guidePositions),
+    new THREE.LineBasicMaterial({ color: 0xff9900, depthTest: false, depthWrite: false }),
+  )
+  const nodePlacementPoint = new THREE.Points(
+    new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0], 3),
+    ),
+    new THREE.PointsMaterial({
+      color: 0xff9900,
+      size: 7,
+      sizeAttenuation: false,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  )
+  nodePlacementGuides.visible = false
+  nodePlacementGuides.frustumCulled = false
+  nodePlacementGuides.renderOrder = 21
+  nodePlacementPoint.visible = false
+  nodePlacementPoint.renderOrder = 22
   const vehiclePreviews = new THREE.Group()
   const vehicleOutline = new THREE.LineBasicMaterial({
     color: 0xff9900,
@@ -139,6 +165,36 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       points.map((point) => new THREE.Vector3(point.x - origin.x, point.y - origin.y, 0)),
     )
     curvePreview.computeLineDistances()
+    requestRender()
+  }
+
+  /**
+   * 정렬된 배치점과 기준 노드를 잇는 수평 및 수직 안내선 갱신
+   * @param placement 보정된 배치점과 축별 기준점 또는 표시 해제
+   */
+  const setNodePlacementPreview = (placement?: MapNodePlacement) => {
+    if (!placement) {
+      if (!nodePlacementPoint.visible) return
+      nodePlacementPoint.visible = false
+      nodePlacementGuides.visible = false
+      requestRender()
+      return
+    }
+
+    const { point, guides } = placement
+    nodePlacementPoint.position.set(point.x, point.y, 0)
+    nodePlacementPoint.visible = true
+    nodePlacementGuides.position.copy(nodePlacementPoint.position)
+    let vertices = 0
+    for (const anchor of [guides.x, guides.y]) {
+      if (!anchor || (point.x === anchor.x && point.y === anchor.y)) continue
+      guidePositions.setXYZ(vertices, 0, 0, 0)
+      guidePositions.setXYZ(vertices + 1, anchor.x - point.x, anchor.y - point.y, 0)
+      vertices += 2
+    }
+    nodePlacementGuides.visible = vertices > 0
+    nodePlacementGuides.geometry.setDrawRange(0, vertices)
+    guidePositions.needsUpdate = true
     requestRender()
   }
   const pathPlanPreview = new THREE.Line(
@@ -742,6 +798,10 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     drawingPlane.material.dispose()
     curvePreview.geometry.dispose()
     curvePreview.material.dispose()
+    nodePlacementGuides.geometry.dispose()
+    nodePlacementGuides.material.dispose()
+    nodePlacementPoint.geometry.dispose()
+    nodePlacementPoint.material.dispose()
     pathPlanPreview.geometry.dispose()
     pathPlanPreview.material.dispose()
     clearVehiclePreviews()
@@ -802,6 +862,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     highlightMesh,
     portOutline,
     curvePreview,
+    nodePlacementGuides,
+    nodePlacementPoint,
     pathPlanPreview,
     drawingPlane,
     vehiclePreviews,
@@ -853,6 +915,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       if (!paused) requestRender()
     },
     setCurvePreview,
+    setNodePlacementPreview,
     setPathPlanPreview,
     setCrosshair,
     setPortDisplayType,

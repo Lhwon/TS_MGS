@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 파일명: draftTools.ts
  * 설명: 도면 좌표와 대상 ID를 검증하고 화면의 지도 작도 명령으로 전달
  * 작성자: 이희원
@@ -143,17 +143,27 @@ export const executeDraft = (
       const x = coordinate(args.x)
       const y = coordinate(args.y)
       const connection = args.connection === undefined ? null : target(args.connection).id
+      const direction = args.direction
+      if (direction !== undefined && direction !== 0 && direction !== 1)
+        throw new Error('노드 주행 방향은 단방향 또는 양방향으로 지정하세요.')
       if (args.preview) {
         const { point, curve } = editor.previewNode(x, y, connection)
         return {
           preview: true,
+          direction: direction ?? (curve ? editor.curveOptions.direction : 0),
           point,
           radius: curve?.radius,
           angle: curve?.angle,
           units: before.units,
         }
       }
-      editor.addNode(x, y, connection)
+      editor.addNode(
+        x,
+        y,
+        connection,
+        connection,
+        direction === undefined ? undefined : { exact: false, direction },
+      )
       break
     }
     case 'connect':
@@ -169,6 +179,7 @@ export const executeDraft = (
           from,
           { x: coordinate(args.x), y: coordinate(args.y) },
           args.moveCurrent,
+          true,
         )
       }
       break

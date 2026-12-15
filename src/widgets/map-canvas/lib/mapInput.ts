@@ -34,6 +34,7 @@ export interface MapEvents {
     adding: boolean,
   ): void
   cursor(x: number, y: number): void
+  cursorLeave(): void
   zoom(value: number): void
 }
 
@@ -320,6 +321,11 @@ export const bindMapInput = ({
   const hideCrosshair = () => {
     crosshair.hidden = true
   }
+  /** 캔버스 밖에서 좌표 표시와 노드 배치 미리보기 해제 */
+  const pointerLeave = () => {
+    hideCrosshair()
+    events.cursorLeave()
+  }
   /** 조작 중이거나 캔버스를 벗어나면 숨기는 마우스 십자선 표시 설정 */
   const setCrosshair = (visible: boolean) => {
     showCrosshair = visible
@@ -330,7 +336,7 @@ export const bindMapInput = ({
   canvas.addEventListener('pointerdown', pointerDown)
   canvas.addEventListener('dblclick', doubleClick)
   canvas.addEventListener('pointermove', pointerMove)
-  canvas.addEventListener('pointerleave', hideCrosshair)
+  canvas.addEventListener('pointerleave', pointerLeave)
   canvas.addEventListener('pointerup', pointerUp)
   canvas.addEventListener('pointercancel', pointerCancel)
   canvas.addEventListener('lostpointercapture', pointerCancel)
@@ -344,7 +350,7 @@ export const bindMapInput = ({
     canvas.removeEventListener('pointerdown', pointerDown)
     canvas.removeEventListener('dblclick', doubleClick)
     canvas.removeEventListener('pointermove', pointerMove)
-    canvas.removeEventListener('pointerleave', hideCrosshair)
+    canvas.removeEventListener('pointerleave', pointerLeave)
     canvas.removeEventListener('pointerup', pointerUp)
     canvas.removeEventListener('pointercancel', pointerCancel)
     canvas.removeEventListener('lostpointercapture', pointerCancel)

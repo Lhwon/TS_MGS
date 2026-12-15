@@ -33,6 +33,7 @@ const editor = useEditor()
 const host = ref<HTMLElement>()
 const error = ref('')
 const showDrawing = ref(true)
+const addX = ref<HTMLInputElement>()
 
 const scene = shallowRef<Scene>()
 /** 지도 표시 레이어 조회 */
@@ -48,10 +49,15 @@ const {
   calibrate,
   draft,
   draftCurve,
+  draftPoint,
+  toggleOffset,
+  draftKey,
   repeat,
   repeatError,
   applyRepeat,
   add,
+  previewPointer,
+  clearPointerPreview,
 } = drafts
 const context = useMapContextMenu(editor, host, picking, drafts)
 const {
@@ -62,6 +68,8 @@ const {
   contextData,
   insertTarget,
   canFit,
+  canAdd,
+  chooseNode,
   closeMenu,
   shapeAction,
   portAction,
@@ -79,7 +87,7 @@ const {
   loadVehicleConfig,
   clearVehicles,
 } = useVehiclePreview(editor, scene, picking, closeMenu)
-const { handleMapClick, handleMapAreaDrag, handleMapCursorMove, cancel } = useMapInteraction({
+const { handleMapClick, handleMapAreaDrag, cancel } = useMapInteraction({
   editor,
   scene,
   layers,
@@ -99,9 +107,10 @@ const { resetViewport } = useMapViewport({
     context: handleMapContextMenu,
     area: handleMapAreaDrag,
     cursor: (x, y) => {
-      handleMapCursorMove(x, y)
-      emit('cursor', x, y)
+      const point = previewPointer(x, y)
+      emit('cursor', point?.x ?? x, point?.y ?? y)
     },
+    cursorLeave: clearPointerPreview,
     zoom: (value) => emit('zoom', value),
   },
   pathPoints: () =>
@@ -159,6 +168,15 @@ const previewDrawing = (step: -1 | 0 | 1) => {
 }
 
 defineExpose({ fit, focus, zoomBy, capture, isolate, previewDrawing })
+
+watch(
+  () => draft.open,
+  (open) => {
+    if (open) addX.value?.focus()
+  },
+  { flush: 'post' },
+)
+
 watch(
   () => editor.mapRevision,
   () => {
@@ -398,18 +416,26 @@ watch(
       @keydown.stop="menuKey"
       @pointerdown.stop
     >
-      <strong>
+      <template v-if="menu.candidates.length > 1">
+        <strong>겹친 노드 선택</strong>
+        <v-btn
+          v-for="id in menu.candidates"
+          :key="id"
+          role="menuitem"
+          @click="chooseNode(id)"
+        >
+          N{{ id }} · {{ nodesById.get(id)?.name }} ({{ nodesById.get(id)?.x }},
+          {{ nodesById.get(id)?.y }})
+        </v-btn>
+      </template>
+      <strong v-else>
         {{ menu.id === null ? '이 위치에 노드를 추가할 수 있습니다.' : `노드 ${menu.id} 선택됨` }}
       </strong>
-      <template v-if="!editor.vehiclePreviewMode">
+      <template v-if="menu.candidates.length < 2 && !editor.vehiclePreviewMode">
         <v-btn
           role="menuitem"
           data-testid="context-add"
-          :disabled="
-            !!editor.editBlockReason ||
-            menu.distance < 100 ||
-            !!editor.document.nodes.find((n) => n.id === menu?.id)?.curve
-          "
+          :disabled="!canAdd"
           @click="menuAction('add')"
         >
           [A] 노드 추가
@@ -502,6 +528,7 @@ watch(
       </template>
       <details
         v-if="
+          menu.candidates.length < 2 &&
           editor.document.units === 'mm' &&
           (editor.vehiclePreviewMode ||
             menu.id !== null ||
@@ -638,16 +665,14 @@ watch(
       class="mgs-node-form position-absolute pa-2"
       @submit.prevent="add"
       @pointerdown.stop
-      @keydown.stop
-      @keydown.esc="draft.open = false"
+      @keydown.stop="draftKey"
     >
-      <strong>
-        Add Node · {{ editor.curveOptions.force || draftCurve ? '커브 노드' : '직선 노드' }}
-      </strong>
+      <strong>Add Node · {{ draft.curve ? '커브 노드' : '직선 노드' }}</strong>
       <label class="app-form-field">
         <span class="app-form-field-label">X ( {{ editor.document.units }} )</span>
         <input
           v-model.number="draft.x"
+          ref="addX"
           type="number"
           required
           data-testid="add-x"
@@ -674,7 +699,63 @@ watch(
           </option>
         </select>
       </label>
-      <template v-if="editor.curveOptions.force || editor.curveOptions.autoSelect">
+      <div class="d-flex ga-1 flex-wrap">
+        <v-btn
+          type="button"
+          size="small"
+          :active="draft.pickX"
+          @click="draft.pickX = !draft.pickX"
+        >
+          X 지정
+        </v-btn>
+        <v-btn
+          type="button"
+          size="small"
+          :active="draft.pickY"
+          @click="draft.pickY = !draft.pickY"
+        >
+          Y 지정
+        </v-btn>
+        <v-btn
+          type="button"
+          size="small"
+          :active="draft.offset"
+          :disabled="draft.connection === null || draft.curve"
+          @click="toggleOffset"
+        >
+          Offset
+        </v-btn>
+      </div>
+      <small v-if="draft.offset">
+        적용 좌표 X {{ draftPoint.x }}, Y {{ draftPoint.y }} {{ editor.document.units }}
+      </small>
+      <v-btn-toggle
+        v-model="draft.direction"
+        mandatory
+        density="compact"
+        color="primary"
+        aria-label="경로 방향"
+      >
+        <v-btn
+          type="button"
+          :value="0"
+        >
+          단방향
+        </v-btn>
+        <v-btn
+          type="button"
+          :value="1"
+        >
+          양방향
+        </v-btn>
+      </v-btn-toggle>
+      <template v-if="draft.curve">
+        <v-btn
+          type="button"
+          @click="draft.curve = false"
+        >
+          직선으로 변경 (S)
+        </v-btn>
         <label class="app-form-field">
           <span class="app-form-field-label">Radius (mm)</span>
           <input
@@ -922,6 +1003,8 @@ strong {
 }
 .mgs-node-form {
   top: 70px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
   right: var(--space-5);
   display: grid;
   gap: var(--space-2);
@@ -944,7 +1027,7 @@ strong {
   background: var(--surface);
   color: var(--text);
 }
-.mgs-node-form button {
+.mgs-node-form > div:last-child button {
   padding: 5px 14px;
   margin-right: 6px;
 }

@@ -403,6 +403,12 @@ export const MGS_RIBBON: readonly { name: string; groups: readonly RibbonGroup[]
             width: 100,
           },
           {
+            id: 'TS_pick_overlaps',
+            label: '겹친 노드 선택 목록',
+            toggle: true,
+            width: 100,
+          },
+          {
             id: 'BT_check_overlab',
             label: 'Check Node\nOverlap',
             toggle: true,

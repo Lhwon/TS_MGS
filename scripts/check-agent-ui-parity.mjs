@@ -269,7 +269,11 @@ try {
     ['BT_y_magnet', 'yMagnet', 2000, 120],
     ['BT_right_angle', 'rightAngle', 400, 2200],
   ]) {
-    await page.evaluate(() => window.agentParity.resetMap())
+    await page.evaluate(() => {
+      const { editor, resetMap } = window.agentParity
+      resetMap()
+      Object.assign(editor.drawingOptions, { xMagnet: false, yMagnet: false, rightAngle: false })
+    })
     await call('execute_app_command', { id: 'map.ribbon.' + option })
     const summary = await call('get_map_context', { entity: 'summary' })
     assert.equal(summary.map.drawingOptions[key], true)
@@ -285,7 +289,13 @@ try {
     assert.deepEqual(await readMap(), manual)
     await call('execute_app_command', { id: 'map.ribbon.' + option })
   }
-  await page.evaluate(() => window.agentParity.resetMap())
+  await page.evaluate(() => {
+    const { editor, resetMap } = window.agentParity
+    resetMap()
+    Object.assign(editor.drawingOptions, { xMagnet: true, yMagnet: true })
+    if (!editor.drawingOptions.pickOverlaps || editor.drawingOptions.checkOverlap)
+      throw Error('겹친 노드 선택과 중복 생성 제한의 기본값 오류')
+  })
   await call('execute_app_command', { id: 'map.ribbon.BT_check_overlab' })
   await assert.rejects(call('draw_map', { operation: 'add', x: 0, y: 0 }), /같은 좌표/)
   await assert.rejects(call('draw_map', { operation: 'add', x: 200, y: 70, connection: 77 }))
@@ -296,6 +306,15 @@ try {
   )
   assert.equal((await readMap()).nodes.length, 1)
   await call('execute_app_command', { id: 'map.ribbon.BT_check_overlab' })
+  const bothWays = { operation: 'add', x: 2000, y: 0, connection: 1, direction: 1 }
+  await assert.rejects(call('draw_map', { ...bothWays, direction: 2 }))
+  assert.equal((await call('draw_map', { ...bothWays, preview: true })).direction, 1)
+  await call('draw_map', bothWays)
+  assert.deepEqual(
+    (await readMap()).edges.map(({ from, to, direction }) => [from, to, direction]),
+    [[2, 1, 1]],
+  )
+  await page.evaluate(() => window.agentParity.editor.undo())
   await call('draw_map', { operation: 'add', x: 1300, y: 2100 })
   await call('draw_map', { operation: 'align', axis: 'x', anchor: 2, nodeIds: [1] })
   const aligned = await readMap()

@@ -133,6 +133,7 @@ const drawingChecks = computed<Record<string, boolean>>(() => ({
   BT_x_magnet: editor.drawingOptions.xMagnet,
   BT_y_magnet: editor.drawingOptions.yMagnet,
   BT_select_pre_node: editor.drawingOptions.autoPrevious,
+  TS_pick_overlaps: editor.drawingOptions.pickOverlaps,
   BT_check_overlab: editor.drawingOptions.checkOverlap,
   TBT_check_auto_conn: editor.drawingOptions.autoConnectDelete,
 }))

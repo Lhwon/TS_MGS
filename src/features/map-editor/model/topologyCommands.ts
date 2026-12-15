@@ -78,8 +78,8 @@ export const useTopologyCommands = (
   const { selectedId } = selection
   const { applyDocumentChange, getLegacyMaxNodeUid } = transaction
   /** 원본 직각과 축 자석 옵션을 노드 입력에 적용하는 좌표 보정 */
-  const snapPoint = (x: number, y: number, connection: number | null) =>
-    snapMapPoint(document.value, { x, y }, connection, drawingOptions)
+  const snapPoint = (x: number, y: number, anchor: number | null) =>
+    snapMapPoint(document.value, { x, y }, anchor, drawingOptions).point
 
   /**
    * 선택 노드의 속성을 변경하고 연결 포트의 상대 위치를 유지하는 노드 편집
@@ -163,7 +163,8 @@ export const useTopologyCommands = (
    * 우클릭에서 생성할 경로의 끝점을 기준으로 기존 노드를 맞춘 뒤 경로를 연결하는 편집
    * @param current 작업 시작점으로 선택한 노드
    * @param target 우클릭한 대상 노드
-   * @param point 마그넷 적용 전 우클릭 좌표
+   * @param point 명시한 맞춤 좌표 또는 작도 포인터 위치
+   * @param pointer 포인터의 직각 보정과 곡선 판별을 적용할지 여부
    * @param moveCurrent 현재 노드를 이동하는 옵션
    */
   const fitAndConnect = (
@@ -171,6 +172,7 @@ export const useTopologyCommands = (
     target: number,
     point: { x: number; y: number },
     moveCurrent: boolean,
+    pointer = false,
   ) => {
     requireEditable()
     const start = document.value.nodes.find((node) => node.id === current)
@@ -193,7 +195,10 @@ export const useTopologyCommands = (
       )
     )
       throw new Error('이미 연결된 경로입니다.')
-    const candidate = snapPoint(point.x, point.y, current)
+    // 확정된 맞춤 좌표에 자석을 다시 적용하면 이동 대상의 원래 위치로 복귀
+    if (![point.x, point.y].every(Number.isFinite)) throw new Error('맞춤 좌표를 확인하세요.')
+    const placement = pointer ? resolveNodePlacement(point.x, point.y, current) : undefined
+    const candidate = placement?.point ?? point
     const moving = moveCurrent ? start : end
     const dx = Math.trunc(moveCurrent ? end.x - candidate.x : candidate.x - end.x)
     const dy = Math.trunc(moveCurrent ? end.y - candidate.y : candidate.y - end.y)
@@ -212,8 +217,10 @@ export const useTopologyCommands = (
       }
       const endpoint = map.nodes.find((node) => node.id === target)
       if (!endpoint) throw new Error('연결할 노드가 없습니다.')
-      const curve = calculateCurve(map, current, endpoint, curveOptions)
+      const curve = placement?.curve
       if (curve) {
+        // 현재 노드를 이동하는 경우 미리보기의 곡선을 동일한 거리만큼 평행 이동
+        if (moveCurrent) curve.points = curve.points.map(({ x, y }) => ({ x: x + dx, y: y + dy }))
         const maxUid = getLegacyMaxNodeUid()
         appendCurve(map, current, curve, curveOptions.direction, maxUid, target)
       } else {
@@ -231,25 +238,52 @@ export const useTopologyCommands = (
   }
 
   /**
-   * 화면 작도와 좌표 미리보기에 동일한 보정 및 중복 규칙 적용
+   * 입력창과 작도 미리보기에서 사용할 좌표 및 커브 계산
    * @param x 가로 좌표
    * @param y 세로 좌표
    * @param connection 연결 기준 노드 또는 단독 작도 표시
+   * @param anchor 실제 연결 여부와 독립적인 직각 보정 기준 노드
+   * @param exact 직접 입력한 직선 좌표 보존 여부
    * @returns 보정된 입력점과 곡선 계산 결과
-   * @throws 좌표나 연결 대상이 유효하지 않거나 중복 검사에 걸린 경우
+   * @throws 좌표나 연결 대상이 유효하지 않은 경우
    */
-  const previewNode = (x: number, y: number, connection: number | null) => {
+  const resolveNodePlacement = (
+    x: number,
+    y: number,
+    connection: number | null,
+    anchor = connection,
+    exact = false,
+  ) => {
     const map = document.value
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('노드 좌표를 확인하세요.')
     if (connection !== null && !map.nodes.some((node) => node.id === connection))
       throw new Error('연결할 노드가 없습니다.')
-    const point = snapPoint(x, y, connection)
+    // 곡선은 포인터의 방향과 반경을 사용하고 직선 배치에만 축 정렬 적용
+    if (!exact && map.units === 'px' && curveOptions.force)
+      throw new Error('도면 축척을 mm로 확정한 뒤 커브를 추가하세요.')
+    const curve =
+      exact || map.units === 'px' ? null : calculateCurve(map, connection, { x, y }, curveOptions)
+    const placement =
+      curve || exact
+        ? { point: { x, y }, guides: {} }
+        : snapMapPoint(map, { x, y }, anchor, drawingOptions)
+    return { ...placement, point: curve?.points.at(-1) ?? placement.point, curve }
+  }
+
+  /**
+   * 실제 확정 위치를 기준으로 중복 검사를 적용한 작도 미리보기 반환
+   * @param args 배치 좌표와 연결 및 정렬 기준
+   * @returns 노드 배치와 곡선 분할 결과
+   */
+  const previewNode = (...args: Parameters<typeof resolveNodePlacement>) => {
+    const placement = resolveNodePlacement(...args)
+    const { point } = placement
     if (
       drawingOptions.checkOverlap &&
-      map.nodes.some((node) => node.x === point.x && node.y === point.y)
+      document.value.nodes.some((node) => node.x === point.x && node.y === point.y)
     )
       throw new Error('같은 좌표에 노드가 있습니다. 기존 노드 연결을 사용하세요.')
-    return { point, curve: calculateCurve(map, connection, point, curveOptions) }
+    return placement
   }
 
   /**
@@ -258,26 +292,37 @@ export const useTopologyCommands = (
    * @param x 지도 또는 모델 기준 가로 좌표
    * @param y 지도 또는 모델 기준 세로 좌표
    * @param connection 새 노드와 연결할 기준 노드 식별자 또는 연결 생략 값
+   * @param anchor 연결과 별도로 사용할 정렬 기준
+   * @param input 추가 창에서 확정한 직선 좌표와 주행 방향
    */
-  const addNode = (x: number, y: number, connection: number | null = null) => {
+  const addNode = (
+    x: number,
+    y: number,
+    connection: number | null = null,
+    anchor = connection,
+    input?: { exact: boolean; direction: number },
+  ) => {
     requireEditable()
-    const { point, curve } = previewNode(x, y, connection)
+    const { point, curve } = previewNode(x, y, connection, anchor, input?.exact)
+    const direction = input?.direction ?? (curve ? curveOptions.direction : 0)
+    if (direction !== 0 && direction !== 1) throw new Error('경로 방향을 확인하세요.')
     x = point.x
     y = point.y
     if (curve && connection !== null) {
       let endpoint = connection
       const sourceMaxUid = getLegacyMaxNodeUid()
       applyDocumentChange((map) => {
-        endpoint = appendCurve(map, connection, curve, curveOptions.direction, sourceMaxUid)
+        endpoint = appendCurve(map, connection, curve, direction, sourceMaxUid)
       })
-      selectedId.value = endpoint
+      curveOptions.force = false
+      selectedId.value = drawingOptions.autoPrevious ? endpoint : null
       message.value = `커브 생성 완료 · 반경 ${curve.radius}mm · 각도 ${curve.angle}° · 가상 노드 ${curve.points.length - 2}개`
       return
     }
     if (document.value.nodes.length >= MAX_NODES) throw new Error('최대 노드 수는 15,000개입니다.')
     const node = createMapNode(
       document.value,
-      { x, y, direction: 0 },
+      { x, y, direction },
       undefined,
       getLegacyMaxNodeUid(),
     )
@@ -286,10 +331,10 @@ export const useTopologyCommands = (
       map.nodes.push(node)
       if (connection !== null)
         map.edges.push(
-          createMapEdge(`E${id}-${connection}`, { from: id, to: connection, direction: 0 }),
+          createMapEdge(`E${id}-${connection}`, { from: id, to: connection, direction }),
         )
     })
-    if (drawingOptions.autoPrevious) selectedId.value = id
+    selectedId.value = drawingOptions.autoPrevious ? id : null
   }
   /**
    * 자기 자신과의 연결 및 기존 연결의 중복을 방지하는 방향 경로 추가
@@ -299,26 +344,33 @@ export const useTopologyCommands = (
    */
   const connect = (from: number, to: number) => {
     requireEditable()
-    if (from === to) return
+    if (from === to) throw new Error('서로 다른 연결 노드를 지정하세요.')
     if (document.value.edges.some((edge) => edge.from === from && edge.to === to)) {
       message.value = 'This Node is already connected'
       return
     }
     const endpoint = document.value.nodes.find((node) => node.id === from)
-    const curve = endpoint ? calculateCurve(document.value, to, endpoint, curveOptions) : null
+    if (
+      !endpoint ||
+      endpoint.curve ||
+      !document.value.nodes.some((node) => node.id === to && !node.curve)
+    )
+      throw new Error('연결할 일반 노드가 없습니다.')
+    const curve = resolveNodePlacement(endpoint.x, endpoint.y, to).curve
     if (curve) {
       const sourceMaxUid = getLegacyMaxNodeUid()
       applyDocumentChange((map) => {
         appendCurve(map, to, curve, curveOptions.direction, sourceMaxUid, from)
       })
-      selectedId.value = from
-      message.value = `커브 연결 완료 · N${to} → N${from}`
+      selectedId.value = null
+      message.value = `커브 연결 완료 · N${from} → N${to}`
       return
     }
     applyDocumentChange((map) =>
       map.edges.push(createMapEdge(`E${from}-${to}`, { from, to, direction: 0 })),
     )
     selectedId.value = null
+    message.value = `경로 연결: N${from} → N${to}`
   }
   /**
    * 현재 선택 노드와 클릭 노드를 연결하고 다음 연결 대상을 갱신하는 연결 도구 처리
@@ -327,27 +379,9 @@ export const useTopologyCommands = (
    */
   const connectNode = (id: number) => {
     requireEditable()
-    const from = selectedId.value
-    if (from !== null && from !== id && (curveOptions.force || curveOptions.autoSelect)) {
-      connect(id, from)
-      selectedId.value = id
-      return
-    }
-    if (from !== null && from !== id) {
-      if (!document.value.edges.some((edge) => edge.from === from && edge.to === id)) {
-        applyDocumentChange((map) => {
-          map.edges.push(
-            createMapEdge(`E${from}-${id}`, {
-              from,
-              to: id,
-              direction: undefined,
-              drivingType: undefined,
-            }),
-          )
-        })
-        message.value = `경로 연결: N${from} → N${id}`
-      }
-    }
+    // 원본 Connect와 동일하게 새로 짚은 노드에서 기존 선택 노드로 연결
+    const connection = selectedId.value
+    if (connection !== null && connection !== id) connect(id, connection)
     selectedId.value = id
   }
   /**
@@ -375,6 +409,7 @@ export const useTopologyCommands = (
   }
   return {
     snapPoint,
+    resolveNodePlacement,
     previewNode,
     updateNode,
     moveNodes,

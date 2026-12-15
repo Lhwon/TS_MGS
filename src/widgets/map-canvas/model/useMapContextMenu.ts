@@ -43,10 +43,32 @@ export const useMapContextMenu = (
     connection: number | null
     tolerance: number
     connectDistance: number
+    candidates: number[]
   }>()
 
   const contextData = ref<{ nodeId: number } | { portId: string }>()
   const menuElement = ref<HTMLElement>()
+  /** 가까운 노드의 우클릭과 빈 위치의 추가 동작 구분 */
+  const canAdd = computed(() => {
+    const target = menu.value
+    if (!target || editor.editBlockReason || target.candidates.length > 1) return false
+    if (target.id !== null && nodesById.value.get(target.id)?.curve) return false
+    return editor.document.units === 'px' ? target.id === null : target.distance >= 100
+  })
+
+  /**
+   * 겹친 노드 목록에서 실행할 대상만 확정하고 기존 연결 기준점 유지
+   * @param id 사용자가 지정한 실제 노드 번호
+   */
+  const chooseNode = (id: number) => {
+    const target = menu.value
+    if (!target?.candidates.includes(id) || !nodesById.value.has(id)) return
+    target.id = id
+    target.candidates = []
+    target.distance = 0
+    void nextTick(() => menuElement.value?.focus())
+  }
+
   const insertTarget = computed(() => {
     const target = menu.value
     if (!target) return
@@ -238,7 +260,7 @@ export const useMapContextMenu = (
       | 'fitTarget',
   ) => {
     const target = menu.value
-    if (!target) return
+    if (!target || target.candidates.length > 1) return
     const current = editor.captureMapContext()
     if (action === 'pathSetting' && target.id !== null && hasIncoming(target.id)) {
       contextData.value = { nodeId: target.id }
@@ -282,21 +304,18 @@ export const useMapContextMenu = (
       target.connection !== null
     ) {
       const { id, connection } = target
-      attempt(() => editor.fitAndConnect(connection, id, target, action === 'fitCurrent'))
+      attempt(() => editor.fitAndConnect(connection, id, target, action === 'fitCurrent', true))
     }
-    if (action === 'add' && !editor.editBlockReason && target.distance >= 100) {
-      Object.assign(draft, {
-        open: true,
-        x: Math.trunc(target.x),
-        y: Math.trunc(target.y),
-        connection: target.connection,
-      })
+    if (action === 'add' && canAdd.value) {
+      attempt(() => drafts.openDraft(target))
     } else if (target.id !== null) {
       if (action === 'edit') {
         editor.selectedId = target.id
         editor.nodeEditorOpen = true
         void nextTick(() =>
-          document.querySelector<HTMLInputElement>('[data-testid="node-x"]')?.focus(),
+          document
+            .querySelector<HTMLInputElement>('[role="dialog"] [data-testid="node-x"] input')
+            ?.focus(),
         )
       }
       if (action === 'delete' && !editor.editBlockReason) {
@@ -411,6 +430,7 @@ export const useMapContextMenu = (
         connection: null,
         tolerance: unitsPerPixel * 12,
         connectDistance: 0,
+        candidates: [],
       }
     } else if (editor.portMode) {
       const group = pickPortGroup(worldX, worldY)
@@ -431,8 +451,18 @@ export const useMapContextMenu = (
       if (shape && (editor.shapeTool !== null || nodeId === null))
         shapeMenu.value = { ...position, id: shape.id }
       else {
+        // 원본의 우클릭 반경은 지도 단위와 무관한 화면 20픽셀 기준
+        const candidates: number[] = []
+        if (editor.drawingOptions.pickOverlaps && nodeId !== null) {
+          for (const node of nodesById.value.values()) {
+            if (node.virtual || node.curve) continue
+            if (Math.hypot(node.x - worldX, node.y - worldY) <= unitsPerPixel * 20)
+              candidates.push(node.id)
+          }
+        }
         editor.selectedIds = []
         menu.value = {
+          candidates,
           ...position,
           id: nodeId,
           x: worldX,
@@ -468,6 +498,8 @@ export const useMapContextMenu = (
     contextData,
     insertTarget,
     canFit,
+    canAdd,
+    chooseNode,
     closeMenu,
     shapeAction,
     portAction,

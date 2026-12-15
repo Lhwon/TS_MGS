@@ -29,7 +29,7 @@ export const useMapInteraction = ({
   drafts,
   context,
 }: Interaction) => {
-  const { draft, attempt, repeat, refreshCurvePreview, drawingPoint } = drafts
+  const { draft, attempt, repeat, addPointerNode, clearPointerPreview } = drafts
   const { closeMenu, shapeMove, contextData } = context
   const { pickPort, pickPortGroup, nearestRoute } = picking
   const measureStart = ref<{ x: number; y: number }>()
@@ -95,8 +95,8 @@ export const useMapInteraction = ({
         return
       }
       if (draft.open) {
-        draft.x = Math.trunc(worldX)
-        draft.y = Math.trunc(worldY)
+        const node = nodeId === null ? undefined : picking.nodesById.value.get(nodeId)
+        drafts.pickDraftPoint(node ?? { x: worldX, y: worldY })
         return
       }
       if (editor.tool === 'measure') {
@@ -115,11 +115,7 @@ export const useMapInteraction = ({
         return
       }
       if (editor.tool === 'add') {
-        editor.addNode(
-          Math.round(worldX / 10) * 10,
-          Math.round(worldY / 10) * 10,
-          editor.curveOptions.force || editor.curveOptions.autoSelect ? editor.selectedId : null,
-        )
+        addPointerNode(worldX, worldY)
         return
       }
       if (editor.tool === 'connect' && nodeId !== null) {
@@ -159,12 +155,6 @@ export const useMapInteraction = ({
       else if (layers().nodes && !editor.portMode) editor.selectArea(start, end, adding)
     })
 
-  /** 포인터 이동에 맞춰 커브 미리보기와 상위 화면의 위치 표시 갱신 */
-  const handleMapCursorMove = (worldX: number, worldY: number) => {
-    drawingPoint.x = worldX
-    drawingPoint.y = worldY
-    refreshCurvePreview()
-  }
   /** 문서 또는 도구 교체 이전에 시작한 조작 폐기 */
   const cancel = () => {
     closeMenu()
@@ -173,6 +163,7 @@ export const useMapInteraction = ({
     repeat.value = undefined
     measureStart.value = undefined
     shapeMove.value = undefined
+    clearPointerPreview()
     scene.value?.cancelInteraction()
   }
   /** 진행 중인 지도 입력 취소 */
@@ -194,5 +185,5 @@ export const useMapInteraction = ({
   )
   onMounted(() => window.addEventListener('keydown', escape))
   onBeforeUnmount(() => window.removeEventListener('keydown', escape))
-  return { handleMapClick, handleMapAreaDrag, handleMapCursorMove, cancel }
+  return { handleMapClick, handleMapAreaDrag, cancel }
 }

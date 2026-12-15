@@ -45,7 +45,7 @@ export const useMapWorkspace = (
   }
   const curveOptions = reactive<CurveOptions>({
     force: false,
-    autoSelect: false,
+    autoSelect: true,
     reverse: false,
     dynamicRadius: false,
     radius: 1000,
@@ -55,9 +55,11 @@ export const useMapWorkspace = (
   })
   const curveSettingsOpen = ref(false)
   const drawingOptions = reactive({
-    rightAngle: false,
-    xMagnet: false,
-    yMagnet: false,
+    rightAngle: true,
+    xMagnet: true,
+    yMagnet: true,
+    // 기존 지도에서 겹친 대상의 선택과 새 중복 좌표의 생성 제한은 독립적인 설정
+    pickOverlaps: true,
     checkOverlap: false,
     autoPrevious: true,
     autoConnectDelete: false,

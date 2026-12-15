@@ -10,14 +10,14 @@ import type { Scene } from './useMapViewport.ts'
 import type { MapPicking } from './useMapPicking.ts'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
 import { calibrateDrawingMap } from '@/features/drawing-import/model/drawing.ts'
-import { calculateCurve } from '@/entities/map/model/curve.ts'
 import { MAX_NODES } from '@/entities/map/model/map.ts'
+import type { MapPoint } from '@/entities/map/model/interaction.ts'
 
 /** 현재 지도에만 적용할 좌표와 편집 미리보기 관리 */
 export const useMapDrafts = (
   editor: ReturnType<typeof useEditor>,
   scene: Ref<Scene | undefined>,
-  { repeatRoutes }: MapPicking,
+  { repeatRoutes, nodesById }: MapPicking,
 ) => {
   const referenceFrom = ref<number | null>(null)
   const referenceTo = ref<number | null>(null)
@@ -32,18 +32,117 @@ export const useMapDrafts = (
   }>()
 
   const repeatError = ref('')
-  const draft = reactive({ open: false, x: 0, y: 0, connection: null as number | null })
-  const drawingPoint = reactive({ x: 0, y: 0 })
+  // 포인터로 결정한 직선·곡선 종류와 직접 입력한 좌표를 분리하여 재보정 방지
+  const draft = reactive({
+    open: false,
+    x: 0,
+    y: 0,
+    connection: null as number | null,
+    direction: 0,
+    offset: false,
+    curve: false,
+    pickX: false,
+    pickY: false,
+  })
+  let pointer: MapPoint | undefined
+
+  const origin = computed(() =>
+    draft.connection === null ? undefined : nodesById.value.get(draft.connection),
+  )
+  const draftPoint = computed(() => ({
+    x: Number(draft.x) + (draft.offset ? (origin.value?.x ?? 0) : 0),
+    y: Number(draft.y) + (draft.offset ? (origin.value?.y ?? 0) : 0),
+  }))
 
   const draftCurve = computed(() => {
+    if (!draft.open || !draft.curve) return
     try {
-      return draft.open
-        ? calculateCurve(editor.document, draft.connection, draft, editor.curveOptions)
-        : null
+      const { x, y } = draftPoint.value
+      return editor.previewNode(x, y, draft.connection).curve
     } catch {
-      return null
+      return undefined
     }
   })
+
+  /**
+   * 우클릭에서만 자석과 직각을 적용하고 이후 입력값은 그대로 유지
+   * @param target 우클릭 위치와 연결 기준 노드
+   */
+  const openDraft = (target: MapPoint & { connection: number | null }) => {
+    const { connection } = target
+    const x = Math.trunc(target.x)
+    const y = Math.trunc(target.y)
+    const { point, curve } = editor.resolveNodePlacement(x, y, connection)
+    Object.assign(draft, {
+      open: true,
+      x: curve ? x : point.x,
+      y: curve ? y : point.y,
+      connection,
+      direction: curve ? editor.curveOptions.direction : 0,
+      offset: false,
+      curve: !!curve,
+      pickX: false,
+      pickY: false,
+    })
+  }
+
+  /** 기준 노드에 대한 상대 좌표와 절대 좌표 사이의 표시 전환 */
+  const toggleOffset = () => {
+    if (!origin.value || draft.curve) return
+    const { x, y } = draftPoint.value
+    draft.offset = !draft.offset
+    draft.x = draft.offset ? x - origin.value.x : x
+    draft.y = draft.offset ? y - origin.value.y : y
+  }
+
+  /**
+   * 지정된 축에만 지도 좌표를 반영하고 일회성 축 선택 해제
+   * @param point 클릭한 지도 위치 또는 선택 노드 좌표
+   */
+  const pickDraftPoint = (point: MapPoint) => {
+    const both = !draft.pickX && !draft.pickY
+    if (draft.pickX || both)
+      draft.x = Math.trunc(point.x) - (draft.offset ? (origin.value?.x ?? 0) : 0)
+    if (draft.pickY || both)
+      draft.y = Math.trunc(point.y) - (draft.offset ? (origin.value?.y ?? 0) : 0)
+    draft.pickX = false
+    draft.pickY = false
+  }
+
+  /**
+   * 지도 단축키와 구분하여 노드 추가 창에서만 작도 단축키 처리
+   * @param event 현재 폼의 키보드 입력
+   */
+  const draftKey = (event: KeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return
+    switch (event.code) {
+      case 'Escape':
+        draft.open = false
+        break
+      case 'KeyD':
+        draft.direction = draft.direction === 0 ? 1 : 0
+        break
+      case 'KeyF':
+        toggleOffset()
+        break
+      case 'KeyX':
+        draft.pickX = !draft.pickX
+        break
+      case 'KeyY':
+        draft.pickY = !draft.pickY
+        break
+      case 'KeyS':
+        draft.curve = false
+        break
+      case 'Space':
+        if (!(event.target instanceof HTMLInputElement)) return
+        event.target.form?.requestSubmit()
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+  }
 
   /** 선택한 두 기준점의 실제 거리를 기존 편집 이력에 반영하는 도면 축척 보정 */
   const calibrate = () => {
@@ -64,17 +163,72 @@ export const useMapDrafts = (
       calibrationError.value = userMessage(cause, '지도 입력값과 연결할 노드를 확인해 주세요.')
     }
   }
-  /** 현재 선택과 마우스 위치 및 입력값을 실제 생성과 같은 계산으로 표시하는 커브 미리보기 */
-  const refreshCurvePreview = () => {
+  /**
+   * 포인터에서 노드 미리보기와 생성 명령에 쓰는 공통 입력값 구성
+   * @param point 지도 평면의 포인터 좌표
+   * @returns 작도 좌표와 현재 연결 기준 노드
+   */
+  const pointerNodeArgs = ({ x, y }: MapPoint) =>
+    [
+      editor.document.units === 'px' ? Math.round(x) : Math.round(x / 10) * 10,
+      editor.document.units === 'px' ? Math.round(y) : Math.round(y / 10) * 10,
+      editor.selectedId,
+    ] as const
+
+  /**
+   * 배치 좌표와 축 안내선 및 곡선에 실제 생성과 같은 계산 적용
+   * @returns 커서 상태 표시줄에 반영할 직선 노드 배치 좌표
+   */
+  const refreshPreview = () => {
+    const view = scene.value
+    if (!view) return
     try {
-      const curve = draft.open
-        ? draftCurve.value
-        : calculateCurve(editor.document, editor.selectedId, drawingPoint, editor.curveOptions)
-      scene.value?.setCurvePreview(curve?.points)
+      if (draft.open) {
+        view.setCurvePreview(draftCurve.value?.points)
+        view.setNodePlacementPreview()
+        return
+      }
+      if (
+        pointer &&
+        editor.tool === 'add' &&
+        !editor.editBlockReason &&
+        !editor.nodeEditorOpen &&
+        !editor.portMode &&
+        !editor.pathPlanOpen &&
+        !editor.vehiclePreviewMode &&
+        editor.shapeTool === null
+      ) {
+        const placement = editor.previewNode(...pointerNodeArgs(pointer))
+        view.setCurvePreview(placement.curve?.points)
+        view.setNodePlacementPreview(placement.curve ? undefined : placement)
+        return placement.curve ? undefined : placement.point
+      }
     } catch {
-      scene.value?.setCurvePreview()
+      // 검증에 실패하는 위치는 배치 가능 표시 해제
     }
+    view.setCurvePreview()
+    view.setNodePlacementPreview()
   }
+
+  /**
+   * 포인터가 가리키는 노드 배치 위치 갱신
+   * @param x 포인터의 가로 지도 좌표
+   * @param y 포인터의 세로 지도 좌표
+   * @returns 적용된 직선 노드 배치점
+   */
+  const previewPointer = (x: number, y: number) => {
+    pointer = { x, y }
+    return refreshPreview()
+  }
+
+  /** 지도 바깥으로 나가거나 편집 도구가 바뀔 때 포인터 배치 표시 해제 */
+  const clearPointerPreview = () => {
+    pointer = undefined
+    refreshPreview()
+  }
+
+  /** 노드 작도 미리보기에서 사용한 입력 기준으로 클릭 위치에 노드 생성 */
+  const addPointerNode = (x: number, y: number) => editor.addNode(...pointerNodeArgs({ x, y }))
 
   /** 기준 노드에서 일정 거리마다 생성할 노드를 하나의 이력으로 저장 */
   const applyRepeat = () => {
@@ -108,7 +262,13 @@ export const useMapDrafts = (
    */
   const add = () => {
     attempt(() => {
-      editor.addNode(Number(draft.x), Number(draft.y), draft.connection)
+      const { x, y } = draftPoint.value
+      if (draft.curve && !draftCurve.value)
+        throw new Error('곡선의 연결 노드와 반경, 각도 및 끝점을 확인하세요.')
+      editor.addNode(x, y, draft.connection, draft.connection, {
+        exact: !draft.curve,
+        direction: draft.direction,
+      })
       draft.open = false
     })
   }
@@ -125,6 +285,20 @@ export const useMapDrafts = (
     }
   }
   watch(
+    () => draft.connection,
+    (id, previous) => {
+      if (id !== null) return
+      if (draft.offset && previous !== null) {
+        const node = nodesById.value.get(previous)
+        draft.x = Number(draft.x) + (node?.x ?? 0)
+        draft.y = Number(draft.y) + (node?.y ?? 0)
+      }
+      draft.offset = false
+      draft.curve = false
+    },
+  )
+
+  watch(
     () => editor.mapRevision,
     () => {
       referenceFrom.value = null
@@ -136,13 +310,19 @@ export const useMapDrafts = (
     () => [
       editor.document,
       editor.selectedId,
+      editor.editBlockReason,
+      editor.nodeEditorOpen,
+      editor.drawingOptions.xMagnet,
+      editor.drawingOptions.yMagnet,
+      editor.drawingOptions.rightAngle,
+      editor.drawingOptions.checkOverlap,
       { ...editor.curveOptions },
       draft.open,
       draft.x,
       draft.y,
       draft.connection,
     ],
-    refreshCurvePreview,
+    refreshPreview,
     { flush: 'post' },
   )
 
@@ -154,13 +334,19 @@ export const useMapDrafts = (
     calibrate,
     draft,
     draftCurve,
+    openDraft,
+    toggleOffset,
+    draftPoint,
+    draftKey,
+    pickDraftPoint,
     repeat,
     repeatError,
     applyRepeat,
     add,
     attempt,
-    drawingPoint,
-    refreshCurvePreview,
+    previewPointer,
+    clearPointerPreview,
+    addPointerNode,
   }
 }
 export type MapDrafts = ReturnType<typeof useMapDrafts>

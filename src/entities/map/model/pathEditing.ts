@@ -8,41 +8,63 @@
 import { MAX_NODES, type MapDocument } from '@/entities/map/model/map.ts'
 import type { MapPoint } from '@/entities/map/model/interaction.ts'
 
+export interface MapNodePlacement {
+  point: MapPoint
+  guides: Partial<Record<'x' | 'y', MapPoint>>
+}
+
+// 원본 MGS의 자석 거리와 축척 확정 전 도면의 픽셀 허용 범위
+const magnetDistance = { mm: 500, px: 8 } as const
+
 /**
  * 직각 보정 이후 기존 노드에 가까운 축을 정렬한 좌표 반환
  * @param map 기준 지도
  * @param point 입력 좌표
- * @param connection 기준 노드 식별자
+ * @param anchor 직각 보정 기준 노드 식별자
  * @param options 직각과 축별 정렬 옵션
- * @returns 보정된 지도 좌표
+ * @returns 보정된 좌표와 축별 안내선의 기준점
  */
 export const snapMapPoint = (
   map: MapDocument,
   point: MapPoint,
-  connection: number | null,
+  anchor: number | null,
   options: { rightAngle: boolean; xMagnet: boolean; yMagnet: boolean },
-) => {
+): MapNodePlacement => {
   let { x, y } = point
-  const origin = map.nodes.find((node) => node.id === connection)
-  if (options.rightAngle && origin) {
-    if (Math.abs(x - origin.x) > Math.abs(y - origin.y)) y = origin.y
-    else x = origin.x
+  const guides: MapNodePlacement['guides'] = {}
+  const origin = options.rightAngle ? map.nodes.find((node) => node.id === anchor) : undefined
+  if (origin) {
+    if (Math.abs(x - origin.x) > Math.abs(y - origin.y)) {
+      y = origin.y
+      guides.y = origin
+    } else {
+      x = origin.x
+      guides.x = origin
+    }
   }
-  // 동일 거리일 때 먼저 등장한 노드 유지
-  /** 지정 축에 가장 가까운 좌표 탐색 */
-  const nearest = (axis: 'x' | 'y', value: number) => {
-    let distance = 500
-    let result = value
+
+  const snapX = options.xMagnet && !guides.x
+  const snapY = options.yMagnet && !guides.y
+  if (snapX || snapY) {
+    let dx: number = magnetDistance[map.units]
+    let dy = dx
     for (const node of map.nodes) {
-      const delta = Math.abs(node[axis] - value)
-      if (delta < distance) {
-        result = node[axis]
-        distance = delta
+      // 경로를 내부적으로 분할하는 곡선 노드는 일반 노드의 정렬 기준에서 제외
+      if (node.curve) continue
+      const deltaX = Math.abs(node.x - x)
+      const deltaY = Math.abs(node.y - y)
+      if (snapX && deltaX < dx) {
+        guides.x = node
+        dx = deltaX
+      }
+      if (snapY && deltaY < dy) {
+        guides.y = node
+        dy = deltaY
       }
     }
-    return result
   }
-  return { x: options.xMagnet ? nearest('x', x) : x, y: options.yMagnet ? nearest('y', y) : y }
+
+  return { point: { x: guides.x?.x ?? x, y: guides.y?.y ?? y }, guides }
 }
 
 /**

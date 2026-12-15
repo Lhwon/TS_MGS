@@ -35,6 +35,11 @@ const server = await createServer({
     const rect = renderer.domElement.getBoundingClientRect()
     return { x: rect.left + (1 + point.x) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 }
   }
+  ;(window as any).__mgsNodePreview = () => {
+    if (!nodePlacementPoint.visible) return null
+    const { x, y } = nodePlacementPoint.position
+    return { x, y, guideCount: nodePlacementGuides.geometry.drawRange.count / 2 }
+  }
   return {
     capture,`,
             )
@@ -899,14 +904,76 @@ try {
     )
     await page.evaluate(() => {
       const e = window.__mgsEditor
-      e.shapeTool = null
+      e.clearSelection()
       e.tool = 'add'
       e.curveOptions.force = false
       e.curveOptions.autoSelect = false
+      // 직각 보정과 축 자석을 독립적으로 검증하기 위한 자유 작도 상태
+      e.drawingOptions.rightAngle = false
     })
     await settle()
     await clickAt(300, -420)
     assert.equal(await page.evaluate(() => window.__mgsEditor.document.nodes.length), 3)
+    const lastNode = () =>
+      page.evaluate(() => {
+        const node = window.__mgsEditor.document.nodes.at(-1)
+        return { x: node.x, y: node.y }
+      })
+    const original = await lastNode()
+    const verticalPointer = await project(390, 200)
+    await page.mouse.move(verticalPointer.x, verticalPointer.y)
+    const preview = await page.evaluate(() => window.__mgsNodePreview())
+    assert.equal(preview.x, original.x, '미리보기의 수직 정렬')
+    assert.equal(preview.guideCount, 1)
+    await page.mouse.move(1, 1)
+    assert.equal(await page.evaluate(() => window.__mgsNodePreview()), null)
+    await clickAt(390, 200)
+    const vertical = await lastNode()
+    assert.equal(vertical.x, original.x, '연속 노드의 X 좌표 수직 정렬')
+    assert.notEqual(vertical.y, original.y)
+    assert.deepEqual(vertical, { x: preview.x, y: preview.y })
+    await clickAt(1300, 320)
+    const horizontal = await lastNode()
+    assert.equal(horizontal.y, vertical.y, '연속 노드의 Y 좌표 수평 정렬')
+    assert.notEqual(horizontal.x, vertical.x)
+    await page.keyboard.press('x')
+    await page.keyboard.press('y')
+    await clickAt(390, 350)
+    assert.deepEqual(await lastNode(), { x: 390, y: 350 }, '자석 끄기 후 자유 배치')
+    const edgeCount = await page.evaluate(() => window.__mgsEditor.document.edges.length)
+    await page.keyboard.press('a')
+    await clickAt(1500, 650)
+    assert.deepEqual(await lastNode(), { x: 1500, y: 350 }, '자동 곡선을 끈 직선 작도에 직각 적용')
+    assert.equal(await page.evaluate(() => window.__mgsEditor.document.edges.length), edgeCount + 1)
+    const chain = await page.evaluate(() =>
+      window.__mgsEditor.document.edges
+        .slice(-4)
+        .map(({ from, to, direction }) => [from, to, direction]),
+    )
+    assert.deepEqual(chain, [
+      [4, 3, 0],
+      [5, 4, 0],
+      [6, 5, 0],
+      [7, 6, 0],
+    ])
+    // 연결을 생략하더라도 별도로 지정한 정렬 기준과 기존 경로 유지
+    await page.evaluate(() => {
+      const e = window.__mgsEditor
+      e.undo()
+      e.addNode(1500, 650, null, 6)
+    })
+    assert.deepEqual(await lastNode(), { x: 1500, y: 350 }, '연결 없이 직각 기준 노드 적용')
+    assert.equal(await page.evaluate(() => window.__mgsEditor.document.edges.length), edgeCount)
+    await page.keyboard.press('a')
+    await page.keyboard.press('x')
+    await page.keyboard.press('y')
+    await page.evaluate(() => {
+      window.__mgsEditor.undo()
+      window.__mgsEditor.undo()
+      window.__mgsEditor.undo()
+      window.__mgsEditor.undo()
+    })
+    console.log('Node magnet: default axis snapping, preview and free placement OK')
     await page.evaluate(() => {
       const e = window.__mgsEditor
       e.clearSelection()

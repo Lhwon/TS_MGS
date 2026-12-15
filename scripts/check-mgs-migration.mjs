@@ -110,7 +110,50 @@ try {
     if (!around.content.startsWith('3000\t\r\n') || around.pairs !== 4) throw Error('around format')
     const original = serializeLegacy(map)
     const e = useEditor()
+    if (
+      !e.drawingOptions.rightAngle ||
+      !e.curveOptions.autoSelect ||
+      !e.drawingOptions.pickOverlaps
+    )
+      throw Error('원본 MGS 직각, 자동 곡선, 중복 검사 기본값')
     e.load(original.content, 'test.jmapx')
+    for (const autoSelect of [true, false]) {
+      e.curveOptions.autoSelect = autoSelect
+      e.selectedId = 3
+      e.connectNode(2)
+      const edge = e.document.edges.find((item) => item.from === 2 && item.to === 3)
+      if (
+        e.document.edges.filter((item) => item.from === 2 && item.to === 3).length !== 1 ||
+        !edge ||
+        e.document.edges.length !== 2 ||
+        e.canUndo
+      )
+        throw Error('이미 존재하는 경로 중복 연결 방지')
+      e.selectedId = 2
+      e.connectNode(3)
+      if (
+        !e.document.edges.some((item) => item.from === 3 && item.to === 2 && item.direction === 0)
+      )
+        throw Error('직선 자동 판별 상태와 무관한 우클릭 연결 방향')
+      e.undo()
+    }
+    e.curveOptions.autoSelect = true
+    e.drawingOptions.autoPrevious = false
+    e.selectedId = 3
+    e.addNode(4500, 2100, 3)
+    if (e.selectedId !== null || e.document.nodes.at(-1).y !== 2000)
+      throw Error('직각 보정 또는 자동 선택 해제')
+    e.undo()
+    e.curveOptions.force = true
+    e.addNode(3500, 3000, 3)
+    if (
+      e.selectedId !== null ||
+      e.curveOptions.force ||
+      !e.document.nodes.some((item) => item.curve)
+    )
+      throw Error('강제 곡선 적용 후 선택 및 일회성 상태 해제')
+    e.undo()
+    e.drawingOptions.autoPrevious = true
     e.insertPathNodes(
       e.document.edges.find((edge) => edge.from === 1 && edge.to === 2).id,
       2,
@@ -633,8 +676,58 @@ try {
     const screen = await point(x, y)
     await page.mouse.click(screen.x, screen.y, { button: 'right' })
   }
-  await rightClick(1500, 0)
   const context = page.getByRole('menu')
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    useEditor().selectedId = 2
+  })
+  await rightClick(1700, 100)
+  await page.getByTestId('context-add').click()
+  const xInput = page.getByTestId('add-x')
+  const yInput = page.getByLabel(/^Y\s*\(\s*mm\s*\)$/)
+  await xInput.press('f')
+  await xInput.fill('-1350')
+  await yInput.fill('200')
+  await xInput.press('d')
+  await xInput.press('x')
+  const picked = await point(1500, 650)
+  await page.mouse.click(picked.x, picked.y)
+  assert.ok(Math.abs(Number(await xInput.inputValue()) + 1500) < 15)
+  assert.equal(await yInput.inputValue(), '200')
+  await xInput.fill('-1350')
+  await page.getByTestId('confirm-add').click()
+  const added = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const { nodes, edges } = editor.document
+    const node = nodes.find((item) => item.x === 1650 && item.y === 200)
+    const edge = edges.find((item) => item.from === node?.id && item.to === 2)
+    editor.undo()
+    editor.clearSelection()
+    return [node?.direction, edge?.direction, editor.document.nodes.length]
+  })
+  assert.deepEqual(added, [1, 1, 2], 'Offset, 축 지정, 방향과 단일 실행 취소')
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const map = structuredClone(editor.document)
+    map.nodes.push({ id: 3, name: '겹친 점', x: 0, y: 0, uid: 3, realId: 3 })
+    editor.load(JSON.stringify(map), 'overlap.tsmgs.json')
+  })
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: /^N3 / }).click()
+  await context.getByText('노드 3 선택됨').waitFor()
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const { serializeLegacy } = await import('/src/entities/map/index.ts')
+    const editor = useEditor()
+    const map = structuredClone(editor.document)
+    map.nodes.pop()
+    editor.load(serializeLegacy(map).content, 'context.jmapx')
+  })
+  console.log('Original node form, axis pick, offset, direction, overlap selection OK')
+  await rightClick(1500, 0)
   await context.getByRole('menuitem', { name: '노드 한 개 삽입' }).click()
   assert.equal(
     await page.evaluate(async () => {

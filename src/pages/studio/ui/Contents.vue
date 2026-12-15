@@ -5,25 +5,13 @@
   작성일자: 2026-11-18
 -->
 <script setup lang="ts">
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { confirmAction, notify, userMessage } from '@/shared/lib/feedback.ts'
 import AppFeedback from '@/shared/ui/AppFeedback.vue'
 import { useCloseProtection } from '../model/useCloseProtection.ts'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import ShortcutHelp from '@/pages/studio/ui/ShortcutHelp.vue'
-import {
-  computed,
-  defineAsyncComponent,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  reactive,
-  ref,
-  shallowRef,
-  watch,
-} from 'vue'
-
 import { parseFacilitySceneFile } from '@bem/map3d'
-
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
@@ -37,6 +25,7 @@ import MapViewport from '@/widgets/map-canvas/ui/MapViewport.vue'
 import MgsWorkspace from '@/widgets/mgs-workspace/ui/MgsWorkspace.vue'
 import MapObjectEditor from '@/widgets/node-inspector/ui/MapObjectEditor.vue'
 import NodeInspector from '@/widgets/node-inspector/ui/NodeInspector.vue'
+import { MAP_SHORTCUTS, FACILITY_SHORTCUTS } from '@/pages/studio/model/shortcuts.ts'
 
 // 3D 편집 화면의 초기 로딩 비용을 줄이기 위한 비동기 컴포넌트
 const FacilityStudio = defineAsyncComponent(
@@ -105,18 +94,18 @@ const cursor = reactive({ x: 0, y: 0 })
 const mapZoom = ref(1)
 
 // 2D 지도 편집 모드에서 제공하는 단축키 안내 목록
-const mapShortcuts = [
-  ['M / N', '전체 지도 보기 / 여백 없는 전체 보기'],
-  ['Delete / Esc', '선택 노드 삭제 / 선택 해제'],
-  ['Ctrl + O / Ctrl + S', '지도 열기 / 저장'],
-  ['Ctrl + Z', '실행 취소'],
-  ['Ctrl + Shift + Z / Ctrl + Y', '다시 실행'],
-  ['마우스 휠', '커서 위치를 중심으로 확대·축소'],
-  ['Space + 왼쪽 드래그 / 휠 버튼 드래그', '화면 이동'],
-  ['오른쪽 클릭', '노드 편집 메뉴'],
-  ['왼쪽 더블클릭', '클릭 위치로 이동·배율 60%'],
-  ['왼쪽 드래그 → / ←', '영역 선택 추가 / 영역 선택 해제'],
-]
+// const mapShortcuts = [
+//   ['M / N', '전체 지도 보기 / 여백 없는 전체 보기'],
+//   ['Delete / Esc', '선택 노드 삭제 / 선택 해제'],
+//   ['Ctrl + O / Ctrl + S', '지도 열기 / 저장'],
+//   ['Ctrl + Z', '실행 취소'],
+//   ['Ctrl + Shift + Z / Ctrl + Y', '다시 실행'],
+//   ['마우스 휠', '커서 위치를 중심으로 확대·축소'],
+//   ['Space + 왼쪽 드래그 / 휠 버튼 드래그', '화면 이동'],
+//   ['오른쪽 클릭', '노드 편집 메뉴'],
+//   ['왼쪽 더블클릭', '클릭 위치로 이동·배율 60%'],
+//   ['왼쪽 드래그 → / ←', '영역 선택 추가 / 영역 선택 해제'],
+// ]
 
 // 지도 객체 편집 창의 표시 상태와 닫기 시 편집 대상 초기화
 const objectOpen = computed({
@@ -130,20 +119,7 @@ const objectOpen = computed({
 })
 
 // 현재 작업 모드에 해당하는 단축키 안내 목록
-const shortcuts = computed(() =>
-  mode.value === 'map'
-    ? mapShortcuts
-    : [
-        ['오른쪽 드래그', '3D 시점 회전'],
-        ['Space + 왼쪽 드래그 / 휠 버튼 드래그', '화면 이동'],
-        ['휠', '확대·축소'],
-        ['이동 / 회전 도구', '선택 시설에 핸들 표시 (10mm / 15° 스냅)'],
-        ['Ctrl+O / Ctrl+S', '지도 열기 / 3D 설계 저장'],
-        ['Ctrl+Z / Ctrl+Shift+Z', '3D 설계 실행 취소 / 다시 실행'],
-        ['Ctrl+C / Ctrl+V', '선택한 3D 시설 복사 / 붙여넣기'],
-        ['Delete / Escape', '선택 시설 삭제 / 선택 해제'],
-      ],
-)
+const shortcuts = computed(() => (mode.value === 'map' ? MAP_SHORTCUTS : FACILITY_SHORTCUTS))
 
 // 부모 컴포넌트의 리본 메뉴에 전달할 현재 작업 화면의 메뉴 구성
 const mapRibbon = computed(() => mapWorkspace.value?.ribbon)

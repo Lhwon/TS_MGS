@@ -186,6 +186,28 @@ try {
     console.log('개발 실행의 F12 및 Ctrl+Shift+I 개발자 도구 전환 통과')
   }
 
+  await page.keyboard.press('?')
+  const shortcutHelp = page.getByRole('dialog', { name: '편집 단축키' })
+  const redoKeys = shortcutHelp.locator('.v-list-item').filter({ hasText: '다시 실행' })
+  await redoKeys.locator('.v-hotkey kbd').filter({ hasText: /^Y$/ }).waitFor()
+  await shortcutHelp
+    .locator('.v-hotkey kbd')
+    .filter({ hasText: /^Space$/ })
+    .waitFor()
+  await shortcutHelp.getByText('마우스 휠', { exact: true }).waitFor()
+  await shortcutHelp.getByRole('button', { name: '도움말 닫기' }).click()
+  await shortcutHelp.waitFor({ state: 'hidden' })
+
+  await page.getByTestId('mode-facility').click()
+  await page.getByRole('button', { name: '단축키 도움말 (?)', exact: true }).click()
+  const copyKeys = shortcutHelp.locator('.v-list-item').filter({ hasText: '시설·바닥 복사' })
+  await copyKeys.locator('.v-hotkey kbd').filter({ hasText: /^C$/ }).waitFor()
+  await shortcutHelp.getByText('오른쪽 드래그', { exact: true }).waitFor()
+  await shortcutHelp.getByRole('button', { name: '도움말 닫기' }).click()
+  await shortcutHelp.waitFor({ state: 'hidden' })
+  await page.getByTestId('mode-map').click()
+  console.log('2D·3D 단축키 도움말의 Vuetify 키 표기와 마우스 조작 안내 통과')
+
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
   assert.equal(await page.getByRole('button', { name: 'GLB 생성', exact: true }).count(), 0)

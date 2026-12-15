@@ -9,7 +9,6 @@ import { computed, ref, watch } from 'vue'
 import { mdiMenu, mdiCogOutline, mdiChevronUp, mdiChevronDown } from '@mdi/js'
 import ToolButton from '@/shared/ui/ToolButton.vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
-import logo from '@/shared/ui/company.png'
 import {
   quickSceneCommands,
   type FacilityMenu,
@@ -46,6 +45,9 @@ const emit = defineEmits<{ changeMode: [mode: WorkspaceMode]; toggleAssistant: [
 
 const desktop = !!window.desktop
 const editor = useEditor()
+
+// 웹과 데스크톱 시작 화면에서 함께 사용하는 앱 로고 경로
+const logo = import.meta.env.BASE_URL + 'ts-mgs.png'
 const opened = ref(false)
 const tab = ref('File')
 // 전체 명령 창과 독립적인 작업 탭 및 도구 표시 상태
@@ -116,10 +118,10 @@ watch(
           <img
             :src="logo"
             alt=""
-            width="22"
-            height="22"
+            width="28"
+            height="28"
           />
-          <strong class="brand mx-2 d-none d-sm-inline">TS_MGS</strong>
+          <strong class="brand mx-2 d-none d-sm-inline">MGS</strong>
           <v-icon
             :icon="mdiMenu"
             size="18"

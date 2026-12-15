@@ -24,6 +24,9 @@ if (devURL && !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(devURL))
   throw new Error('Invalid development URL')
 const entryURL = !app.isPackaged && devURL ? devURL : fileURL
 
+// 개발 서버와 설치 앱에 포함된 공통 아이콘 파일 경로
+const appIcon = path.join(__dirname, app.isPackaged ? '../dist' : '../public', 'ts-mgs.png')
+
 app.whenReady().then(async () => {
   const userData = app.getPath('userData')
   const glb = createGlbService({
@@ -37,6 +40,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   const window = new BrowserWindow({
     title: 'TS_MGS · Map Studio',
+    icon: appIcon,
     width: 1560,
     height: 980,
     minWidth: 1120,

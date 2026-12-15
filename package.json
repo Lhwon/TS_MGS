@@ -90,6 +90,7 @@
       }
     ],
     "win": {
+      "icon": "public/ts-mgs.png",
       "target": "nsis"
     }
   }

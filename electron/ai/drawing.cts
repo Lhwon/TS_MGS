@@ -11,7 +11,7 @@ import type { IpcRequests } from '../../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
 }
 import { routeColors } from '../assistant-tools.cjs'
-import { describeModel } from './capabilities.cjs'
+import { describeModel, resolveAssistantThink, structuredOutputTokens } from './capabilities.cjs'
 import { requestJson, VISION_MODEL } from './ollama.cjs'
 import { runRequest } from './requests.cjs'
 
@@ -72,6 +72,8 @@ export const aiAnalyzeDrawing = async (
           ? '선택한 모델은 Vision을 지원하지 않습니다.'
           : '모델의 Vision 지원 여부를 확인할 수 없습니다.',
       )
+    const think = resolveAssistantThink(capabilities, payload.think)
+    const context = 8192
     // 결론보다 색상별 관찰을 먼저 작성해 시각 추정과 실측의 충돌 검토
     const colors =
       payload.task === 'objects' ? [] : (payload.measurements?.map((item) => item.color) ?? [])
@@ -200,16 +202,16 @@ export const aiAnalyzeDrawing = async (
       body: JSON.stringify({
         model,
         stream: false,
-        think: capabilities.thinking
-          ? capabilities.architecture === 'gptoss'
-            ? 'low'
-            : false
-          : undefined,
+        think,
         format,
         options: {
           temperature: 0,
-          num_ctx: 8192,
-          num_predict: payload.task === 'objects' ? 4096 : 2048,
+          num_ctx: context,
+          num_predict: structuredOutputTokens(
+            payload.task === 'objects' ? 4096 : 2048,
+            context,
+            think,
+          ),
         },
         messages: [
           {

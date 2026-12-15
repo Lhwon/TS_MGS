@@ -135,6 +135,7 @@ export const useAssistantTurn = (
     const generation = ++sequence
     applied = 0
     const modelName = selectedModel.value
+    const think = connection.requestedThink.value
     // 추론과 하위 도구 및 확인 질문에 공유할 새 중단 컨트롤러 생성
     const request = new AbortController()
 
@@ -359,6 +360,7 @@ export const useAssistantTurn = (
         question,
         // 사용자가 선택한 추론 모델 전달 또는 서비스 기본 모델 사용
         model: modelName || undefined,
+        think,
         // 기존 대화 문맥을 유지하기 위한 구조화된 이력 전달
         history: history.value,
         // 추론 및 내부 작업에 동일한 중단 신호 전달
@@ -423,6 +425,7 @@ export const useAssistantTurn = (
                 // 원본 도면이 필요한 도구에서만 현재 도면 첨부를 조회하거나 복원
                 drawing: () => drawing.requireDrawing(request.signal),
                 model: modelName,
+                think,
                 // 에이전트에서 발생한 내부 맵 변경을 사용자 직접 편집과 구분하는 플래그 제어
                 internal,
                 // 맵 생성 완료와 화면 좌표 이동을 부모 컴포넌트 이벤트로 전달

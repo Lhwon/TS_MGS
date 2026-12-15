@@ -14,8 +14,10 @@ import {
   mdiChevronDown,
   mdiStop,
   mdiArrowUp,
+  mdiBrain,
 } from '@mdi/js'
 import { MAX_GLB_REFERENCE_IMAGES } from '@/features/ai-assistant/model/glbTypes.ts'
+import type { AssistantThink } from '@/shared/desktop/assistant.d.ts'
 import type { useAssistantDrawing } from '../model/useAssistantDrawing.ts'
 
 const props = defineProps<{
@@ -23,17 +25,30 @@ const props = defineProps<{
   sending: boolean
   awaiting: boolean
   error: string
-  selectedModel: string
+  think?: AssistantThink
+  thinkingLevels: AssistantThink[]
+  attach?: HTMLElement
   hasDrawing: boolean
   drawing: ReturnType<typeof useAssistantDrawing>
 }>()
-const emit = defineEmits<{ send: []; cancel: []; settings: [] }>()
+const emit = defineEmits<{
+  send: []
+  cancel: []
+  selectThinking: [value: AssistantThink]
+}>()
 const prompt = defineModel<string>({ required: true })
 const showTools = defineModel<boolean>('showTools', { required: true })
 const { pendingImages, cadAttachment, attaching, chooseDrawing, removePendingImage, attachment } =
   props.drawing
 // 첨부 버튼에서 파일 선택 대화상자를 열기 위한 숨겨진 파일 입력 요소 참조
 const fileInput = ref<HTMLInputElement>()
+
+// 모델에 관계없이 같은 순서로 제공하는 공통 추론 수준
+const thinkingLabels: Record<AssistantThink, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+}
 
 /**
  * 채팅 입력란의 Enter 키를 메시지 전송으로 연결
@@ -75,7 +90,7 @@ const composeKey = (event: KeyboardEvent) => {
       multiple
       class="d-none"
       data-testid="drawing-file"
-      @change="chooseDrawing"
+      @change="fileInput && chooseDrawing(fileInput)"
     />
 
     <!-- 파일 분석 준비가 완료되기 전까지 표시하는 작업 안내 -->
@@ -258,25 +273,43 @@ const composeKey = (event: KeyboardEvent) => {
 
         <v-spacer />
 
-        <v-btn
-          type="button"
-          class="chat-model-button text-none text-caption px-2"
-          variant="text"
-          rounded="pill"
-          size="small"
-          :append-icon="[mdiChevronDown]"
-          :disabled="sending"
-          :title="selectedModel || 'AI 모델 설정'"
-          aria-label="AI 모델 설정"
-          @click="emit('settings')"
+        <v-menu
+          v-if="think"
+          :attach="attach"
+          location="top end"
         >
-          <span
-            class="text-truncate"
-            data-testid="ai-selected-model"
+          <template #activator="{ props: activator }">
+            <v-btn
+              v-bind="activator"
+              type="button"
+              class="flex-shrink-0 text-none text-caption px-2"
+              variant="text"
+              rounded="pill"
+              size="small"
+              :prepend-icon="[mdiBrain]"
+              :append-icon="[mdiChevronDown]"
+              :disabled="sending"
+              :aria-label="'추론 수준 · ' + thinkingLabels[think]"
+              title="추론 수준 설정"
+              data-testid="ai-thinking-menu"
+            >
+              {{ thinkingLabels[think] }}
+            </v-btn>
+          </template>
+          <v-list
+            density="compact"
+            data-testid="ai-thinking-options"
           >
-            {{ selectedModel || '모델 선택' }}
-          </span>
-        </v-btn>
+            <v-list-item
+              v-for="(label, level) in thinkingLabels"
+              :key="level"
+              :title="label"
+              :active="think === level"
+              :disabled="!thinkingLevels.includes(level)"
+              @click="emit('selectThinking', level)"
+            />
+          </v-list>
+        </v-menu>
 
         <v-btn
           v-if="sending"
@@ -352,18 +385,6 @@ const composeKey = (event: KeyboardEvent) => {
 .chat-textarea::placeholder {
   color: currentColor;
   opacity: 0.6;
-}
-
-// 모델명이 긴 경우 전송 버튼을 밀어내지 않도록 너비 제한
-.assistant-panel .chat-model-button.v-btn {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 128px;
-}
-
-.chat-model-button :deep(.v-btn__content) {
-  min-width: 0;
-  overflow: hidden;
 }
 
 // 아이콘 버튼의 정사각형 크기와 원형 모서리 유지

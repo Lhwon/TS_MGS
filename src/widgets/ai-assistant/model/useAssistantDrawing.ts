@@ -139,12 +139,13 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
     }
   }
 
-  /** 파일 선택 목록을 읽고 동일 파일을 다시 고를 수 있도록 입력 초기화 */
-  const chooseDrawing = (event: Event) => {
-    if (!(event.target instanceof HTMLInputElement)) return
-
-    void attachFiles(Array.from(event.target.files ?? []))
-    event.target.value = ''
+  /**
+   * 파일 선택 목록을 읽고 동일 파일을 다시 고를 수 있도록 입력 초기화
+   * @param input 메인 또는 분리 창에 배치된 파일 입력 요소
+   */
+  const chooseDrawing = (input: HTMLInputElement) => {
+    void attachFiles(Array.from(input.files ?? []))
+    input.value = ''
   }
 
   /** 클립보드의 이미지 파일을 첨부 목록에 추가 */

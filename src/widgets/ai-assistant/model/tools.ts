@@ -6,6 +6,7 @@
  */
 import { confirmDelete } from '@/shared/lib/feedback.ts'
 import type { Ref } from 'vue'
+import type { AssistantThink } from '@/shared/desktop/assistant.d.ts'
 import {
   listAppCommands,
   getAppCommandContracts,
@@ -116,6 +117,7 @@ const creationKey = (operations: unknown) => {
 
 interface Options {
   model?: string
+  think?: AssistantThink
   reuseTrace?: boolean
   inspectRoutes?: boolean
   drawingRequest?: string
@@ -347,7 +349,7 @@ export const executeAgentTool = async (
   const isCurrent = editor.captureMapContext()
   /** 선택 모델로만 원본 도면 해석 */
   const inspect: typeof analyzeDrawing = (image, signal, task) =>
-    analyzeDrawing(image, signal, task, options.model)
+    analyzeDrawing(image, signal, task, options.model, undefined, undefined, options.think)
   const name = call.function.name
   const args = call.function.arguments
   /** 동기 변경 구간만 외부 편집과 구분하는 이력 적용 */
@@ -732,6 +734,7 @@ export const executeAgentTool = async (
       options.model,
       measurements,
       options.drawingRequest,
+      options.think,
     )
     request.signal.throwIfAborted()
     if (!isCurrent()) throw Error('도면 분석 중 지도가 변경되었습니다.')

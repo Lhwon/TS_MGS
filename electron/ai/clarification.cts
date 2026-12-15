@@ -13,6 +13,7 @@ import type {
 
 import { tools } from '../assistant-tools.cjs'
 import { requestJson, isOllamaFailure } from './ollama.cjs'
+import { structuredOutputTokens, type OllamaThink } from './capabilities.cjs'
 
 /**
  * 도구 호출 없이 끝난 응답 중 현재 문맥으로 재판단할 후보 확인
@@ -90,7 +91,7 @@ export const reviewReply = async (
   draft: string,
   signal: AbortSignal,
   contextTokens: number,
-  think: boolean | string | undefined,
+  think: OllamaThink | undefined,
 ) => {
   const properties = tools.find((tool) => tool.function.name === 'ask_user')?.function.parameters
     .properties
@@ -114,7 +115,11 @@ export const reviewReply = async (
       stream: false,
       think,
       format,
-      options: { temperature: 0, num_ctx: contextTokens, num_predict: 768 },
+      options: {
+        temperature: 0,
+        num_ctx: contextTokens,
+        num_predict: structuredOutputTokens(768, contextTokens, think),
+      },
       messages: [
         { role: 'system', content: decisionPrompt },
         {

@@ -16,6 +16,7 @@ import type {
   AssistantToolCall,
   AssistantTurn,
 } from '@/features/ai-assistant/model/proposal.ts'
+import type { AssistantThink } from '@/shared/desktop/assistant.d.ts'
 
 /** 완결된 이전 대화와 도구 실행 묶음을 기준으로 전송 이력 크기 제한 */
 export const compactAgentHistory = (history: AssistantHistory[]) => {
@@ -85,6 +86,7 @@ export const compactAgentHistory = (history: AssistantHistory[]) => {
 export const runAgent = async (options: {
   question: string
   model?: string
+  think?: AssistantThink
   history: AssistantHistory[]
   signal: AbortSignal
   context: () => unknown
@@ -178,6 +180,7 @@ export const runAgent = async (options: {
             options.progress(streamed)
           }
         },
+        options.think,
       )) as AssistantTurn
       options.signal.throwIfAborted()
       if (

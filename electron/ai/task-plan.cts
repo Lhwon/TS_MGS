@@ -12,6 +12,7 @@ import { pathParameters } from '../assistant-tools.cjs'
 import type { Route } from './glb/types.cjs'
 import { routeSchema, verify } from './glb/schema.cjs'
 import { requestJson, isOllamaFailure } from './ollama.cjs'
+import { structuredOutputTokens, type OllamaThink } from './capabilities.cjs'
 
 // 전체 지도와 이미지 바이너리 대신 대상 결정에 필요한 요약만 전송
 const targets = ['map', 'scene', 'workspace', 'answer', 'create_asset', 'revise_asset'] as const
@@ -100,7 +101,7 @@ export const planTask = async (
   context: string,
   model: string,
   signal: AbortSignal,
-  think: boolean | string | undefined,
+  think: OllamaThink | undefined,
   contextTokens: number,
   supportsTools = false,
 ) => {
@@ -231,7 +232,11 @@ export const planTask = async (
             ? { ...schema, required: [...format.required, 'firstTool'] }
             : format,
       stream: false,
-      options: { temperature: 0, num_ctx: contextTokens, num_predict: 512 },
+      options: {
+        temperature: 0,
+        num_ctx: contextTokens,
+        num_predict: structuredOutputTokens(512, contextTokens, think),
+      },
       messages: [
         {
           role: 'system',
@@ -348,7 +353,7 @@ export const planTask = async (
 const planPath = async (
   model: string,
   signal: AbortSignal,
-  think: boolean | string | undefined,
+  think: OllamaThink | undefined,
   contextTokens: number,
   prompt: string,
   unit: string,
@@ -367,7 +372,11 @@ const planPath = async (
       think,
       stream: false,
       format,
-      options: { temperature: 0, num_ctx: contextTokens, num_predict: 2048 },
+      options: {
+        temperature: 0,
+        num_ctx: contextTokens,
+        num_predict: structuredOutputTokens(2048, contextTokens, think),
+      },
       messages: [
         {
           role: 'system',
@@ -411,7 +420,7 @@ export const discoveryRequest = async (
   pending: boolean,
   model: string,
   signal: AbortSignal,
-  think: boolean | string | undefined,
+  think: OllamaThink | undefined,
   contextTokens: number,
 ) => {
   let event
@@ -456,7 +465,11 @@ export const discoveryRequest = async (
         model,
         think,
         stream: false,
-        options: { temperature: 0, num_ctx: contextTokens, num_predict: 128 },
+        options: {
+          temperature: 0,
+          num_ctx: contextTokens,
+          num_predict: structuredOutputTokens(128, contextTokens, think),
+        },
         format: {
           type: 'object',
           properties: { lookup: { type: 'string', minLength: 1, maxLength: 100 } },

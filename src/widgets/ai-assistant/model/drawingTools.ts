@@ -6,6 +6,7 @@
  */
 import type { Ref } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+import type { AssistantThink } from '@/shared/desktop/assistant.d.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import {
   assistantContext,
@@ -48,6 +49,7 @@ export const executeDrawingTool = async (
   drawing: DrawingAttachment | undefined,
   options: {
     model?: string
+    think?: AssistantThink
     reuseTrace?: boolean
     internal: (value: boolean) => void
     generated: () => void
@@ -63,7 +65,7 @@ export const executeDrawingTool = async (
   const isCurrent = editor.captureMapContext()
   /** 선택 모델로만 원본 도면 해석 */
   const inspect: typeof analyzeDrawing = (image, signal, task) =>
-    analyzeDrawing(image, signal, task, options.model)
+    analyzeDrawing(image, signal, task, options.model, undefined, undefined, options.think)
   if (name === 'plan_drawing_route') {
     if (!drawing) throw new Error('맵을 설계할 도면을 첨부하세요.')
     const {

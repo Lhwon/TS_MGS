@@ -99,6 +99,7 @@ const mocked = async (name, verify, config = {}) =>
         return Response.json({
           capabilities: config.capabilities ?? ['completion', 'tools', 'thinking'],
           model_info: { 'general.architecture': 'gptoss' },
+          ...config.metadata,
         })
       const request = JSON.parse(options.body)
       requests.push(request)
@@ -120,6 +121,73 @@ const mocked = async (name, verify, config = {}) =>
 
 /** 긴 대화와 오류 복구 및 취소 경계의 외부 서버 없는 회귀 검사 */
 const regression = async () => {
+  await mocked(
+    '공통 추론 수준을 현재 모델의 지원값으로 변환하고 Medium을 기본 적용',
+    async (requests) => {
+      await service.aiPropose(payload({ model: 'reasoning-model' }))
+      await service.aiPropose(payload({ model: 'reasoning-model', think: 'low' }))
+      await service.aiPropose(payload({ model: 'reasoning-model', think: 'high' }))
+      for (const think of [null, false, 'xhigh']) {
+        await assert.rejects(
+          service.aiPropose(payload({ model: 'reasoning-model', think })),
+          /추론 수준을 다시 선택/,
+        )
+      }
+      await service.aiAnalyzeDrawing({
+        id: crypto.randomUUID(),
+        model: 'reasoning-model',
+        task: 'overview',
+        image: 'data:image/png;base64,iVBORw0KGgo=',
+        think: 'high',
+      })
+      assert.deepEqual(
+        requests.map(({ think }) => think),
+        ['medium', 'low', 'xhigh', 'xhigh'],
+      )
+      assert.ok(requests.at(-1).options.num_predict > 2048)
+    },
+    {
+      capabilities: ['completion', 'tools', 'vision', 'thinking'],
+      metadata: {
+        model_info: { 'general.architecture': 'qwen35' },
+        thinking: { values: [false, 'low', 'medium', 'xhigh'], default: 'medium' },
+      },
+      chat: (request) =>
+        Response.json(
+          request.messages.some(({ images }) => images?.length)
+            ? {
+                done: true,
+                message: {
+                  content: JSON.stringify({
+                    routeColor: 'unknown',
+                    summary: '도면 확인',
+                    uncertainty: '',
+                    objects: [],
+                    routes: [],
+                  }),
+                },
+              }
+            : answer,
+        ),
+    },
+  )
+
+  await mocked(
+    'High 지원 모델에 정확한 High 값을 전달하고 미지원 수준은 거부',
+    async (requests) => {
+      await service.aiPropose(payload({ model: 'reasoning-model', think: 'high' }))
+      await assert.rejects(
+        service.aiPropose(payload({ model: 'reasoning-model', think: 'low' })),
+        /추론 수준을 다시 선택/,
+      )
+      assert.deepEqual(
+        requests.map(({ think }) => think),
+        ['high'],
+      )
+    },
+    { metadata: { thinking: { values: ['medium', 'high', 'xhigh'], default: 'high' } } },
+  )
+
   await mocked(
     '도면 해석 요청의 사용자 지시와 실측 정보 유지 및 과도한 입력 거부',
     async (requests) => {
@@ -1381,6 +1449,29 @@ const regression = async () => {
     },
     { chat: () => Response.json({ ...answer, done_reason: 'length' }) },
   )
+  if (!baseline)
+    await mocked(
+      '선택한 추론 수준과 실제 입력 크기에 맞춰 남은 출력 예산 산정',
+      async (requests) => {
+        await service.aiPropose(payload({ think: 'low' }))
+        await service.aiPropose(payload({ think: 'high' }))
+        await service.aiPropose(
+          payload({
+            think: 'high',
+            history: [user('이전 작업 '), { role: 'assistant', content: '지도 검토 '.repeat(600) }],
+          }),
+        )
+        const [low, high, withHistory] = requests.map(({ options }) => options)
+        assert.ok(high.num_predict > low.num_predict)
+        assert.ok(withHistory.num_predict < high.num_predict)
+        assert.ok(withHistory.num_predict > 0)
+        assert.equal(high.num_ctx, low.num_ctx)
+        assert.equal(withHistory.num_ctx, high.num_ctx)
+      },
+      {
+        metadata: { thinking: { values: ['low', 'medium', 'high'] } },
+      },
+    )
   await mocked(
     '잘린 도구 호출의 실행 방지와 응답 복구',
     async (requests) => {
@@ -1390,6 +1481,10 @@ const regression = async () => {
       assert.equal(result.tool_calls.length, 0)
       assert.equal(requests[0].options.num_predict, 4096)
       assert(requests[1].messages.at(-1).role === 'user')
+      if (!baseline) {
+        assert.ok(requests[1].options.num_predict > requests[0].options.num_predict)
+        assert.equal(requests[1].options.num_ctx, requests[0].options.num_ctx)
+      }
     },
     {
       chat: (_request, count) =>

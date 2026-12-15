@@ -14,7 +14,7 @@ import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
 import { reviewReply, needsReview, alreadyAnswered } from './ai/clarification.cjs'
 import { checkMeasurements } from './ai/measurements.cjs'
 import { mapOnly, planTask, discoveryRequest } from './ai/task-plan.cjs'
-import { describeModel } from './ai/capabilities.cjs'
+import { describeModel, resolveAssistantThink } from './ai/capabilities.cjs'
 import { tools, appToolsForRequest, followsDrawing, reviewingDrawing } from './assistant-tools.cjs'
 import { runRequest } from './ai/requests.cjs'
 import { requestJson, defaultModel, isOllamaFailure } from './ai/ollama.cjs'
@@ -149,10 +149,8 @@ export const aiPropose = async (
     if (capabilities.text === false)
       throw new Error('선택한 모델은 대화를 지원하지 않습니다. 대화용 모델을 선택해 주세요.')
     const supportsTools = capabilities.tools === true
-    const supportsThinking = capabilities.thinking === true
     const available = appToolsForRequest(payload.context, messages)
-    const isGptOss = capabilities.architecture === 'gptoss'
-    const think = supportsThinking ? (isGptOss ? 'low' : false) : undefined
+    const think = resolveAssistantThink(capabilities, payload.think)
     const modelContext = Math.min(capabilities.context || CONTEXT_TOKENS, CONTEXT_TOKENS)
     // 구조화 출력만 지원하는 모델도 기존 독립 모델 제작 경로 사용 가능
     const plan = await planTask(
@@ -310,11 +308,17 @@ export const aiPropose = async (
     }
 
     let reviewContext: { role: string; content: string }[] = []
-    /** 문맥 또는 도구 구문 오류 복구에서도 실행 없이 동일 추론 요청만 재구성하는 전송 */
+    /**
+     * 현재 문맥의 남은 공간 내에서 채팅과 도구 호출의 출력 예산을 산정하여 전송
+     * @param recovery 이전 실행 기록 축약 여부
+     * @param contextLimit 모델 또는 서버가 제한한 요청 문맥 크기
+     * @param retry 앞선 응답을 재검토하는 이유
+     * @returns Ollama 응답
+     */
     const chat = (
       recovery: boolean,
       contextLimit?: number,
-      retry?: 'printedTool' | 'decision' | 'observation',
+      retry?: 'printedTool' | 'decision' | 'observation' | 'length',
     ) => {
       if (!contextLimit && capabilities.context && capabilities.context < CONTEXT_TOKENS)
         contextLimit = capabilities.context
@@ -322,12 +326,12 @@ export const aiPropose = async (
       // 작은 문맥에서는 확장된 도구 계약의 비용만큼 출력 예산을 조정해 관찰 이력 보존
       const compactTools = contextLimit ? compactToolDescriptions(activeTools) : undefined
       const toolCost = compactTools ? estimateTokens(compactTools) : 0
-      const outputTokens = contextLimit
+      const baseOutputTokens = contextLimit
         ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor((contextTokens - toolCost) / 4))
         : OUTPUT_TOKENS
-      if (outputTokens <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
+      if (baseOutputTokens <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
       const inputTokens = contextLimit
-        ? contextTokens - outputTokens - CONTEXT_TEMPLATE_RESERVE
+        ? contextTokens - baseOutputTokens - CONTEXT_TEMPLATE_RESERVE
         : INPUT_TOKENS
       // 긴 단일 질문이 도구 설명에 밀리지 않도록 매개변수 계약을 보존한 축약
       const compact = contextLimit || estimateTokens(payload.prompt) > inputTokens / 3
@@ -343,15 +347,32 @@ export const aiPropose = async (
         activeTools: requestTools,
         inputTokens,
       })
+
+      // 실제 전송하는 대화와 도구 계약 및 템플릿 여유를 제외한 생성 공간 산정
+      const inputCost = estimateTokens({
+        messages: prepared,
+        ...(canAct ? { tools: requestTools } : {}),
+      })
+      const availableOutput = contextTokens - inputCost - CONTEXT_TEMPLATE_RESERVE
+      if (availableOutput <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
+
+      // 높은 추론 수준이나 출력 중단 복구에서만 남은 문맥을 생성에 사용
+      const useAvailableOutput = retry === 'length' || (think && think !== 'low')
+      const outputTokens = useAvailableOutput
+        ? availableOutput
+        : Math.min(availableOutput, baseOutputTokens)
+
       // 앱 상태와 대화 기록을 재사용하되 도구 요청용 시스템 지침은 제외
       if (!retry && !recovery) reviewContext = prepared.slice(1)
+      // 잘린 응답과 재생성한 본문을 화면에서 연결하지 않도록 복구 응답은 완료 후 반환
+      const stream = retry !== 'decision' && retry !== 'length' && !editing && !!onText
       return requestJson('/api/chat', {
         method: 'POST',
         signal: requestSignal,
-        onText: retry === 'decision' || editing ? undefined : onText,
+        onText: stream ? onText : undefined,
         body: JSON.stringify({
           model,
-          stream: retry !== 'decision' && !editing && !!onText,
+          stream,
           think,
           ...(canAct ? { tools: requestTools } : {}),
           options: { temperature: 0, num_ctx: contextTokens, num_predict: outputTokens },
@@ -499,7 +520,7 @@ export const aiPropose = async (
     /** 잘린 응답의 도구를 실행하지 않고 축약한 실행 기록으로 추론 한 번 복구 */
     if (result.done_reason === 'length' && !recovered) {
       requestSignal.throwIfAborted()
-      result = await chat(true)
+      result = await chat(true, undefined, 'length')
     }
     if (result.done_reason === 'length')
       throw new Error(

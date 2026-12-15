@@ -49,7 +49,10 @@ const {
   checking,
   models,
   selectedModel,
+  thinkingLevels,
+  requestedThink,
   selectModel,
+  selectThinking,
   settingsOpen,
   modelError,
   connected,
@@ -450,9 +453,10 @@ watch(
       :busy="busy"
       :sending="sending"
       :awaiting="!!awaiting"
-      :selected-model="selectedModel"
+      :think="requestedThink"
+      :thinking-levels="thinkingLevels"
       :has-drawing="!!editor.document.drawing"
-      @settings="openSettings"
+      @select-thinking="selectThinking"
       @send="handleSendMessage"
       @cancel="cancel()"
     />

@@ -390,7 +390,7 @@ export const useMapContextMenu = (
     unitsPerPixel: number,
   ) => {
     closeMenu()
-    if (!host.value) return
+    if (!host.value || editor.nodeEditorOpen) return
     const position = {
       left: Math.max(0, Math.min(screenX + 10, host.value.clientWidth - 270)),
       top: Math.max(0, Math.min(screenY + 10, host.value.clientHeight - 200)),

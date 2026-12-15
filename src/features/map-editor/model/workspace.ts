@@ -83,6 +83,12 @@ export const useMapWorkspace = (
 
   const shapeTool = ref<number | null>(null)
   const nodeEditorOpen = ref(false)
+  // 지도 입력에서 노드 편집 폼으로 전달할 일회성 좌표 선택
+  const nodeCoordinatePick = ref<{
+    nodeId: number
+    axes: ('x' | 'y')[]
+    point?: { x: number; y: number }
+  }>()
   const objectEditor = ref<'ports' | 'edges' | 'shapes' | 'portGroups' | null>(null)
   const objectEditorTarget = ref<{ id?: string; nodeId?: number; add?: boolean }>()
 
@@ -201,6 +207,7 @@ export const useMapWorkspace = (
     objectEditor.value = null
     objectEditorTarget.value = undefined
     nodeEditorOpen.value = false
+    nodeCoordinatePick.value = undefined
     portMode.value = false
     vehiclePreviewMode.value = false
     vehicleInspection.value = []
@@ -241,6 +248,7 @@ export const useMapWorkspace = (
       pathPlanPreview,
       shapeTool,
       nodeEditorOpen,
+      nodeCoordinatePick,
       objectEditor,
       objectEditorTarget,
       colorMode,

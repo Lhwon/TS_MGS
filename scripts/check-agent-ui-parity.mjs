@@ -581,13 +581,14 @@ try {
     editor.selectedId = 1
     editor.nodeEditorOpen = true
   })
-  await page.getByTestId('node-x').fill('1000')
-  await page.getByTestId('node-y').fill('-500')
-  await page.getByTestId('apply').click()
+  const nodeDialog = page.getByRole('dialog', { name: '노드 편집' })
+  await nodeDialog.getByTestId('node-x').locator('input').fill('1000')
+  await nodeDialog.getByTestId('node-y').locator('input').fill('-500')
+  await nodeDialog.getByTestId('apply').click()
+  await nodeDialog.waitFor({ state: 'hidden' })
   const uiMoved = await readMap()
   assert.deepEqual([uiMoved.ports[0].x, uiMoved.ports[0].y], [1100, -300])
   const uiNative = await page.evaluate(() => window.agentParity.roundTripMap())
-  await page.keyboard.press('Escape')
   await call('history', { direction: 'undo' })
   await page.evaluate(() => {
     window.agentParity.editor.selectedId = 1

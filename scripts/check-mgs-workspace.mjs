@@ -297,7 +297,76 @@ try {
   assert.ok((await filter.boundingBox()).width > 150)
   await filter.fill('N2')
   await explorer.locator('button[title="2 · N2"]').click()
-  assert.equal(await page.getByTestId('node-x').inputValue(), '1200')
+  assert.equal(await page.getByTestId('node-x').locator('input').inputValue(), '1200')
+  await page.getByRole('button', { name: '노드 편집', exact: true }).click({ timeout: 3000 })
+  const nodeDialog = page.getByRole('dialog', { name: '노드 편집' })
+  const nodeState = await snapshot()
+  await nodeDialog.getByLabel('Real ID', { exact: true }).fill('10')
+  await nodeDialog.getByRole('button', { name: 'Edit', exact: true }).click()
+  assert.match(await nodeDialog.getByRole('alert').textContent(), /이미 사용 중/)
+  assert.equal(await snapshot(), nodeState)
+  await nodeDialog.getByLabel('Real ID', { exact: true }).fill('21')
+  await nodeDialog.getByLabel('Safety Dist.', { exact: true }).fill('800')
+  await nodeDialog.getByRole('button', { name: 'Barcode', exact: true }).click()
+  await nodeDialog.getByRole('button', { name: 'Edit', exact: true }).click()
+  await nodeDialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const node = window.__mgsEditor.selectedNode
+      return [node.id, node.realId, node.safetyDistance, node.addressType]
+    }),
+    [2, 21, 800, 1],
+  )
+  await page.evaluate(() => window.__mgsEditor.undo())
+  assert.equal(await page.evaluate(() => window.__mgsEditor.selectedNode.realId), 20)
+
+  await page.getByRole('button', { name: '노드 편집', exact: true }).click()
+  await nodeDialog.getByRole('button', { name: 'X Map Click', exact: true }).click()
+  const visibleMap = await mapBounds()
+  await page.mouse.click(visibleMap.x + 30, visibleMap.y + 150)
+  assert.notEqual(await nodeDialog.getByLabel('X', { exact: true }).inputValue(), '1200')
+  assert.equal(await nodeDialog.getByLabel('Y', { exact: true }).inputValue(), '-400')
+  await nodeDialog.getByRole('button', { name: '취소', exact: true }).click()
+  await nodeDialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => window.__mgsEditor.selectedNode.x), 1200)
+
+  // 분기에서 선택한 진출 경로에만 주행 속성을 반영하는 편집 검증
+  await page.evaluate(() => {
+    const editor = window.__mgsEditor
+    editor.commit((map) => {
+      map.edges.push({ id: 'edge-reverse', from: 2, to: 1, direction: 0, drivingType: 1 })
+    })
+  })
+  await page.getByRole('button', { name: '노드 편집', exact: true }).click()
+  await nodeDialog.getByLabel('Connected Node', { exact: true }).press('Enter')
+  await page.getByRole('option', { name: 'N1', exact: true }).click()
+  await nodeDialog.getByLabel('Direction Num.', { exact: true }).press('Enter')
+  await page.getByRole('option', { name: 'BOTH-WAY', exact: true }).click()
+  await nodeDialog.getByLabel('Driving Type', { exact: true }).press('Enter')
+  await page.getByRole('option', { name: 'Right Diagonal', exact: true }).click()
+  await nodeDialog.getByRole('button', { name: 'Edit', exact: true }).click()
+  await nodeDialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.__mgsEditor.document.edges.map(({ id, direction, drivingType }) => [
+        id,
+        direction,
+        drivingType,
+      ]),
+    ),
+    [
+      ['edge-a', 0, undefined],
+      ['edge-b', 0, undefined],
+      ['edge-reverse', 1, 5],
+    ],
+  )
+  await page.evaluate(() => {
+    window.__mgsEditor.undo()
+    window.__mgsEditor.undo()
+  })
+  console.log(
+    'Node editor: direct access, Real ID validation, map coordinates and branch settings OK',
+  )
   await nodeGroup.click()
   await page.getByTestId('activity-Search').click()
   await explorer.getByLabel('노드 식별자 종류').selectOption('port')

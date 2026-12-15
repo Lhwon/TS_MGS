@@ -25,6 +25,34 @@ import type { useMapTransaction } from '@/features/map-editor/model/transaction.
 import type { useMapWorkspace } from '@/features/map-editor/model/workspace.ts'
 import type { useMapSelection } from '@/features/map-editor/model/editorSelection.ts'
 
+type NodeProperties = Partial<
+  Pick<
+    MapNode,
+    | 'x'
+    | 'y'
+    | 'name'
+    | 'realId'
+    | 'direction'
+    | 'virtual'
+    | 'curveStart'
+    | 'bayChange'
+    | 'spinturnable'
+    | 'noSendGoal'
+    | 'noSendGoalLoaded'
+    | 'dontRemoveCmd'
+    | 'safetyDistance'
+    | 'safetyViewDistance'
+    | 'property'
+    | 'addressType'
+  >
+>
+
+interface NodeConnectionEdit {
+  id: string
+  direction?: number
+  drivingType?: number
+}
+
 /**
  * 노드와 경로를 함께 변경하는 연결 편집 명령 구성
  * @param project 문서와 실행 제한
@@ -57,15 +85,49 @@ export const useTopologyCommands = (
    * 선택 노드의 속성을 변경하고 연결 포트의 상대 위치를 유지하는 노드 편집
    *
    * @param id 조회하거나 편집할 대상의 고유 식별자
-   * @param patch 식별자를 유지하면서 교체할 대상 속성
+   * @param patch 기존 노드 식별자를 유지하면서 교체할 속성
+   * @param connection 주행 설정을 바꿀 진출 경로와 변경값
+   * @returns 실행 이력에 실제 변경을 기록했는지 여부
    */
-  const updateNode = (id: number, patch: Partial<Pick<MapNode, 'x' | 'y' | 'name'>>) => {
+  const updateNode = (id: number, patch: NodeProperties, connection?: NodeConnectionEdit) =>
     applyDocumentChange((map) => {
       const node = map.nodes.find((item) => item.id === id)
       if (!node) throw new Error('편집할 노드가 없습니다.')
-      patchMapNode(map, node, patch)
+      const realId = node.virtual && patch.virtual === false ? -1 : patch.realId
+      if (patch.realId !== undefined && node.realId !== patch.realId) {
+        if (node.changeable === false && node.realId !== -1)
+          throw new Error('이 노드의 Real ID 변경이 잠겨 있습니다.')
+        if (!Number.isSafeInteger(patch.realId) || patch.realId < -1)
+          throw new Error('Real ID는 -1 이상의 정수여야 합니다.')
+      }
+      if (realId !== undefined && realId !== node.realId && realId >= 0) {
+        if (map.nodes.some((item) => item.id !== id && item.realId === realId))
+          throw new Error(`Real ID ${realId}이(가) 이미 사용 중입니다.`)
+        if (node.realId !== undefined && node.realId >= 0)
+          for (const offset of map.areas?.offsets ?? []) {
+            if (offset.realId === node.realId) offset.realId = realId
+          }
+      }
+      if (connection) {
+        const edge = map.edges.find((item) => item.id === connection.id && item.from === id)
+        if (!edge) throw new Error('선택한 연결 경로를 찾을 수 없습니다.')
+        if (connection.direction !== undefined) {
+          if (connection.direction !== 0 && connection.direction !== 1)
+            throw new Error('Direction Num 값을 확인하세요.')
+          edge.direction = connection.direction
+          if (!map.edges.some((item) => item.from === id && item.id !== edge.id))
+            node.direction = connection.direction
+        }
+        if (connection.drivingType !== undefined) {
+          if (!Number.isInteger(connection.drivingType) || Math.abs(connection.drivingType) > 9)
+            throw new Error('Driving Type 값을 확인하세요.')
+          edge.drivingType = connection.drivingType
+        }
+      }
+      const changes = realId === undefined ? patch : { ...patch, realId }
+      if (changes.x !== undefined || changes.y !== undefined) patchMapNode(map, node, changes)
+      else Object.assign(node, changes)
     })
-  }
   /**
    * 여러 노드를 연결 포트와 함께 이동하는 단일 실행 취소 단위의 편집
    * @param ids 이동할 노드 식별자 목록

@@ -43,6 +43,12 @@ export const useMapInteraction = ({
   const handleMapClick = (nodeId: number | null, worldX: number, worldY: number) =>
     attempt(() => {
       closeMenu()
+      if (editor.nodeEditorOpen) {
+        const pick = editor.nodeCoordinatePick
+        if (pick && pick.nodeId === editor.selectedId && !editor.editBlockReason)
+          pick.point = { x: Math.trunc(worldX), y: Math.trunc(worldY) }
+        return
+      }
       if (editor.pathPlanOpen) {
         if (nodeId !== null)
           editor.pathPlanTargets =
@@ -141,7 +147,14 @@ export const useMapInteraction = ({
     adding: boolean,
   ) =>
     attempt(() => {
-      if (editor.pathPlanOpen || editor.vehiclePreviewMode || draft.open || shapeMove.value) return
+      if (
+        editor.nodeEditorOpen ||
+        editor.pathPlanOpen ||
+        editor.vehiclePreviewMode ||
+        draft.open ||
+        shapeMove.value
+      )
+        return
       if (editor.shapeTool !== null) editor.addShape(start, end)
       else if (layers().nodes && !editor.portMode) editor.selectArea(start, end, adding)
     })

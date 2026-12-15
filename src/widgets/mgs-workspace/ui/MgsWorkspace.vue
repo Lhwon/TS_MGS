@@ -115,6 +115,7 @@ const nodeEditor = computed({
   get: () => editor.nodeEditorOpen,
   set: (value: boolean) => {
     editor.nodeEditorOpen = value
+    if (!value) editor.nodeCoordinatePick = undefined
   },
 })
 
@@ -292,12 +293,16 @@ const editSelection = () => {
     return
   }
   if (!hasSelection.value) return
+  if (!editor.selectedPortId && !editor.selectedEdge && editor.selectedNodeIds.length === 1) {
+    editor.selectedId = editor.selectedNodeIds[0] ?? null
+    editor.nodeEditorOpen = true
+    return
+  }
   if (!right.value) {
     togglePanel('right')
     return
   }
   if (editor.selectedPortId || editor.selectedEdge) inspector.value?.details()
-  else if (editor.selectedNodeIds.length === 1) editor.nodeEditorOpen = true
   else selectedEditor.value = 'node'
 }
 
@@ -599,13 +604,19 @@ onBeforeUnmount(() => {
       :kind="dataTool"
       @close="dataTool = undefined"
     />
+    <!-- 진입 애니메이션 중 선택 목록이 변하는 입력 폭을 반복 측정하는 현상 방지 -->
     <AppDialog
       v-model="nodeEditor"
       title="노드 편집"
-      max-width="420"
-      :show-apply="false"
+      :transition="false"
+      max-width="560"
+      :retain-focus="false"
+      apply-form="map-node-edit-form"
+      apply-label="Edit"
+      apply-test-id="apply"
+      :apply-disabled="!editor.selectedNode || !!editor.editBlockReason"
     >
-      <div class="node-editor-content"><slot name="node-editor" /></div>
+      <slot name="node-editor" />
     </AppDialog>
     <AppDialog
       v-model="editor.curveSettingsOpen"
@@ -853,12 +864,6 @@ onBeforeUnmount(() => {
   .map-compass {
     bottom: 76px;
   }
-}
-.node-editor-content {
-  max-height: 70vh;
-}
-.node-editor-content :deep(.inspector-panel) {
-  min-height: 580px;
 }
 .report-content {
   white-space: pre-wrap;

@@ -7,11 +7,12 @@
 import { parseSceneResource, type SceneResource } from './sceneResources'
 
 export const floorMaterials = {
-  concrete: { label: '콘크리트', color: '#9b9a94', repeatMm: 1000 },
-  epoxy: { label: '에폭시', color: '#67867d', repeatMm: 1000 },
-  'showroom-epoxy': { label: '쇼룸 에폭시', color: '#c9c9c9', repeatMm: 4800 },
-  tile: { label: '타일', color: '#c7c3b8', repeatMm: 600 },
-  wood: { label: '목재', color: '#a77751', repeatMm: 1200 },
+  concrete: { label: '콘크리트', color: '#9b9a94', repeatMm: 1000, showSeams: false },
+  epoxy: { label: '에폭시', color: '#67867d', repeatMm: 1000, showSeams: false },
+  'showroom-epoxy': { label: '쇼룸 에폭시', color: '#c9c9c9', repeatMm: 4800, showSeams: false },
+  tile: { label: '타일', color: '#c7c3b8', repeatMm: 600, showSeams: true },
+  wood: { label: '목재', color: '#a77751', repeatMm: 1200, showSeams: true },
+  steel: { label: '철제', color: '#a5acb3', repeatMm: 1200, showSeams: true },
 } as const
 
 export type FloorMaterial = keyof typeof floorMaterials
@@ -29,9 +30,14 @@ export interface FloorFinish {
 
 /** 관제 화면에서 사용하던 재질별 기본 광택과 객체 반사 설정 반환 */
 export const resolveFloorFinish = (area: Pick<FloorArea, 'material' | 'finish'>): FloorFinish => ({
-  roughness: { concrete: 0.87, epoxy: 0.34, 'showroom-epoxy': 0.34, tile: 0.49, wood: 0.62 }[
-    area.material
-  ],
+  roughness: {
+    concrete: 0.87,
+    epoxy: 0.34,
+    'showroom-epoxy': 0.34,
+    tile: 0.49,
+    wood: 0.62,
+    steel: 0.45,
+  }[area.material],
   specularIntensity: area.material === 'showroom-epoxy' ? 0.8 : 1,
   clearcoat: area.material === 'showroom-epoxy' ? 0.8 : 0,
   clearcoatRoughness: area.material === 'showroom-epoxy' ? 0.22 : 0,
@@ -74,12 +80,21 @@ export interface FloorArea {
   color: string
   repeatMm: number
   rotation: number
+  showSeams?: boolean
   texture?: SceneResource
   /** 사용자 등록 이미지의 원본 표시 이름 정의 */
   textureName?: string
   /** 재질 기본값보다 우선하는 사용자 광택과 반사 설정 정의 */
   finish?: Partial<FloorFinish>
 }
+
+/** 기존 타일·목재·철판의 이음새를 기본으로 유지하고 영역별 설정 우선 적용 */
+export const resolveFloorSeams = ({
+  material,
+  showSeams,
+  texture,
+}: Pick<FloorArea, 'material' | 'showSeams' | 'texture'>) =>
+  showSeams ?? (!texture && floorMaterials[material].showSeams)
 
 export const MAX_FLOOR_AREAS = 128
 export const MAX_FLOOR_POINTS = 128
@@ -125,6 +140,7 @@ export const parseFloorAreas = (
       area.repeatMm > 100000 ||
       !Number.isFinite(area.rotation) ||
       Math.abs(area.rotation) > 360 ||
+      (area.showSeams !== undefined && typeof area.showSeams !== 'boolean') ||
       !Array.isArray(area.points) ||
       area.points.length < 3 ||
       area.points.length > MAX_FLOOR_POINTS
@@ -170,6 +186,7 @@ export const parseFloorAreas = (
       color: area.color,
       repeatMm: area.repeatMm,
       rotation: area.rotation,
+      ...(area.showSeams === undefined ? {} : { showSeams: area.showSeams }),
       ...(area.texture ? { texture: parseSceneResource(area.texture, true) } : {}),
       ...(area.texture && area.textureName ? { textureName: area.textureName } : {}),
       ...(area.finish === undefined ? {} : { finish: parseFloorFinish(area.finish) }),

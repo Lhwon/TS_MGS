@@ -23,6 +23,7 @@ export const applyFloorBoundary = (
   material: FloorMaterial,
   points: FloorPoint[],
   replaceId?: string,
+  showSeams?: boolean,
 ) => {
   const floors = studio.document.floors ?? []
   const floor = floors.find((area) => area.id === replaceId)
@@ -37,6 +38,7 @@ export const applyFloorBoundary = (
         color: preset.color,
         repeatMm: preset.repeatMm,
         rotation: 0,
+        ...(showSeams === undefined ? {} : { showSeams }),
       }
   studio.commit((document) => {
     document.floors = floor

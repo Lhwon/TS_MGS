@@ -8,6 +8,7 @@ import * as THREE from 'three'
 import {
   MAX_FLOOR_AREAS,
   resolveFloorFinish,
+  resolveFloorSeams,
   type FloorArea,
   type FloorMaterial,
 } from './floorAreas'
@@ -20,7 +21,7 @@ import type { FloorMarking } from './floorMarkings'
 export { createFloorMarkingMesh } from './floorMarkingMesh'
 
 /** 면적과 관계없이 일정한 간격으로 반복할 기본 재질 텍스처 생성 */
-const createProceduralTexture = (material: FloorMaterial) => {
+const createProceduralTexture = (material: FloorMaterial, woodSeams: boolean) => {
   const canvas = document.createElement('canvas')
   const size = 256
   canvas.width = canvas.height = size
@@ -34,24 +35,28 @@ const createProceduralTexture = (material: FloorMaterial) => {
     return seed / 0x100000000
   }
 
-  if (material === 'tile') {
-    context.strokeStyle = '#a4a4a4'
-    context.lineWidth = 3
-    context.strokeRect(0, 0, size, size)
-  } else if (material === 'wood') {
-    for (let y = 0; y < size; y += 64) {
-      const shade = 212 + Math.floor(random() * 39)
-      context.fillStyle = 'rgb(' + shade + ' ' + shade + ' ' + shade + ')'
-      context.fillRect(0, y, size, 64)
-      context.fillStyle = '#a9a9a9'
+  if (material === 'steel') {
+    // 이음새 표시와 분리한 철판의 미세한 연마 결 표현
+    for (let y = 0; y < size; y++) {
+      context.fillStyle = 'rgba(38,46,54,' + random() * 0.08 + ')'
       context.fillRect(0, y, size, 1)
-      context.fillRect(y % 128 ? 0 : 128, y, 1, 64)
+    }
+  } else if (material === 'wood') {
+    if (woodSeams) {
+      for (let y = 0; y < size; y += 64) {
+        const shade = 212 + Math.floor(random() * 39)
+        context.fillStyle = 'rgb(' + shade + ' ' + shade + ' ' + shade + ')'
+        context.fillRect(0, y, size, 64)
+        context.fillStyle = '#a9a9a9'
+        context.fillRect(0, y, size, 1)
+        context.fillRect(y % 128 ? 0 : 128, y, 1, 64)
+      }
     }
     for (let i = 0; i < 280; i++) {
       context.fillStyle = 'rgba(50,50,50,' + random() * 0.14 + ')'
       context.fillRect(random() * size, random() * size, 12 + random() * 70, 1)
     }
-  } else {
+  } else if (material !== 'tile') {
     const concrete = material === 'concrete'
     for (let i = 0; i < (concrete ? 1800 : 750); i++) {
       context.fillStyle = 'rgba(70,70,70,' + random() * (concrete ? 0.38 : 0.13) + ')'
@@ -60,6 +65,34 @@ const createProceduralTexture = (material: FloorMaterial) => {
   }
 
   return new THREE.CanvasTexture(canvas)
+}
+
+/** 재질 이미지의 가로세로 비율과 별개로 바닥에 정방형 이음새 합성 */
+const applyFloorSeams = (material: THREE.MeshStandardMaterial, aspect: number) => {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.floorSeamAspect = { value: aspect }
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_pars_fragment>',
+        '#include <map_pars_fragment>\nuniform float floorSeamAspect;',
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        #include <dithering_fragment>
+        #ifdef USE_MAP
+          vec2 floorSeamUv = vMapUv * vec2(1.0, floorSeamAspect);
+          vec2 floorSeamDistance = abs(fract(floorSeamUv - 0.5) - 0.5);
+          // 원거리의 가는 이음새에서 발생하는 계단 현상 감소
+          vec2 floorSeamPixel = max(fwidth(floorSeamUv), vec2(0.00001));
+          vec2 floorSeamStart = max(floorSeamDistance - 0.5 * floorSeamPixel, vec2(-0.003));
+          vec2 floorSeamEnd = min(floorSeamDistance + 0.5 * floorSeamPixel, vec2(0.003));
+          vec2 floorSeamCoverage = clamp((floorSeamEnd - floorSeamStart) / floorSeamPixel, 0.0, 1.0);
+          gl_FragColor.rgb *= 1.0 - 0.3 * max(floorSeamCoverage.x, floorSeamCoverage.y);
+        #endif
+      `,
+      )
+  }
 }
 
 /** 관제와 동일한 쇼룸 바닥의 중성 색조 및 밝기 보정 적용 */
@@ -79,6 +112,7 @@ const floorFinish = {
   'showroom-epoxy': { roughness: 0.34, reliefMm: 0 },
   tile: { roughness: 0.49, reliefMm: 0.45 },
   wood: { roughness: 0.62, reliefMm: 0.25 },
+  steel: { roughness: 0.45, reliefMm: 0 },
 } as const
 
 /**
@@ -98,7 +132,7 @@ export const createFloorSurfaces = (
   markingsGroup.name = 'facility-floor-markings'
   let currentMarkings: FloorMarking[] | undefined
   let paintMeshes: ReturnType<typeof createFloorMarkingMesh>[] = []
-  const textures = new Map<FloorMaterial, THREE.Texture>()
+  const textures = new Map<FloorMaterial | 'wood-boards', THREE.Texture>()
   const externalTextures = new Map<
     string,
     { pending: Promise<THREE.Texture>; texture?: THREE.Texture }
@@ -231,6 +265,7 @@ export const createFloorSurfaces = (
     for (const [index, area] of (areas ?? []).entries()) {
       const origin = area.points[0]
       const showroomEpoxy = area.material === 'showroom-epoxy'
+      const steel = area.material === 'steel'
       const shape = new THREE.Shape(
         area.points.map((point) => new THREE.Vector2(point.x - origin.x, point.y - origin.y)),
       )
@@ -261,14 +296,17 @@ export const createFloorSurfaces = (
           (-x * sin + y * cos) / (area.repeatMm * aspect),
         )
       }
-      let texture = external || textures.get(area.material)
+      const showSeams = resolveFloorSeams(area)
+      const woodSeams = showSeams && area.material === 'wood' && !area.texture
+      const textureKey = woodSeams ? 'wood-boards' : area.material
+      let texture = external || textures.get(textureKey)
       if (!texture) {
         texture = showroomEpoxy
           ? new THREE.TextureLoader().load(showroomEpoxyUrl, (loaded) => {
               if (textures.get(area.material) === loaded) onTextureReady()
             })
-          : createProceduralTexture(area.material)
-        textures.set(area.material, texture)
+          : createProceduralTexture(area.material, woodSeams)
+        textures.set(textureKey, texture)
       }
       texture.colorSpace = THREE.SRGBColorSpace
       // 맞닿는 쪽의 색 차이를 줄이기 위한 사진 기반 텍스처의 반전 반복
@@ -282,6 +320,7 @@ export const createFloorSurfaces = (
         color: area.color,
         map: texture,
         roughness: finish.roughness,
+        metalness: steel ? 0.55 : 0,
         bumpMap: reliefMm ? texture : null,
         bumpScale: reliefMm * unit,
         // 낮은 시점에서도 기본 바닥 뒤로 사라지지 않도록 바닥끼리는 렌더 순서로 합성
@@ -289,7 +328,7 @@ export const createFloorSurfaces = (
         depthWrite: false,
       }
       const material =
-        showroomEpoxy || area.finish
+        showroomEpoxy || steel || area.finish
           ? new THREE.MeshPhysicalMaterial({
               ...parameters,
               /** 바닥 색조와 환경 반사의 지도 좌표계 적용 */
@@ -302,8 +341,10 @@ export const createFloorSurfaces = (
               clearcoatRoughness: finish.clearcoatRoughness,
             })
           : new THREE.MeshStandardMaterial(parameters)
+      if (showSeams && !woodSeams) applyFloorSeams(material, aspect)
       const mesh = new THREE.Mesh(geometry, material)
       mesh.name = area.name
+      mesh.userData.floorId = area.id
       mesh.userData.floorFinish = finish
       mesh.receiveShadow = true
       mesh.position.set(origin.x * unit, origin.y * unit, 0)

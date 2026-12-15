@@ -418,7 +418,7 @@ export const useAssistantTurn = (
               })
             : await executeAgentTool(call, request, {
                 inspectRoutes: target === 'map',
-                drawingRequest: target === 'map' ? question : undefined,
+                drawingRequest: question,
                 reuseTrace: drawing.canReuseTrace(),
                 // 도구 실행 중 최신 맵과 이미지 및 CAD 첨부 문맥 조회
                 context: () => agentContext(attachment.value, cadAttachment.value),
@@ -491,6 +491,8 @@ export const useAssistantTurn = (
             activeTask.state = state
             activeTask.summary =
               state === 'error' && summary ? userMessage(summary) : (summary ?? '')
+            if (name === 'inspect_drawing' && state === 'done')
+              progress('도면 분석 결과를 바탕으로 다음 작업을 판단하고 있습니다.')
           }
         },
         /**

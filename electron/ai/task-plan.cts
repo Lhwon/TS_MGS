@@ -82,7 +82,7 @@ map: 노드, 포트, 경로, 2D 지도 데이터의 편집이나 생성. 현재 
 scene: 프로젝트에서 직접 편집하는 건물, 구조물, 벽, 조명, 설비 배치. 시점과 종점, 위치나 좌표를 지정한 구조물은 scene. registeredSceneActions는 현재 장면에서 지원하는 명령이다. 도면으로 건물을 구성하는 것도 포함한다.
 create_asset: 별도 파일이나 재사용할 독립 모델 제작을 요청했을 때만. 편집기 안에서 설치할 구조물이나 좌표 기반 편집은 제외.
 workspace: 편집기 내부의 실제 데이터 조회, 화면 설정 변경, 기타 앱 명령 실행. 조회한 뒤 기능을 실제 적용하라는 복합 요청도 해당한다. relatedActions는 현재 화면의 관련 후보일 뿐 사용자 실행 의사를 대신하지 않는다.
-source는 이번 지시를 수행하기 위해 읽어야 할 이미지이다. 첨부한 도면과 함께 지도 생성을 지시하는 등 이미지에 근거한 작업은 attached, 직전 결과의 referenceImage를 재사용하는 정정 지시는 previous. 첨부가 있어도 사용자가 좌표나 조건을 모두 주어 자료를 읽을 필요가 없으면 none.
+source는 이번 지시를 수행하기 위해 읽어야 할 이미지이다. 첨부하거나 현재 불러온 그림에서 보이는 형태, 표시, 위치 관계를 묻는 설명은 target answer, source attached이다. 첨부한 도면을 참고하는 편집도 attached이다. 직전 결과의 referenceImage를 재사용하는 정정 지시는 previous이다. 질문이나 작업에 이미지를 읽을 필요가 없으면 none이다.
 작업 매개변수가 부족해도 목적에 맞는 대상을 선택한다. goal에 사용자 조건을 그대로 요약한다. 에셋에 한해 필요한 경우만 name, complexity, form, edit, draftId를 포함한다. 사용자가 요구한 형상은 requiredFeatures, 명시한 연산은 requiredOperations로 구분하고 부정하거나 예시로 든 내용은 제외한다. 기존 메시 모서리 가공은 edit=edgeBevel, 표면 변형은 surfaceForm, 둘 다 필요하면 mixedMesh, 재질만 변경은 appearance, 전체 재설계는 redesign, 기타 형상 변경은 geometry. 원래 재질을 유지하면 preserveMaterials=true. 부품 삭제를 명시한 경우에만 removalQuote에 해당 지시를 그대로 인용한다. 수정 시 drafts에서 정확한 draftId를 선택하며 불명확하면 unknown을 반환한다.`
 
 /**
@@ -130,6 +130,7 @@ export const planTask = async (
     }
   }
   const prompt = history.findLast((item) => item.role === 'user')?.content
+  const hasDrawing = !!(state.attachment?.name || state.drawing?.name || state.layout?.name)
   const recent = history
     .slice(-8)
     .map((item) => ({ role: item.role, tool: item.tool_name, content: item.content.slice(0, 650) }))
@@ -152,6 +153,7 @@ export const planTask = async (
     images: task.images,
     attachment: state.attachment?.name,
     drawing: state.drawing?.name,
+    layout: state.layout?.name,
     map: state.map,
     selected: {
       nodes: selection?.nodeCount,
@@ -168,16 +170,15 @@ export const planTask = async (
   const outline =
     task.wallTrace === true &&
     last?.role === 'user' &&
-    task.images?.length <= 1 &&
-    !!(state.attachment?.name || state.drawing?.name || task.referenceImage)
+    (task.images?.length ?? 0) <= 1 &&
+    (hasDrawing || !!task.referenceImage)
   // 사진과 무관한 실행 요청에서는 모델이 명시한 첫 작업만 정식 도구로 전달
   const initial =
     supportsTools &&
     last?.role === 'user' &&
     task.workspace &&
     !task.images?.length &&
-    !state.attachment &&
-    !state.drawing &&
+    !hasDrawing &&
     !task.referenceImage
   const schema = outline
     ? {
@@ -188,7 +189,7 @@ export const planTask = async (
           source: {
             type: 'string',
             enum: [
-              ...(state.attachment?.name || state.drawing?.name ? ['attached'] : []),
+              ...(hasDrawing ? ['attached'] : []),
               ...(task.referenceImage ? ['previous'] : []),
               'none',
             ],
@@ -223,7 +224,7 @@ export const planTask = async (
       model,
       think,
       format:
-        state.attachment?.name || state.drawing?.name || task.referenceImage
+        hasDrawing || task.referenceImage
           ? {
               ...schema,
               required: [...format.required, 'source', ...(outline ? ['drawingAction'] : [])],
@@ -313,12 +314,9 @@ export const planTask = async (
     }
     const reuseImage = source === 'previous' && !!task.referenceImage
     const inspect =
-      (target === 'scene' || target === 'map') &&
+      (target === 'scene' || target === 'map' || target === 'answer') &&
       last?.role === 'user' &&
-      (reuseImage ||
-        (source === 'attached' &&
-          !!(state.attachment?.name || state.drawing?.name) &&
-          task.images?.length <= 1))
+      (reuseImage || (source === 'attached' && hasDrawing && (task.images?.length ?? 0) <= 1))
     if (target === 'scene' && inspect && outline && drawingAction === 'wall_outline') {
       // 지시에 명시된 치수만 확인 카드에 제안하고 추정치 자동 입력 방지
       const walls = wallMeasurements(prompt ?? '', { widthMm, depthMm, heightMm, thicknessMm })

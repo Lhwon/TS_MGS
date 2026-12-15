@@ -24,7 +24,11 @@ import { type AssistantToolCall } from '@/features/ai-assistant/model/proposal.t
 import { mapGeometryKey, designRack, type FacilityAsset, resolveFacilityInstance } from '@bem/map3d'
 import { createLayout, type LayoutOptions } from '@/features/drawing-import/model/layout.ts'
 import { recognizeDrawing } from '@/features/drawing-import/model/recognition.ts'
-import { inspectRouteCandidates, scaleDrawingMap } from '@/features/drawing-import/model/drawing.ts'
+import {
+  cropDrawingReview,
+  inspectRouteCandidates,
+  scaleDrawingMap,
+} from '@/features/drawing-import/model/drawing.ts'
 import { supportedDimensionLine } from '@/features/drawing-import/model/routePlan.ts'
 import {
   type DrawingAttachment,
@@ -727,7 +731,7 @@ export const executeAgentTool = async (
             },
           ],
     )
-    const vision = await analyzeDrawing(
+    const { reviewArea, ...vision } = await analyzeDrawing(
       drawing.visionImage,
       request.signal,
       'overview',
@@ -738,15 +742,44 @@ export const executeAgentTool = async (
     )
     request.signal.throwIfAborted()
     if (!isCurrent()) throw Error('도면 분석 중 지도가 변경되었습니다.')
+    let regionReview
+    if (reviewArea) {
+      const { question, ...region } = reviewArea
+      try {
+        options.progress('선택한 구역의 표시를 다시 확인하고 있습니다.')
+        const image = await cropDrawingReview(drawing, reviewArea)
+        request.signal.throwIfAborted()
+        if (!isCurrent()) throw Error('도면 분석 중 지도가 변경되었습니다.')
+        const detail = await analyzeDrawing(
+          image,
+          request.signal,
+          'review',
+          options.model,
+          undefined,
+          (options.drawingRequest?.slice(0, 2400) ?? '') + '\n확인할 시각 항목: ' + question,
+          options.think,
+        )
+        regionReview = { region, summary: detail.summary, uncertainty: detail.uncertainty }
+      } catch {
+        request.signal.throwIfAborted()
+        regionReview = { region, uncertainty: '선택한 구역을 다시 확인할 수 없었습니다.' }
+      }
+      request.signal.throwIfAborted()
+      if (!isCurrent()) throw Error('도면 분석 중 지도가 변경되었습니다.')
+    }
     drawing.vision = vision
     const candidates = drawing.vision.references ?? []
     const references = candidates.filter((reference) => supportedDimensionLine(drawing, reference))
     // 긴 객체 목록이 잘려도 시각적 해석과 측정 근거를 함께 유지
-    const { routeColor, summary, uncertainty, ...details } = vision
+    const { routeColor, routeMarkers, directionMarkerColors, summary, uncertainty, ...details } =
+      vision
     return {
       routeColor,
       summary,
       uncertainty,
+      regionReview,
+      routeMarkers,
+      directionMarkerColors,
       routeCandidates,
       projectProfile: options.inspectRoutes ? editor.projectProfile : undefined,
       evidence: routeCandidates?.length

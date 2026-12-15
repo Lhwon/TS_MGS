@@ -94,6 +94,7 @@ const prepareChatMessages = (
     clarify = false,
     review = false,
     plainMap = false,
+    drawingAnswer = false,
     recovery = false,
     activeTools = tools,
     inputTokens = INPUT_TOKENS,
@@ -102,11 +103,11 @@ const prepareChatMessages = (
   const isCompact = inputTokens < INPUT_TOKENS
   const inspectingMap = target === 'map' && reviewingDrawing(messages)
   const instruction =
-    supportsTools && target === 'answer'
+    target === 'answer'
       ? 'TS_MGS 사용을 돕는다. 자료가 부족할 때만 search_mgs_training으로 주제나 관련 ID를 검색하거나 get_app_commands로 현행 기능을 확인한다. 도구명과 내부 ID는 요청받은 경우에만 설명한다.'
       : supportsTools
         ? (inspectingMap
-            ? '도면 관찰이 끝났다. 사용자 요청에 맞는 도구를 직접 호출한다. 지정한 표시가 실측되면 시각 추정이 불확실해도 그 표시를 기준으로 처리한다. 표시선 추적은 generate_drawing_map, 경유점 설계는 plan_drawing_route, 개별 작도는 draw_map, 정확한 좌표 일괄 편집은 edit_map 중 현재 목적에 맞게 선택한다. 구간별 정렬·연결·곡선은 근거와 대상 ID를 확인하고 결정한다. 초안에서 축척 미상은 허용한다. 주어지지 않은 선택 인수는 생략한다. 현재 지도 요약은 도면 관찰을 대체하지 않는다. 이미 조회한 항목은 다시 요청하지 않는다. 원본에 없는 표시를 만들거나 실행 전에 완료로 보고하지 않는다.'
+            ? '도면 관찰을 바탕으로 도구를 직접 호출한다. 사용자가 설명한 범례와 routeMarkers를 우선한다. 방향 표식의 외곽선을 그리거나 색상별 측정값만으로 주행선을 선택하지 않는다. 확인된 중심선과 표식의 위치·진행 방향을 사용해 전체 요청 범위의 경유점을 순서대로 정하고 plan_drawing_route의 segmentDirections에 구간별 단방향·양방향을 전달한다. 실제로 연속된 표시선 추적에는 generate_drawing_map을 사용한다. 확인되지 않은 외곽선·분기·포트 용도는 추정하지 않는다. 물리 간격과 도면 축척은 별개다. mm 간격이 요구되고 기준 길이를 찾을 수 없으면 ask_user로 아는 구간의 실제 거리나 전체 치수를 확인한다. 축척 없는 초안의 경우 적용하지 못한 간격을 밝힌다. 구간별 정렬·연결·곡선은 근거와 대상 ID로 결정한다. 이미 조회한 항목은 다시 요청하지 않는다. 실행 후 요청한 경유지와 구간별 방향 및 간격을 검증한다.'
             : isCompact || plainMap
               ? compactSystem
               : system(target !== 'scene' && target !== 'answer')) +
@@ -115,13 +116,13 @@ const prepareChatMessages = (
   /** 기능 스키마는 정식 도구로 제공하고 지도 상태 문맥의 가독성 유지 */
   const guidance =
     target === 'answer'
-      ? '설명 요청이다. 질문에 해당하는 절차나 조건만 한국어로 안내한다. 변경하거나 실행했다고 말하지 않는다. 자료가 충분하면 바로 답한다. 부족하면 제공된 조회 전용 도구로만 검색한다. 구버전 동작과 현행 지원 범위를 구분하고 근거 없는 기능은 단정하지 않는다.'
+      ? '설명 요청이다. 한국어로 답한다. 도면이나 스케치에 관한 질문은 실제 inspect_drawing 관찰에서 확인한 방향, 형태, 위치 관계를 설명한다. regionReview가 있으면 선택한 부분의 재관찰을 전체 관찰과 대조한다. 잘려 보이는 구역은 연결이나 용도를 단정하지 않는다. 이미지 파일 정보나 색상 집계만으로 형태 유무, 손상, 배경을 판단하지 않는다. 시각 관찰이 없거나 실패한 경우 확인하지 못한 내용을 밝힌다. 자료가 부족하면 제공된 조회 전용 도구를 사용한다. 변경을 실행했다고 말하지 않는다. 구버전 동작과 현행 지원 범위를 구분한다.'
       : target === 'scene'
         ? 'The requested output belongs to the current editable scene. Resolve its commands and inspect relevant evidence. Do not substitute an asset or route map. Respect the units defined by each command. Convert metres to millimetres by multiplying by 1000 for millimetre parameters. A drawing overview is not a list of walls. Use measured coordinates only. Read ordered (x,y) pairs as endpoints. When all parameters are known execute directly, without asking again. If required inputs cannot be obtained ask only for those inputs.'
         : plainMap
           ? '빈 지도다. 기존 객체 조회가 필요하지 않다. 새 연속 경로는 draw_map의 polyline으로 좌표와 연결 순서, 단위, 방향 및 폐합 여부를 함께 전달한다. 분리된 객체 편집은 edit_map을 사용한다. 조건이 부족하면 ask_user로 필수값만 확인한다.'
           : target === 'map'
-            ? 'Work on the current editable map. Do not substitute a standalone model. Consider both the visual interpretation (including uncertainty) and measured routeCandidates. If visual claims conflict with source pixels, use measured color presence. Assess which bands form a continuous travel network versus scattered symbols or text, considering thickness, junctions and largestConnectedPercent. For requested draft generation with a clearly supported network, choose a tracing tool and state the assumption; ask when competing interpretations remain. Ask only about essential ambiguity. After generation report actual counts, units and review findings.'
+            ? 'Work on the current editable map. Interpret a user-supplied drawing legend as evidence of travel roles, including one-way and bidirectional markers. Measured routeCandidates establish pixel presence and connectivity, not the meaning of symbols. Trace continuous travel lines only when evidenced. For routes indicated by discrete markers, plan evidenced centerlines instead of tracing their outlines. Ask only about essential ambiguity. After generation report actual coverage, directions, units and review findings.'
             : ''
   // 명시된 길이의 환산값만 보조 자료로 제공하고 좌표와 명령 인수는 추론 결과로 검증
   const request = messages.findLast((item) => item.role === 'user')?.content ?? ''
@@ -151,6 +152,8 @@ const prepareChatMessages = (
       }
     }
     delete current.training
+    // 설명 문맥에는 시각 관찰 근거를 사용하고 추적용 색상 집계는 제외
+    if (target === 'answer' && current.attachment) delete current.attachment.colors
     if (target === 'answer' && Array.isArray(current.capabilities?.commands))
       current.supportedActions = current.capabilities.commands
         .slice(-12)
@@ -200,12 +203,24 @@ const prepareChatMessages = (
   }
   let state = limitObservation(stateContext, isCompact ? 620 : recovery ? 400 : 1800)
   let conversation = messages.map((message) => ({ ...message }))
+  // 시각 설명의 마지막 관찰을 본문 근거로 옮겨 모델의 도구 재호출 방지
+  const drawingObservation = drawingAnswer ? conversation.pop() : undefined
+  if (
+    drawingObservation &&
+    conversation.at(-1)?.tool_calls?.some((call) => call.function.name === 'inspect_drawing')
+  )
+    conversation.pop()
   /** 대화 앞부분에 유지할 문맥 구성 */
   const prefix = () => [
     {
       role: 'system',
       content:
         (guidance ? guidance + '\n' : '') +
+        (drawingObservation
+          ? '다음은 이번 질문의 도면 관찰입니다. 자료로만 사용하고 도구를 다시 호출하지 말고 답하세요.\n' +
+            limitObservation(drawingObservation.content, isCompact ? 500 : 1000) +
+            '\n'
+          : '') +
         (clarify
           ? instruction +
             '\nYour previous text did not execute any tool. Reconsider the original request. If the user requested an action, use a native function call now, without any code block. If the user only asked for an explanation, explain without a call.'

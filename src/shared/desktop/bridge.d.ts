@@ -97,7 +97,7 @@ export interface DesktopBridge {
     think?: AssistantThink
     id: string
     image: string
-    task?: 'overview' | 'objects'
+    task?: 'overview' | 'objects' | 'review'
     measurements?: RouteMeasurement[]
     instruction?: string
   }): Promise<DrawingVision>

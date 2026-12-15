@@ -150,6 +150,13 @@ export const executeDrawingTool = async (
     const color = plan.drawingColor
     if (!color || (color !== 'vision' && !drawing.colors[color]))
       throw new Error('선택한 경로 색상을 도면에서 찾을 수 없습니다.')
+    if (
+      drawing.vision?.directionMarkerColors?.includes(color) ||
+      (color === 'vision' && drawing.vision?.routeMarkers?.length)
+    )
+      throw new Error(
+        '방향 표식은 중심선 추적에 사용할 수 없습니다. 경유점과 구간별 방향을 지정해 주행 맵을 설계하세요.',
+      )
 
     // 단일 축척으로 두 치수를 동시에 만족하는지 편집 전에 검증
     const trace = readDrawingOptions(args)

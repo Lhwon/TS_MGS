@@ -151,6 +151,54 @@ try {
   assert.equal(await page.locator('.chat-message.user img').count(), 1)
   assert.ok(JSON.parse(request.context).attachment)
 
+  // 모델이 선택한 확대 구역만 재분석하고 전체 관찰과 지도 데이터 보존
+  const reads = []
+  const reviewArea = { x: 100, y: 100, width: 400, height: 200, question: '교차점 연결 확인' }
+  await page.route('**/api/assistant/drawing', (route) => {
+    const input = route.request().postDataJSON()
+    reads.push(input)
+    return route.fulfill({
+      json:
+        input.task === 'overview'
+          ? { routeColor: 'unknown', summary: '전체 도면 관찰', uncertainty: '', reviewArea }
+          : { routeColor: 'unknown', summary: '확대 구역에서 연결 확인', uncertainty: '' },
+    })
+  })
+  const reviewed = await page.evaluate(async (base64) => {
+    const { executeAgentTool, agentContext } =
+      await import('/src/widgets/ai-assistant/model/tools.ts')
+    const { prepareDrawing } = await import('/src/features/drawing-import/model/drawing.ts')
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
+    const source = await prepareDrawing(new File([bytes], 'review.png', { type: 'image/png' }))
+    return executeAgentTool(
+      { function: { name: 'inspect_drawing', arguments: { detail: 'overview' } } },
+      new AbortController(),
+      {
+        context: () => agentContext(source),
+        drawing: async () => source,
+        drawingRequest: '도면에서 선이 연결되는지 설명해 줘.',
+        progress: () => {},
+      },
+    )
+  }, image)
+  assert.deepEqual(
+    reads.map(({ task }) => task),
+    ['overview', 'review'],
+  )
+  assert.ok(reads[1].instruction.includes(reviewArea.question))
+  const size = await page.evaluate(async (source) => {
+    const tile = new Image()
+    tile.src = source
+    await tile.decode()
+    return [tile.naturalWidth, tile.naturalHeight]
+  }, reads[1].image)
+  assert.deepEqual(size, [240, 60])
+  assert.equal(reviewed.summary, '전체 도면 관찰')
+  assert.equal(reviewed.regionReview.summary, '확대 구역에서 연결 확인')
+  assert.equal(reviewed.mapChanged, false)
+  assert.equal(await revision(), before)
+  console.log('PASS model-selected detail review without map edits')
+
   // 서버 연결 실패 시 이전 첨부와 색상만으로 지도 생성 금지
   await page.route('**/api/assistant/propose', (route) => route.abort(), { times: 1 })
   await page.getByTestId('ai-prompt').fill('도면 이미지 분석해서 맵 생성해줘.')

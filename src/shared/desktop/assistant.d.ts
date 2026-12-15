@@ -67,6 +67,14 @@ export interface DrawingVision {
   routeColor: string
   summary: string
   uncertainty: string
+  reviewArea?: DrawingReviewArea
+  directionMarkerColors?: string[]
+  routeMarkers?: {
+    x: number
+    y: number
+    travel: 'oneWay' | 'bothWays'
+    tip?: { x: number; y: number }
+  }[]
   references?: { axis: 'x' | 'y'; start: number; end: number; cross: number; mm: number }[]
   doors?: { label: string; x: number; y: number }[]
   objects?: {
@@ -80,4 +88,12 @@ export interface DrawingVision {
     confidence: number
   }[]
   routes?: { points: { x: number; y: number }[]; confidence: number }[]
+}
+
+export interface DrawingReviewArea {
+  x: number
+  y: number
+  width: number
+  height: number
+  question: string
 }

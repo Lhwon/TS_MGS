@@ -4,7 +4,11 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
-import type { AssistantHistory, AssistantTurn } from '../src/shared/desktop/assistant.d.ts' with {
+import type {
+  AssistantHistory,
+  AssistantToolCall,
+  AssistantTurn,
+} from '../src/shared/desktop/assistant.d.ts' with {
   'resolution-mode': 'import',
 }
 import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
@@ -45,6 +49,22 @@ const hasMapReview = (content: string) => {
     return false
   }
 }
+/**
+ * 현재 요청에서 재사용할 수 있는 도면 전체 관찰 확인
+ * @param messages 현재 대화와 도구 결과
+ * @returns 이번 요청에서 성공한 전체 관찰 존재 여부
+ */
+const hasDrawingOverview = (messages: AssistantHistory[]) =>
+  messages.slice(messages.findLastIndex(({ role }) => role === 'user') + 1).some((message) => {
+    if (message.role !== 'tool' || message.tool_name !== 'inspect_drawing') return false
+    try {
+      const observation = JSON.parse(message.content)
+      return observation?.ok === true && typeof observation.result?.routeColor === 'string'
+    } catch {
+      return false
+    }
+  })
+
 export {
   requestJson,
   defaultModel,
@@ -196,9 +216,20 @@ export const aiPropose = async (
         ],
       }
     // 모델이 도면을 근거로 선택하면 읽기 전용 분석을 먼저 수행하고 편집 도구는 관찰 후 결정
+    if (plan?.inspect && plan.target === 'answer' && capabilities.vision !== true)
+      return {
+        role: 'assistant',
+        target: 'answer',
+        content:
+          capabilities.vision === false
+            ? '선택한 모델은 이미지 분석을 지원하지 않습니다. 이미지를 해석하려면 Vision 지원 모델을 선택해 주세요.'
+            : '선택한 모델의 이미지 분석 지원 여부를 확인할 수 없습니다. Vision 지원이 확인된 모델을 선택해 주세요.',
+        tool_calls: [],
+      }
     if (
       plan?.inspect &&
-      (plan.target === 'scene' || (plan.target === 'map' && capabilities.vision === true))
+      (plan.target === 'scene' ||
+        ((plan.target === 'map' || plan.target === 'answer') && capabilities.vision === true))
     )
       return {
         role: 'assistant',
@@ -214,7 +245,9 @@ export const aiPropose = async (
       }
     // 설명 응답은 추가 검색 후에도 읽기 전용으로 제한하고 동적 명령 별칭 제외
     const answering = plan?.target === 'answer'
-    const canAct = supportsTools && (!answering || plan.training === true)
+    const last = messages.at(-1)
+    const drawingAnswer = answering && last?.role === 'tool' && last.tool_name === 'inspect_drawing'
+    const canAct = supportsTools && !drawingAnswer && (!answering || plan.training === true)
     const editing = plan?.target === 'map' || plan?.target === 'scene'
     // 장면 편집에 경로 복원과 지도 변경 전용 도구가 끼어드는 상황 방지
     let activeTools = !canAct
@@ -226,7 +259,6 @@ export const aiPropose = async (
           : available.tools
     // 지도 요약 조회가 도면 설계와 무관한 전체 화면 명령을 다시 활성화하지 않도록 제한
     const drawingReview = plan?.target === 'map' && plan.pending && reviewingDrawing(messages)
-    const last = messages.at(-1)
     // 연속 경로 생성 직후 실제 좌표와 연결 검토를 우선해 동일 경로 재생성 방지
     if (
       plan?.target === 'map' &&
@@ -307,6 +339,31 @@ export const aiPropose = async (
       )
     }
 
+    // 이미 확보한 전체 관찰을 재사용하고 필요할 때만 객체 상세 관찰 허용
+    const overviewComplete = hasDrawingOverview(messages)
+    if (overviewComplete) {
+      activeTools = activeTools.map((entry) => {
+        const fn = entry.function
+        if (fn.name !== 'inspect_drawing') return entry
+        return {
+          ...entry,
+          function: {
+            ...fn,
+            description:
+              'Reuse the existing drawing overview. Use this tool only for additional equipment or text details.',
+            parameters: {
+              ...fn.parameters,
+              properties: {
+                ...fn.parameters.properties,
+                detail: { type: 'string', enum: ['objects'] },
+              },
+              required: [...fn.parameters.required, 'detail'],
+            },
+          },
+        }
+      })
+    }
+
     let reviewContext: { role: string; content: string }[] = []
     /**
      * 현재 문맥의 남은 공간 내에서 채팅과 도구 호출의 출력 예산을 산정하여 전송
@@ -344,6 +401,7 @@ export const aiPropose = async (
         clarify: retry === 'printedTool',
         review: retry === 'decision',
         plainMap,
+        drawingAnswer,
         activeTools: requestTools,
         inputTokens,
       })
@@ -439,16 +497,26 @@ export const aiPropose = async (
       recovered = true
     }
     // 도면 관찰 전의 도구를 다시 요청하면 전체 호출을 폐기하고 현재 계약으로만 한 번 재판단
-    /** 현재 추론에 실제로 제공된 도구인지 확인 */
-    const offered = (name: string) => activeTools.some((tool) => tool.function.name === name)
+    /** @param call 이번 추론에서 허용한 도구와 모드인지 검증할 호출 */
+    const offered = (call: AssistantToolCall) => {
+      const name = call?.function?.name
+      if (
+        overviewComplete &&
+        name === 'inspect_drawing' &&
+        call.function.arguments?.detail !== 'objects'
+      )
+        return false
+
+      return activeTools.some((tool) => tool.function.name === name)
+    }
     if (
       !recovered &&
-      drawingReview &&
+      (drawingReview || overviewComplete) &&
       activeTools.length &&
       result.done &&
       result.done_reason !== 'length' &&
       Array.isArray(result.message?.tool_calls) &&
-      result.message.tool_calls.some((call) => !offered(call?.function?.name))
+      result.message.tool_calls.some((call) => !offered(call))
     ) {
       requestSignal.throwIfAborted()
       result = await chat(false, undefined, 'decision')
@@ -540,7 +608,7 @@ export const aiPropose = async (
         (call) =>
           !supportsTools ||
           !call?.function ||
-          !offered(call.function.name) ||
+          !offered(call) ||
           !call.function.arguments ||
           typeof call.function.arguments !== 'object' ||
           Array.isArray(call.function.arguments),
@@ -552,12 +620,13 @@ export const aiPropose = async (
     /** 같은 응답에 반복된 읽기 전용 조회만 제거하여 중복 실행 방지 */
     const readQueries = new Set()
     const uniqueCalls = calls.filter((call) => {
-      if (!referenceTools.has(call.function.name) && call.function.name !== 'inspect_map') {
+      const name = call.function.name
+      if (!referenceTools.has(name) && name !== 'inspect_map' && name !== 'inspect_drawing') {
         readQueries.clear()
         return true
       }
       const key = JSON.stringify([
-        call.function.name,
+        name,
         Object.entries(call.function.arguments).sort(([left], [right]) =>
           left.localeCompare(right),
         ),

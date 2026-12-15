@@ -207,7 +207,7 @@ const regression = async () => {
         task: 'overview',
         instruction,
         image: 'data:image/png;base64,iVBORw0KGgo=',
-        measurements: [measurement],
+        measurements: [measurement, { ...measurement, color: 'blue' }],
       }
       await assert.rejects(
         service.aiAnalyzeDrawing({
@@ -221,8 +221,17 @@ const regression = async () => {
       const content = request.messages.at(-1).content
       assert.ok(content.includes(instruction))
       assert.ok(content.includes('"largestConnectedPercent":94'))
-      assert.deepEqual(request.format.properties.routeColor.enum, ['cyan', 'unknown'])
+      assert.deepEqual(request.format.properties.routeColor.enum, ['cyan', 'blue', 'unknown'])
       assert.equal(result.routeColor, 'cyan')
+      assert.deepEqual(result.directionMarkerColors, ['blue'])
+      assert.deepEqual(result.routeMarkers, [{ x: 500, y: 200, travel: 'bothWays' }])
+      assert.deepEqual(result.reviewArea, {
+        x: 300,
+        y: 100,
+        width: 250,
+        height: 150,
+        question: '교차점 연결 확인',
+      })
     },
     {
       capabilities: ['completion', 'tools', 'vision'],
@@ -232,11 +241,18 @@ const regression = async () => {
           message: {
             content: JSON.stringify({
               routeColor: 'cyan',
-              bandReview: { cyan: 'userDesignated' },
+              bandReview: { cyan: 'userDesignated', blue: 'directionMarkers' },
+              reviewAreas: [
+                { x: 300, y: 100, width: 250, height: 150, question: '교차점 연결 확인' },
+              ],
               summary: '지정된 표시',
               uncertainty: '',
               objects: [],
               routes: [],
+              routeMarkers: [
+                { x: 500, y: 200, travel: 'bothWays' },
+                { x: 1200, y: 10, travel: 'oneWay' },
+              ],
               references: [],
               doors: [],
             }),
@@ -561,6 +577,67 @@ const regression = async () => {
   )
 
   await mocked(
+    '도면의 의미를 묻는 설명 요청은 편집 없이 이미지 관찰을 거쳐 응답',
+    async (requests) => {
+      const prompt = '첨부 그림에서 화살표가 어떻게 이어지는지 설명해 줘.'
+      const state = {
+        task: { canGenerateAsset: true, images: ['sketch.png'], wallTrace: true },
+        attachment: { name: 'sketch.png', width: 1000, height: 800, colors: { black: 4200 } },
+        training: [],
+      }
+      const first = await service.aiPropose(payload({ prompt, context: JSON.stringify(state) }))
+      assert.equal(first.target, 'answer')
+      assert.deepEqual(first.tool_calls, [
+        { type: 'function', ...call('inspect_drawing', { detail: 'overview' }) },
+      ])
+      assert.equal(requests.length, 1)
+      const observed = '위쪽 화살표는 왼쪽으로 연결됨'
+      const next = await service.aiPropose(
+        payload({
+          prompt,
+          context: JSON.stringify({ ...state, task: { ...state.task, target: first.target } }),
+          history: [
+            user(prompt),
+            assistant(first.tool_calls),
+            observation(
+              JSON.stringify({ ok: true, result: { summary: observed } }),
+              'inspect_drawing',
+            ),
+          ],
+        }),
+      )
+      assert.equal(next.content, observed)
+      assert.equal(requests.length, 2)
+      const request = requests.at(-1)
+      assert.ok(
+        request.messages.some(
+          ({ role, content }) => role === 'system' && content.includes(observed),
+        ),
+      )
+      assert.ok(!JSON.stringify(request.messages).includes('4200'))
+      assert.equal(request.messages.at(-1).role, 'user')
+      assert.equal(request.tools, undefined)
+    },
+    {
+      capabilities: ['completion', 'tools', 'vision'],
+      chat: (request) =>
+        Response.json({
+          done: true,
+          message: request.format
+            ? {
+                content: JSON.stringify({
+                  target: 'answer',
+                  goal: '이미지 해석',
+                  source: 'attached',
+                  drawingAction: 'other',
+                }),
+              }
+            : { content: '위쪽 화살표는 왼쪽으로 연결됨' },
+        }),
+    },
+  )
+
+  await mocked(
     '맵 요청에서 모델이 선택한 도면의 분석 결과를 다음 도구 판단에 전달',
     async (requests) => {
       const question = '맵 생성해줘'
@@ -615,6 +692,50 @@ const regression = async () => {
   )
 
   await mocked(
+    '현재 요청에서 완료한 도면 전체 관찰을 다시 실행하지 않고 상세 관찰과 확인 질문 유지',
+    async (requests) => {
+      const context = JSON.stringify({
+        map: { nodes: 0, edges: 0, ports: 0, readOnly: false },
+        task: { target: 'map', changed: false, canGenerateAsset: true },
+        attachment: { name: 'diagram.png' },
+      })
+      const result = await service.aiPropose(
+        payload({
+          context,
+          history: [
+            user(),
+            assistant([call('inspect_drawing', { detail: 'overview' })]),
+            observation(
+              '{"ok":true,"result":{"routeColor":"unknown","summary":"기준 치수 없음"}}',
+              'inspect_drawing',
+            ),
+          ],
+        }),
+      )
+      assert.equal(requests.length, 2)
+      for (const request of requests) {
+        const inspect = request.tools.find(({ function: fn }) => fn.name === 'inspect_drawing')
+        assert.deepEqual(inspect.function.parameters.properties.detail.enum, ['objects'])
+        assert.ok(inspect.function.parameters.required.includes('detail'))
+      }
+      assert.deepEqual(result.tool_calls, [
+        { type: 'function', ...call('ask_user', { question: '실제 기준 길이를 알려주세요.' }) },
+      ])
+    },
+    {
+      chat: (_request, count) =>
+        Response.json({
+          done: true,
+          message: assistant(
+            count === 1
+              ? [call('inspect_drawing', { detail: 'overview' })]
+              : [call('ask_user', { question: '실제 기준 길이를 알려주세요.' })],
+          ),
+        }),
+    },
+  )
+
+  await mocked(
     '도면 관찰 뒤 추가 조회를 거쳐도 모델의 경로 선택 또는 질문 유지',
     async (requests) => {
       const question = '표시한 통로로 지도 초안 생성해줘'
@@ -626,6 +747,7 @@ const regression = async () => {
       const evidence = {
         routeCandidates,
         routeColor: 'unknown',
+        routeMarkers: [{ x: 500, y: 200, travel: 'bothWays' }],
         summary: '단색으로 보이는 도면',
         uncertainty: '통로의 색상 식별이 불확실함',
       }
@@ -652,6 +774,11 @@ const regression = async () => {
       assert.equal(request.format, undefined)
       const observed = request.messages.findLast((message) => message.role === 'tool')
       assert.deepEqual(JSON.parse(observed.content).result, evidence)
+      assert.ok(
+        request.messages.some(
+          (m) => m.role === 'system' && m.content.includes('segmentDirections'),
+        ),
+      )
       const offered = request.tools.map(({ function: fn }) => fn.name)
       assert.ok(!offered.includes('get_app_commands'))
       for (const name of [

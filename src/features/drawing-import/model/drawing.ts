@@ -8,6 +8,7 @@ import { measureNetwork } from '@/entities/map/model/mapProfile.ts'
 import { routeMasks } from './types.ts'
 import type { WallTrace } from './wallTrace.ts'
 import { emptyDocument, parseDocument, type MapDocument } from '@/entities/map/model/map.ts'
+import type { DrawingReviewArea } from '@/shared/desktop/assistant.d.ts'
 import { createMapPort } from '@/entities/map/model/editing.ts'
 import { mapDraftSymbolScale } from '@/entities/map/model/view.ts'
 import type {
@@ -91,6 +92,31 @@ export const prepareDrawing = async (file: File): Promise<DrawingAttachment> => 
     image.src = ''
     URL.revokeObjectURL(url)
   }
+}
+
+/**
+ * 전체 도면 좌표에서 모델이 지정한 영역을 분석용 해상도로 추출
+ * @param drawing 원본 비율을 보존한 분석용 도면
+ * @param area 전체 도면의 정규화 좌표에 있는 확대 영역
+ * @returns 선택한 영역만 담은 분석 이미지
+ */
+export const cropDrawingReview = async (drawing: DrawingAttachment, area: DrawingReviewArea) => {
+  const image = new Image()
+  image.src = drawing.image
+  await image.decode()
+
+  const x = Math.floor((area.x * image.naturalWidth) / 1000)
+  const y = Math.floor((area.y * image.naturalHeight) / 1000)
+  const width = Math.ceil(((area.x + area.width) * image.naturalWidth) / 1000) - x
+  const height = Math.ceil(((area.y + area.height) * image.naturalHeight) / 1000) - y
+  const scale = Math.min(1, 1280 / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const context = canvas.getContext('2d')
+  if (!context) throw Error('도면 분석에 필요한 캔버스를 열 수 없습니다.')
+  context.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/jpeg', 0.9)
 }
 /**
  * 전용 워커에서 경로 또는 외곽선을 추출하는 취소 가능한 작업

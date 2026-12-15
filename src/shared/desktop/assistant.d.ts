@@ -4,11 +4,24 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-11
  */
+export type AssistantThink = 'low' | 'medium' | 'high'
+
+export interface AssistantModelFeatures {
+  text?: boolean
+  vision?: boolean
+  tools?: boolean
+  thinking?: boolean
+  thinkingLevels?: AssistantThink[]
+  embedding?: boolean
+  context?: number
+}
+
 export interface AssistantModel {
   name: string
   size: number
   parameterSize: string
   quantization: string
+  features?: AssistantModelFeatures
 }
 export interface AssistantStatus {
   glbAvailable?: boolean

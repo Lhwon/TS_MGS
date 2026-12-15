@@ -32,8 +32,12 @@ const aiDevelopmentApi = (): Plugin => ({
         return
       }
       try {
-        if (request.method === 'GET' && request.url === '/status') {
-          response.end(JSON.stringify(await aiStatus()))
+        const [pathname, search] = (request.url ?? '').split('?', 2)
+        if (request.method === 'GET' && pathname === '/status') {
+          const query = new URLSearchParams(search)
+          const model = query.get('model')
+          const detail = model && model.length <= 200 ? model : query.get('features') === '1'
+          response.end(JSON.stringify(await aiStatus(undefined, detail)))
           return
         }
         if (request.method !== 'POST' || !['/propose', '/drawing'].includes(request.url ?? '')) {

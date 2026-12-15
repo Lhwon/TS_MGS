@@ -467,6 +467,7 @@ watch(
     :model-error="modelError"
     @select="selectModel"
     @server-applied="syncAssistantStatus"
+      @refresh="connect(true)"
   />
   <GlbComparisonDialog
     v-if="glbCompareOpen && glbCompare"

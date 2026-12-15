@@ -17,10 +17,12 @@ const props = defineProps<{
   models: AssistantModel[]
   loading: boolean
   error: string
+  pendingServer: boolean
 }>()
 
 // 모델 이름 검색어
 const search = ref<string | null>('')
+const formatTokens = new Intl.NumberFormat('ko-KR')
 
 // 대소문자와 앞뒤 공백을 무시하여 검색어에 일치하는 모델 목록 추출
 const filtered = computed(() => {
@@ -45,34 +47,26 @@ const sizeLabel = (size: number): string => (size > 0 ? `${(size / 1024 ** 3).to
  */
 const modelDetails = (model: AssistantModel): string =>
   [model.parameterSize, model.quantization, sizeLabel(model.size)].filter(Boolean).join(' · ')
+
+/**
+ * 서버에서 지원이 확인된 기능과 모델의 최대 문맥 길이에 사용할 표시 문구 구성
+ * @param model 설치 모델 정보
+ * @returns 모델의 기능과 문맥 길이 표시 항목
+ */
+const featureLabels = ({ features }: AssistantModel) => {
+  const labels: string[] = []
+  if (features?.text) labels.push('대화')
+  if (features?.vision) labels.push('이미지 분석')
+  if (features?.tools) labels.push('도구 호출')
+  if (features?.thinking) labels.push('추론 모드')
+  if (features?.embedding) labels.push(features.text === false ? '임베딩 전용' : '임베딩')
+  if (features?.context) labels.push(`최대 문맥 ${formatTokens.format(features.context)} 토큰`)
+  return labels.length ? labels : ['기능 정보 없음']
+}
 </script>
 
 <template>
   <div>
-    <!-- 설치 모델 수와 모델 적용 시점 안내 -->
-    <v-sheet
-      class="d-flex align-center justify-space-between ga-2 mb-3"
-      color="transparent"
-    >
-      <v-chip
-        size="small"
-        variant="tonal"
-        color="primary"
-        :prepend-icon="[mdiCubeOutline]"
-      >
-        Ollama
-      </v-chip>
-
-      <v-chip
-        v-if="!loading && !error"
-        size="small"
-        variant="text"
-        class="text-medium-emphasis"
-      >
-        {{ models.length }}개 설치됨
-      </v-chip>
-    </v-sheet>
-
     <!-- 모델 이름 검색 및 검색어 초기화 -->
     <v-text-field
       v-model="search"
@@ -104,13 +98,13 @@ const modelDetails = (model: AssistantModel): string =>
       <span class="text-caption text-medium-emphasis">설치 모델을 불러오고 있습니다…</span>
     </v-sheet>
 
-    <!-- 모델 조회 실패 상태 -->
+    <!-- 선택 모델 오류가 있어도 조회에 성공한 설치 모델은 표시 -->
     <v-alert
-      v-else-if="error"
-      type="error"
+      v-if="!loading && error"
+      :type="models.length ? 'warning' : 'error'"
       variant="tonal"
       density="compact"
-      class="text-body-2"
+      class="mb-3 text-body-2"
       role="alert"
     >
       {{ error }}
@@ -118,7 +112,7 @@ const modelDetails = (model: AssistantModel): string =>
 
     <!-- 설치 모델 부재 및 검색 결과 부재 상태 -->
     <v-sheet
-      v-else-if="!filtered.length"
+      v-if="!loading && !filtered.length && (!error || models.length)"
       class="d-flex flex-column align-center ga-2 py-6 text-medium-emphasis"
       color="transparent"
     >
@@ -134,7 +128,7 @@ const modelDetails = (model: AssistantModel): string =>
 
     <!-- 설치 모델 정보 및 단일 모델 선택 목록 -->
     <v-list
-      v-else
+      v-if="!loading && filtered.length"
       class="pa-0 d-flex flex-column ga-2 overflow-y-auto"
       bg-color="transparent"
       max-height="min(52vh, 440px)"
@@ -172,9 +166,23 @@ const modelDetails = (model: AssistantModel): string =>
           {{ model.name }}
         </v-list-item-title>
 
-        <v-list-item-subtitle class="text-caption">
+        <v-list-item-subtitle
+          v-if="modelDetails(model)"
+          class="text-caption"
+        >
           {{ modelDetails(model) }}
         </v-list-item-subtitle>
+
+        <div class="d-flex flex-wrap ga-1 mt-1">
+          <v-chip
+            v-for="label in featureLabels(model)"
+            :key="label"
+            size="x-small"
+            variant="tonal"
+          >
+            {{ label }}
+          </v-chip>
+        </div>
 
         <template #append>
           <v-icon
@@ -192,7 +200,11 @@ const modelDetails = (model: AssistantModel): string =>
       class="text-caption text-medium-emphasis mt-3"
       color="transparent"
     >
-      선택한 모델은 다음 요청부터 적용됩니다.
+      {{
+        pendingServer
+          ? '모델을 선택하고 적용하면 서버 주소와 모델이 함께 변경됩니다.'
+          : '선택한 모델은 다음 요청부터 적용됩니다.'
+      }}
     </v-sheet>
   </div>
 </template>

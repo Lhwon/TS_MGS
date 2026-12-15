@@ -4,8 +4,12 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
-import type { RouteMeasurement } from '@/shared/desktop/bridge.d.ts'
-import type { AssistantStatus } from '@/shared/desktop/assistant.d.ts'
+import type { IpcRequests, RouteMeasurement } from '@/shared/desktop/bridge.d.ts'
+import type {
+  AssistantModelFeatures,
+  AssistantStatus,
+  AssistantThink,
+} from '@/shared/desktop/assistant.d.ts'
 import type { AssistantHistory } from '@/features/ai-assistant/model/proposal.ts'
 import type { DrawingVision } from '@/entities/map/model/map.ts'
 
@@ -66,13 +70,45 @@ const webRequest = async (
   return result
 }
 
-/** AI 서버와 모델의 사용 가능 상태 확인 */
-export const checkAssistant = async () => {
+/** 서버에서 확인한 모델 기능 및 문맥 길이 검증 */
+const readModelFeatures = (value: unknown): AssistantModelFeatures | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+
+  const input = value as Record<string, unknown>
+  const features: AssistantModelFeatures = {}
+  for (const key of ['text', 'vision', 'tools', 'thinking', 'embedding'] as const) {
+    const feature = input[key]
+    if (typeof feature === 'boolean') features[key] = feature
+  }
+  const context = input.context
+  if (typeof context === 'number' && Number.isSafeInteger(context) && context > 0)
+    features.context = context
+  if (Array.isArray(input.thinkingLevels)) {
+    features.thinkingLevels = input.thinkingLevels.filter(
+      (level: unknown): level is AssistantThink =>
+        level === 'low' || level === 'medium' || level === 'high',
+    )
+  }
+
+  return features
+}
+
+/**
+ * AI 서버와 모델의 사용 가능 상태 확인
+ * @param includeFeatures 설정 목록에 표시할 상세 기능의 요청 여부
+ */
+export const checkAssistant = async (includeFeatures: boolean | string = false) => {
   if (window.desktop && !window.desktop.aiStatus)
     throw new Error('AI 기능을 사용하려면 앱을 다시 실행해 주세요.')
+  const query =
+    typeof includeFeatures === 'string'
+      ? new URLSearchParams({ model: includeFeatures }).toString()
+      : includeFeatures
+        ? 'features=1'
+        : ''
   const status = window.desktop?.aiStatus
-    ? await window.desktop.aiStatus()
-    : await webRequest('status')
+    ? await window.desktop.aiStatus(includeFeatures)
+    : await webRequest(query ? 'status?' + query : 'status')
   if (
     !status ||
     typeof status !== 'object' ||
@@ -114,6 +150,7 @@ export const checkAssistant = async () => {
         'parameterSize' in item && typeof item.parameterSize === 'string' ? item.parameterSize : '',
       quantization:
         'quantization' in item && typeof item.quantization === 'string' ? item.quantization : '',
+      features: 'features' in item ? readModelFeatures(item.features) : undefined,
     }
   })
   return {
@@ -139,12 +176,13 @@ export const requestProposal = async (
   signal: AbortSignal,
   model?: string,
   onText?: (text: string) => void,
+  think?: AssistantThink,
 ): Promise<unknown> => {
   if (signal.aborted) throw new Error('AI 요청을 취소했습니다.')
 
   // 웹 요청과 같은 JSON 계약으로 중첩된 반응형 대화 이력을 일반 데이터로 변환하는 데스크톱 통신 경계
   const payload = JSON.parse(
-    JSON.stringify({ id: crypto.randomUUID(), prompt, context, history, model }),
+    JSON.stringify({ id: crypto.randomUUID(), prompt, context, history, model, think }),
   )
 
   if (!window.desktop)
@@ -187,12 +225,13 @@ export const requestProposal = async (
 export const analyzeDrawing = async (
   image: string,
   signal: AbortSignal,
-  task: 'overview' | 'objects' = 'overview',
+  task: Parameters<IpcRequests['ai:drawing']>[0]['task'] = 'overview',
   model?: string,
   measurements?: RouteMeasurement[],
   instruction?: string,
+  think?: AssistantThink,
 ): Promise<DrawingVision> => {
-  const payload = { id: crypto.randomUUID(), image, task, model, measurements, instruction }
+  const payload = { id: crypto.randomUUID(), image, task, model, measurements, instruction, think }
   if (!window.desktop)
     return (await webRequest('drawing', {
       method: 'POST',

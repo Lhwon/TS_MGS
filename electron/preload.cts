@@ -25,10 +25,10 @@ const send = <K extends keyof IpcEvents>(channel: K, ...args: Parameters<IpcEven
 // 격리된 화면에 승인된 기능만 공개
 const desktop: DesktopApi = {
   apiVersion: 2,
-  aiStatus: () => invoke('ai:status'),
+  aiStatus: (includeFeatures) => invoke('ai:status', includeFeatures),
   ollamaSettings: () => invoke('ai:ollama-settings'),
   ollamaTest: (address) => invoke('ai:ollama-test', address),
-  ollamaApply: (address) => invoke('ai:ollama-apply', address),
+  ollamaApply: (address, model) => invoke('ai:ollama-apply', address, model),
   aiPropose: (payload) => invoke('ai:propose', payload),
   aiAnalyzeDrawing: (payload) => invoke('ai:drawing', payload),
   aiReadCad: (file) => invoke('ai:cad-drawing', webUtils.getPathForFile(file)),

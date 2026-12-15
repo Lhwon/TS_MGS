@@ -20,6 +20,7 @@ import {
   VIcon,
   VSheet,
   VTextField,
+  VNumberInput,
   VDialog,
   VCard,
   VCardItem,
@@ -85,6 +86,7 @@ export const vuetify = createVuetify({
     VIcon,
     VSheet,
     VTextField,
+    VNumberInput,
     VDialog,
     VCard,
     VCardItem,
@@ -124,6 +126,7 @@ export const vuetify = createVuetify({
   defaults: {
     VBtn: { variant: 'text', size: 'small', minWidth: 0 },
     VTextField: field,
+    VNumberInput: field,
     VSelect: field,
     VAutocomplete: field,
     VTextarea: field,

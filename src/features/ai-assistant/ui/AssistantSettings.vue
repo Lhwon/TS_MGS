@@ -6,18 +6,12 @@
 -->
 <script setup lang="ts">
 import { userMessage } from '@/shared/lib/feedback.ts'
-import { computed, onMounted, ref, useId, watch } from 'vue'
-import {
-  mdiBlenderSoftware,
-  mdiCubeOutline,
-  mdiLanConnect,
-  mdiRefresh,
-  mdiServerNetworkOutline,
-} from '@mdi/js'
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { mdiBlenderSoftware, mdiLanConnect, mdiRefresh, mdiServerNetworkOutline } from '@mdi/js'
 import AppDialog from '@/shared/ui/AppDialog.vue'
-import FormField from '@/shared/ui/FormField.vue'
 import AssistantModelPicker from '@/features/ai-assistant/ui/AssistantModelPicker.vue'
 import BlenderSettings from '@/features/ai-assistant/ui/BlenderSettings.vue'
+import OllamaAddressField from '@/features/ai-assistant/ui/OllamaAddressField.vue'
 import type { AssistantModel, AssistantStatus } from '@/features/ai-assistant/model/transport.ts'
 
 // 설정 팝업 표시 상태
@@ -35,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [name: string]
   serverApplied: [status: AssistantStatus]
+  refresh: []
 }>()
 
 // 데스크톱 연동 기능
@@ -42,15 +37,12 @@ const desktop = window.desktop
 
 // 좌측 설정 메뉴 구성
 const sections = [
-  { id: 'ollama', label: 'Ollama 서버', icon: mdiServerNetworkOutline },
-  { id: 'models', label: 'AI 모델', icon: mdiCubeOutline },
+  { id: 'ollama', label: 'Ollama', icon: mdiServerNetworkOutline },
   { id: 'blender', label: 'Blender', icon: mdiBlenderSoftware },
 ] as const
 
 // 현재 선택된 설정 메뉴
-const activeSection = ref<(typeof sections)[number]['id']>(
-  desktop?.ollamaSettings ? 'ollama' : 'models',
-)
+const activeSection = ref<(typeof sections)[number]['id']>('ollama')
 
 // 적용 전 모델 선택 초안
 const draftModel = ref(props.selected)
@@ -63,136 +55,161 @@ const defaultAddress = ref('')
 
 // 사용자가 편집 중인 서버 주소
 const draftAddress = ref('')
-const addressInputId = useId()
+const addressFormKey = ref(0)
 
-// 서버 설정 조회 및 연결 확인과 적용 진행 여부
+// 저장된 주소 조회와 적용 진행 상태
 const serverBusy = ref(false)
 
-// 서버 설정 처리 결과 및 오류 정보
-const serverNotice = ref<{ text: string; error: boolean }>()
+// 모델 목록 조회 결과 및 이전 주소 요청의 응답 반영을 막는 조회 번호
+const previewStatus = ref<AssistantStatus>()
+const previewBusy = ref(false)
+let previewRevision = 0
+let previewTimer: ReturnType<typeof setTimeout> | undefined
 
-// 현재 메뉴의 공통 적용 버튼 표시 여부
-const showApply = computed(
-  () =>
-    activeSection.value === 'models' ||
-    (activeSection.value === 'ollama' && !!desktop?.ollamaApply),
+// 연결 확인 및 적용 오류 정보
+const serverError = ref('')
+
+// 주소 편집 중에는 현재 서버의 모델을 선택 대상에서 제외
+const addressChanged = computed(
+  () => !!desktop?.ollamaApply && draftAddress.value !== serverAddress.value,
+)
+const pickerModels = computed(() =>
+  addressChanged.value ? (previewStatus.value?.models ?? []) : props.models,
+)
+const pickerLoading = computed(
+  () => serverBusy.value || previewBusy.value || (!addressChanged.value && props.loading),
+)
+const pickerError = computed(
+  () => serverError.value || (addressChanged.value ? '' : props.modelError),
+)
+const showModelPicker = computed(
+  () => !desktop?.ollamaSettings || !!draftAddress.value || serverBusy.value || !!serverError.value,
 )
 
-// 현재 메뉴의 입력값 및 처리 상태에 따른 적용 가능 여부
-const canApply = computed(() => {
-  if (props.loading || serverBusy.value) return false
-
-  if (activeSection.value === 'models') {
-    return props.models.some(({ name }) => name === draftModel.value)
-  }
-
-  if (activeSection.value === 'ollama') {
-    return (
-      !!desktop?.ollamaApply &&
-      !!draftAddress.value.trim() &&
-      draftAddress.value.trim() !== serverAddress.value
-    )
-  }
-
-  return false
-})
+// 표시된 최신 서버에서 선택한 모델이 존재할 때 적용 가능
+const canApply = computed(
+  () =>
+    !pickerLoading.value &&
+    !serverError.value &&
+    pickerModels.value.some(({ name }) => name === draftModel.value),
+)
 
 /**
- * Ollama 서버 주소 조회 및 연결 확인 또는 설정 적용
- *
- * @param action 서버 설정 처리 유형
+ * 주소로부터 설치 모델을 조회하고 같은 입력에 대한 응답만 반영
+ * @param address 유효성 검사를 통과한 Ollama 주소
  */
-const updateServer = async (action: 'load' | 'test' | 'apply') => {
-  // 중복 서버 요청 방지 및 이전 처리 결과 초기화
-  if (serverBusy.value) return
-
-  serverBusy.value = true
-  serverNotice.value = undefined
+const previewModels = async (address: string) => {
+  if (!desktop?.ollamaTest) return
+  clearTimeout(previewTimer)
+  const revision = ++previewRevision
+  previewBusy.value = true
+  serverError.value = ''
 
   try {
-    if (action === 'load') {
-      // 저장된 서버 주소와 환경 기본 주소 조회
-      const settings = await desktop?.ollamaSettings?.()
-
-      if (settings) {
-        serverAddress.value = settings.address
-        draftAddress.value = settings.address
-        defaultAddress.value = settings.defaultAddress
-      }
-    } else if (action === 'test') {
-      // 편집 중인 서버 주소의 연결 가능 여부 확인
-      const status = await desktop?.ollamaTest?.(draftAddress.value.trim())
-
-      if (status) {
-        serverNotice.value = {
-          text: `연결 확인 완료 · 설치 모델 ${status.models.length}개`,
-          error: false,
-        }
-      }
-    } else {
-      // 변경된 서버 주소 저장 및 연결 상태 갱신
-      const saved = await desktop?.ollamaApply?.(draftAddress.value.trim())
-
-      if (!saved) return
-
-      serverAddress.value = saved.address
-      draftAddress.value = saved.address
-      serverNotice.value = {
-        text: `서버 주소 적용 완료 · 설치 모델 ${saved.status.models.length}개`,
-        error: false,
-      }
-
-      emit('serverApplied', saved.status)
-    }
+    const status = await desktop.ollamaTest(address)
+    if (previewRevision === revision) previewStatus.value = status
   } catch (cause) {
-    // Electron IPC 오류의 내부 접두사 제거 및 사용자 안내
-
-    serverNotice.value = {
-      text: userMessage(cause, '서버에 연결할 수 없습니다. 서버 주소와 연결 상태를 확인해 주세요.'),
-      error: true,
+    if (previewRevision === revision) {
+      previewStatus.value = undefined
+      serverError.value = userMessage(cause, '서버에 연결할 수 없습니다. 주소를 확인해 주세요.')
     }
   } finally {
-    // 서버 요청 종료에 따른 진행 상태 해제
+    if (previewRevision === revision) previewBusy.value = false
+  }
+}
+
+/** 입력 주소의 연결 확인 또는 저장된 주소의 기존 연결 갱신 */
+const checkConnection = () => {
+  if (addressChanged.value) {
+    void previewModels(draftAddress.value)
+  } else {
+    serverError.value = ''
+    emit('refresh')
+  }
+}
+
+/** 저장된 서버 주소와 환경 기본값 조회 */
+const loadSettings = async () => {
+  serverBusy.value = true
+  try {
+    const settings = await desktop?.ollamaSettings?.()
+    if (!settings) return
+    serverAddress.value = URL.parse(settings.address)?.origin ?? settings.address
+    defaultAddress.value = settings.defaultAddress
+    resetAddress(serverAddress.value)
+  } catch (cause) {
+    serverError.value = userMessage(cause, '저장된 Ollama 주소를 불러올 수 없습니다.')
+  } finally {
     serverBusy.value = false
   }
 }
 
-/**
- * 현재 설정 메뉴의 입력값 적용
- */
-const apply = () => {
+/** 연결 주소와 선택 모델을 적용하고 설정 팝업 닫기 */
+const apply = async () => {
   if (!canApply.value) return
+  const model = draftModel.value
 
-  if (activeSection.value === 'ollama') {
-    void updateServer('apply')
-    return
+  if (addressChanged.value && desktop?.ollamaApply) {
+    serverBusy.value = true
+    try {
+      const saved = await desktop.ollamaApply(draftAddress.value, model)
+      emit('serverApplied', saved.status)
+    } catch (cause) {
+      previewStatus.value = undefined
+      serverError.value = userMessage(cause, '서버 주소와 모델을 적용할 수 없습니다.')
+      return
+    } finally {
+      serverBusy.value = false
+    }
   }
 
-  if (activeSection.value === 'models') {
-    emit('select', draftModel.value)
-    open.value = false
-  }
+  emit('select', model)
+  open.value = false
 }
 
 /**
- * 환경 기본 주소 복원 및 이전 연결 확인 결과 초기화
+ * 분리된 주소 입력칸을 저장 주소 또는 환경 기본값으로 초기화
+ * @param address 입력칸에 불러올 전체 서버 주소
  */
-const useDefaultAddress = () => {
-  draftAddress.value = defaultAddress.value
-  serverNotice.value = undefined
+const resetAddress = (address: string) => {
+  draftAddress.value = URL.parse(address)?.origin ?? ''
+  addressFormKey.value++
 }
+
+// 연속 입력이 끝나면 검증된 주소의 모델만 조회
+watch(
+  draftAddress,
+  (address) => {
+    clearTimeout(previewTimer)
+    previewRevision++
+    previewStatus.value = undefined
+    previewBusy.value = false
+    serverError.value = ''
+    draftModel.value = addressChanged.value ? '' : props.selected
+    if (addressChanged.value && address && desktop?.ollamaTest) {
+      previewBusy.value = true
+      previewTimer = setTimeout(() => void previewModels(address), 350)
+    }
+  },
+  { flush: 'sync' },
+)
 
 // 외부 모델 선택 변경에 따른 편집 초안 동기화
 watch(
   () => props.selected,
   (selected) => {
-    draftModel.value = selected
+    if (!addressChanged.value) draftModel.value = selected
   },
 )
 
 // 컴포넌트 초기화 시 데스크톱 서버 설정 조회
 onMounted(() => {
-  if (desktop?.ollamaSettings) void updateServer('load')
+  if (desktop?.ollamaSettings) void loadSettings()
+})
+
+onScopeDispose(() => {
+  clearTimeout(previewTimer)
+  previewRevision++
 })
 </script>
 
@@ -203,233 +220,125 @@ onMounted(() => {
     max-width="810"
     card-test-id="ai-settings-dialog"
     :close-disabled="serverBusy"
-    :show-apply="showApply"
+    :show-apply="activeSection === 'ollama'"
     :apply-disabled="!canApply"
     apply-test-id="ai-settings-apply"
     @apply="apply"
   >
-    <v-container
-      fluid
-      class="pa-0"
-    >
-      <v-row
-        no-gutters
-        align="stretch"
+    <v-row no-gutters>
+      <v-col
+        cols="12"
+        sm="3"
+        class="pe-sm-3 mb-3 mb-sm-0"
       >
-        <!-- 좌측 설정 메뉴 -->
-        <v-col
-          cols="3"
-          class="border-e pe-3"
+        <v-list
+          tag="nav"
+          aria-label="AI 설정 항목"
+          density="compact"
+          bg-color="transparent"
+          class="pa-0"
+          nav
         >
-          <v-list
-            tag="nav"
-            aria-label="AI 설정 항목"
-            density="compact"
-            bg-color="transparent"
-            class="pa-0"
-            nav
+          <v-list-item
+            v-for="section in sections"
+            :key="section.id"
+            slim
+            :active="activeSection === section.id"
+            :disabled="serverBusy"
+            :aria-pressed="activeSection === section.id"
+            :color="activeSection === section.id ? 'primary' : undefined"
+            :variant="activeSection === section.id ? 'tonal' : 'text'"
+            rounded="lg"
+            role="button"
+            @click="activeSection = section.id"
           >
-            <v-list-item
-              v-for="section in sections"
-              :key="section.id"
-              slim
-              :active="activeSection === section.id"
-              :disabled="serverBusy"
-              :aria-pressed="activeSection === section.id"
-              :color="activeSection === section.id ? 'primary' : undefined"
-              :variant="activeSection === section.id ? 'tonal' : 'text'"
-              rounded="lg"
-              class="mb-1"
-              role="button"
-              @click="activeSection = section.id"
-            >
-              <template #prepend>
-                <v-icon
-                  :icon="[section.icon]"
-                  size="18"
-                />
-              </template>
-
-              <v-list-item-title class="text-caption font-weight-medium">
-                {{ section.label }}
-              </v-list-item-title>
-            </v-list-item>
-          </v-list>
-        </v-col>
-
-        <!-- 우측 설정 콘텐츠 -->
-        <v-col
-          cols="9"
-          class="ps-3"
-        >
-          <v-sheet
-            min-height="270"
-            color="transparent"
-          >
-            <!-- Ollama 서버 연결 설정 -->
-            <template v-if="activeSection === 'ollama'">
-              <v-card
-                v-if="desktop?.ollamaSettings"
-                variant="outlined"
-                rounded="lg"
-              >
-                <v-card-title class="text-caption font-weight-bold pa-3">
-                  서버 연결 설정
-                </v-card-title>
-
-                <v-divider />
-
-                <v-card-text class="pa-3">
-                  <v-row
-                    density="compact"
-                    align="center"
-                  >
-                    <v-col cols="12">
-                      <FormField
-                        layout="auto"
-                        label="서버 주소"
-                        :label-width="88"
-                        :input-id="addressInputId"
-                      >
-                        <v-text-field
-                          :id="addressInputId"
-                          v-model="draftAddress"
-                          variant="outlined"
-                          density="compact"
-                          hide-details
-                          placeholder="http://192.168.1.50:11434"
-                          inputmode="url"
-                          autocomplete="off"
-                          spellcheck="false"
-                          :disabled="serverBusy"
-                          data-testid="ai-ollama-address"
-                          @update:model-value="serverNotice = undefined"
-                        />
-                      </FormField>
-                    </v-col>
-
-                    <v-col cols="12">
-                      <v-sheet
-                        color="transparent"
-                        class="d-flex align-center ga-2"
-                      >
-                        <v-sheet
-                          width="88"
-                          color="transparent"
-                          class="flex-shrink-0 text-caption text-medium-emphasis"
-                        >
-                          현재 적용 주소
-                        </v-sheet>
-
-                        <v-sheet
-                          color="transparent"
-                          class="text-caption text-break"
-                        >
-                          {{ serverAddress || '—' }}
-                        </v-sheet>
-                      </v-sheet>
-                    </v-col>
-
-                    <v-col cols="12">
-                      <v-sheet
-                        color="transparent"
-                        class="d-flex align-center ga-2"
-                      >
-                        <v-sheet
-                          width="88"
-                          color="transparent"
-                          class="flex-shrink-0 text-caption text-medium-emphasis"
-                        >
-                          환경 기본 주소
-                        </v-sheet>
-
-                        <v-sheet
-                          color="transparent"
-                          class="text-caption text-break"
-                        >
-                          {{ defaultAddress || '—' }}
-                        </v-sheet>
-                      </v-sheet>
-                    </v-col>
-                  </v-row>
-
-                  <v-progress-linear
-                    v-if="serverBusy"
-                    indeterminate
-                    color="primary"
-                    class="mt-3"
-                  />
-
-                  <v-alert
-                    v-if="serverNotice"
-                    :type="serverNotice.error ? 'error' : 'success'"
-                    :text="serverNotice.text"
-                    variant="tonal"
-                    density="compact"
-                    class="mt-3 text-caption"
-                    :role="serverNotice.error ? 'alert' : 'status'"
-                  />
-                </v-card-text>
-
-                <v-divider />
-
-                <v-card-actions class="justify-end flex-wrap ga-1 px-3 py-2">
-                  <v-btn
-                    :prepend-icon="[mdiRefresh]"
-                    text="환경 기본 주소"
-                    size="small"
-                    variant="text"
-                    class="text-none"
-                    :disabled="serverBusy || !defaultAddress || draftAddress === defaultAddress"
-                    @click="useDefaultAddress"
-                  />
-
-                  <v-btn
-                    :prepend-icon="[mdiLanConnect]"
-                    text="연결 확인"
-                    size="small"
-                    color="primary"
-                    variant="tonal"
-                    class="text-none"
-                    :disabled="serverBusy || !draftAddress.trim() || !desktop?.ollamaTest"
-                    @click="updateServer('test')"
-                  />
-                </v-card-actions>
-              </v-card>
-
-              <v-alert
-                v-else
-                type="info"
-                variant="tonal"
-                density="compact"
-                text="서버 주소 설정은 TS_MGS 데스크톱에서 사용할 수 있습니다."
-                class="text-caption"
+            <template #prepend>
+              <v-icon
+                :icon="[section.icon]"
+                size="18"
               />
             </template>
+            <v-list-item-title>{{ section.label }}</v-list-item-title>
+          </v-list-item>
+        </v-list>
+      </v-col>
 
-            <!-- 설치 모델 목록 및 선택 -->
-            <AssistantModelPicker
-              v-else-if="activeSection === 'models'"
-              v-model="draftModel"
-              :models="models"
-              :loading="loading"
-              :error="modelError"
-            />
+      <v-col
+        cols="12"
+        sm="9"
+        class="ps-sm-3"
+      >
+        <div v-show="activeSection === 'ollama'">
+          <v-card
+            v-if="desktop?.ollamaSettings"
+            variant="outlined"
+            class="mb-4"
+          >
+            <v-card-title class="text-body-2 font-weight-bold">Ollama 서버</v-card-title>
+            <v-card-text>
+              <OllamaAddressField
+                :key="addressFormKey"
+                :initial-address="draftAddress"
+                :disabled="serverBusy"
+                @address="draftAddress = $event"
+              />
+              <div class="mt-3 text-caption text-break">
+                현재 적용 주소 {{ serverAddress || '—' }}
+              </div>
+            </v-card-text>
+            <v-card-actions class="justify-end flex-wrap">
+              <v-btn
+                :prepend-icon="[mdiRefresh]"
+                text="환경 기본 주소"
+                size="small"
+                variant="text"
+                :disabled="serverBusy || !defaultAddress"
+                @click="resetAddress(defaultAddress)"
+              />
+              <v-btn
+                :prepend-icon="[mdiLanConnect]"
+                text="연결 확인"
+                size="small"
+                variant="tonal"
+                color="primary"
+                :disabled="serverBusy || !draftAddress || !desktop?.ollamaTest"
+                @click="checkConnection"
+              />
+            </v-card-actions>
+          </v-card>
 
-            <!-- Blender 연동 설정 -->
-            <BlenderSettings v-else-if="desktop?.blenderStatus" />
+          <div class="d-flex align-center ga-2 mb-2">
+            <h3 class="text-body-2 font-weight-bold">AI 모델</h3>
+            <span
+              v-if="showModelPicker && !pickerLoading && (!pickerError || pickerModels.length)"
+              class="text-caption text-medium-emphasis"
+            >
+              {{ pickerModels.length }}개 설치됨
+            </span>
+          </div>
+          <AssistantModelPicker
+            v-if="showModelPicker"
+            :key="draftAddress"
+            v-model="draftModel"
+            :models="pickerModels"
+            :loading="pickerLoading"
+            :error="pickerError"
+            :pending-server="addressChanged"
+          />
+        </div>
 
-            <v-alert
-              v-else
-              type="info"
-              variant="tonal"
-              density="compact"
-              text="Blender 연동은 TS_MGS 데스크톱에서 사용할 수 있습니다."
-              class="text-caption"
-            />
-          </v-sheet>
-        </v-col>
-      </v-row>
-    </v-container>
+        <template v-if="activeSection === 'blender'">
+          <BlenderSettings v-if="desktop?.blenderStatus" />
+          <v-alert
+            v-else
+            type="info"
+            variant="tonal"
+            density="compact"
+            text="Blender 연동은 TS_MGS 데스크톱에서 사용할 수 있습니다."
+            class="text-caption"
+          />
+        </template>
+      </v-col>
+    </v-row>
   </AppDialog>
 </template>

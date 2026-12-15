@@ -5,10 +5,12 @@
  * 작성일자: 2026-12-11
  */
 import type {
+  AssistantModel,
   AssistantStatus,
   AssistantToolCall,
 } from '../../src/shared/desktop/assistant.d.ts' with { 'resolution-mode': 'import' }
 import { readChatStream } from './chatStream.cjs'
+import { describeModel } from './capabilities.cjs'
 import { hasCode } from '../file-error.cjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -59,7 +61,11 @@ interface ModelInfo {
 }
 interface Responses {
   '/api/tags': { models: ModelInfo[] }
-  '/api/show': { capabilities?: string[]; model_info?: Record<string, string | number> }
+  '/api/show': {
+    capabilities?: string[]
+    model_info?: Record<string, string | number>
+    thinking?: unknown
+  }
   '/api/chat': {
     done: boolean
     done_reason?: string
@@ -178,13 +184,58 @@ const requestJson = async <K extends keyof Responses>(
 }
 
 /**
+ * 모델별 상세 조회에 실패해도 설치 목록을 사용할 수 있도록 제한 시간 안에서 기능 정보 보완
+ * @param models 설치 목록에 포함된 모델 정보
+ * @param address 설치 목록을 읽은 Ollama 서버 주소
+ */
+const addModelFeatures = async (models: AssistantModel[], address: string) => {
+  const signal = AbortSignal.timeout(3500)
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(4, models.length) }, async () => {
+      while (!signal.aborted && next < models.length) {
+        const model = models[next++]
+        try {
+          const info = await requestJson('/api/show', {
+            method: 'POST',
+            body: JSON.stringify({ model: model.name }),
+            address,
+            signal,
+            timeout: 2000,
+          })
+          const { text, vision, tools, thinking, thinkingLevels, embedding, context } =
+            describeModel(info)
+          const levels = ['low', 'medium', 'high'] as const
+          model.features = {
+            text,
+            vision,
+            tools,
+            thinking,
+            thinkingLevels: levels.filter((level) => thinkingLevels[level] !== undefined),
+            embedding,
+            context,
+          }
+        } catch {
+          // 일부 모델의 상세 조회 오류가 나머지 모델 선택을 막지 않도록 기본 정보 유지
+        }
+      }
+    }),
+  )
+}
+
+/**
  * 설치 모델 목록을 확인하는 사용자용 연결 상태 조회
+ * @param address 목록을 조회할 Ollama 서버 주소
+ * @param includeFeatures 전체 모델 기능의 조회 여부 또는 상세 정보가 필요한 모델명
  * @returns 설치 모델과 기본 모델 및 사용 가능 상태
  */
-const aiStatus = async (address?: string): Promise<AssistantStatus> => {
+const aiStatus = async (
+  address = serverAddress,
+  includeFeatures: boolean | string = false,
+): Promise<AssistantStatus> => {
   const data = await requestJson('/api/tags', { timeout: 8000, address })
   if (!Array.isArray(data?.models)) throw new Error('Ollama 서버의 모델 목록을 확인할 수 없습니다.')
-  const models = data.models
+  const models: AssistantModel[] = data.models
     .filter((item) => typeof (item?.name ?? item?.model) === 'string')
     .map((item) => ({
       name: item.name ?? item.model ?? '',
@@ -192,6 +243,12 @@ const aiStatus = async (address?: string): Promise<AssistantStatus> => {
       parameterSize: item.details?.parameter_size ?? '',
       quantization: item.details?.quantization_level ?? '',
     }))
+  if (includeFeatures === true) await addModelFeatures(models, address)
+  else if (typeof includeFeatures === 'string') {
+    const selected = models.find(({ name }) => name === includeFeatures)
+    if (selected) await addModelFeatures([selected], address)
+  }
+
   return { ready: models.length > 0, defaultModel, models }
 }
 

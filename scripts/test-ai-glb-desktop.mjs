@@ -17,8 +17,12 @@ const root = path.resolve(import.meta.dirname, '..')
 const data = await mkdtemp(path.join(tmpdir(), 'ts-mgs-ai-glb-desktop-'))
 const exportPath = path.join(data, '작업대 export.glb')
 const project = path.join(data, '!BEM_SOFT', '현장', 'RCS', '라인', 'MAP')
-const originalServer = createServer((_request, response) => {
+const originalServer = createServer((request, response) => {
   response.setHeader('content-type', 'application/json')
+  if (request.url === '/api/show') {
+    response.writeHead(404).end(JSON.stringify({ error: 'model details unavailable' }))
+    return
+  }
   response.end(JSON.stringify({ models: [{ name: 'original-model' }] }))
 })
 const specification = {
@@ -48,6 +52,7 @@ const observations = []
 const plans = []
 const revisions = []
 let failRegeneration = false
+let targetModels = [{ name: 'test-model' }, { name: 'test-embed' }]
 const server = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
@@ -58,9 +63,14 @@ const server = createServer(async (request, response) => {
   if (properties?.removeObjects) revisions.push(body.messages)
   const output =
     request.url === '/api/tags'
-      ? { models: [{ name: 'test-model' }] }
+      ? { models: targetModels }
       : request.url === '/api/show'
-        ? { capabilities: ['completion', 'vision'] }
+        ? body.model === 'test-embed'
+          ? { capabilities: ['embedding'] }
+          : {
+              capabilities: ['completion', 'vision', 'tools', 'thinking'],
+              model_info: { 'fixture.context_length': 32768 },
+            }
         : {
             done: true,
             message: {
@@ -137,8 +147,8 @@ try {
         }),
     ),
   )
-  const originalAddress = `http://127.0.0.1:${originalServer.address().port}`
-  const targetAddress = `http://127.0.0.1:${server.address().port}`
+  const originalAddress = `http://localhost:${originalServer.address().port}`
+  const targetAddress = `http://localhost:${server.address().port}`
   const env = { ...process.env, PUBLIC: data, TS_MGS_AI_URL: originalAddress }
   delete env.ELECTRON_RUN_AS_NODE
   const useSource = process.argv.includes('--source')
@@ -210,26 +220,142 @@ try {
 
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
+  const settings = page.getByTestId('ai-settings-dialog')
   assert.equal(await page.getByRole('button', { name: 'GLB 생성', exact: true }).count(), 0)
   assert.equal(await page.evaluate(() => 'image3dSettings' in window.desktop), false)
-  const address = page.getByRole('textbox', { name: '서버 주소' })
+  /** 실행 중인 창에서 주소 입력과 모델 및 적용 버튼 조회 */
+  const port = () => page.getByRole('textbox', { name: '포트', exact: true })
+  const host = () => page.getByRole('textbox', { name: 'IP / 도메인', exact: true })
+  const applySettings = () => page.getByTestId('ai-settings-apply')
+  const originalModel = () => page.locator('[data-model="original-model"]')
+  const targetModel = () => page.locator('[data-model="test-model"]')
+  await originalModel().click()
+  await originalModel().getByText('기능 정보 없음', { exact: true }).waitFor()
+  assert.equal(await settings.getByRole('combobox', { name: '주소 유형' }).count(), 0)
+  assert.equal(
+    await settings
+      .locator('.v-chip')
+      .filter({ hasText: /^Ollama$/ })
+      .count(),
+    0,
+  )
+
+  const rows = await settings
+    .locator('label')
+    .filter({ hasText: /^(프로토콜|IP \/ 도메인|포트)$/ })
+    .evaluateAll((labels) =>
+      labels.map((label) => ({
+        label: label.getBoundingClientRect().toJSON(),
+        input: label.nextElementSibling.getBoundingClientRect().toJSON(),
+      })),
+    )
+  assert.equal(rows.length, 3)
+  for (const [index, row] of rows.entries()) {
+    assert.ok(row.label.right < row.input.left)
+    assert.equal(row.input.left, rows[0].input.left)
+    if (index) assert.ok(rows[index - 1].input.bottom <= row.input.top)
+  }
+  const heading = await settings
+    .getByRole('heading', { name: 'AI 모델', exact: true })
+    .boundingBox()
+  const modelCount = await settings.getByText('1개 설치됨', { exact: true }).boundingBox()
+  assert.ok(heading && modelCount)
+  assert.ok(modelCount.x > heading.x + heading.width && Math.abs(modelCount.y - heading.y) <= 4)
+
+  await applySettings().click()
+  await page.getByTestId('ai-settings').click()
+  await page.getByText(`현재 적용 주소 ${originalAddress}`, { exact: true }).waitFor()
+  assert.equal(await host().inputValue(), 'localhost')
+  for (const invalidHost of [
+    '256.0.0.1',
+    'localhost/api',
+    'http://localhost',
+    'localhost:11434',
+    '[::1]:11434',
+  ]) {
+    await host().fill(invalidHost)
+    await page.getByText('올바른 IP 주소 또는 도메인을 입력해 주세요.').waitFor()
+    assert.equal(await applySettings().isDisabled(), true)
+  }
+  await host().fill('127.0.0.1')
+  await port().fill('11434')
+  const portField = settings.locator('.v-number-input--stacked')
+  const increase = portField.getByTestId('increment')
+  const decrease = portField.getByTestId('decrement')
+  const [portBox, up, down] = await Promise.all(
+    [port(), increase, decrease].map((field) => field.boundingBox()),
+  )
+  assert.ok(portBox && up && down && up.y < down.y && up.x >= portBox.x + portBox.width)
+  await increase.click()
   await page.waitForFunction(
-    (value) =>
-      document.querySelector('input[placeholder="http://192.168.1.50:11434"]')?.value === value,
+    () => document.querySelector('.v-number-input input')?.value === '11435',
+  )
+  await decrease.click()
+  await page.waitForFunction(
+    () => document.querySelector('.v-number-input input')?.value === '11434',
+  )
+  await port().fill('12e3')
+  assert.equal(await port().inputValue(), '11434')
+  await port().pressSequentially('a.-+')
+  assert.equal(await port().inputValue(), '11434')
+  await port().fill('65536')
+  assert.equal(await port().inputValue(), '11434')
+  await page.getByText('포트는 1부터 65535까지 입력해 주세요.').waitFor()
+  assert.equal(await applySettings().isDisabled(), true)
+  const protocol = page.getByRole('combobox', { name: '프로토콜' })
+  const protocolField = settings.locator('.v-select').filter({ has: protocol }).locator('.v-field')
+  await protocolField.click()
+  await page.getByRole('option', { name: 'HTTPS', exact: true }).click()
+  await settings
+    .locator('.v-select__selection-text')
+    .filter({ hasText: /^HTTPS$/ })
+    .waitFor()
+  await protocol.press('ArrowDown')
+  await page.getByRole('option', { name: 'HTTP', exact: true }).click()
+  await settings
+    .locator('.v-select__selection-text')
+    .filter({ hasText: /^HTTP$/ })
+    .waitFor()
+  await port().fill(new URL(targetAddress).port)
+  await targetModel().click()
+  for (const label of ['대화', '이미지 분석', '도구 호출', '추론 모드', '최대 문맥 32,768 토큰']) {
+    await targetModel().getByText(label, { exact: true }).waitFor()
+  }
+  await page
+    .locator('[data-model="test-embed"]')
+    .getByText('임베딩 전용', { exact: true })
+    .waitFor()
+  assert.equal(await originalModel().count(), 0)
+  await page.getByRole('button', { name: '취소', exact: true }).click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('mgs-ai-model')), 'original-model')
+  assert.equal(
+    await page.evaluate(async () => (await window.desktop.ollamaSettings()).address),
     originalAddress,
   )
-  await address.fill('file:///example')
-  await page.getByRole('button', { name: '연결 확인' }).click()
+
+  // 같은 화면에 표시된 후보가 서버에서 사라졌을 때 저장된 주소 보존 검증
+  await page.getByTestId('ai-settings').click()
+  await port().fill(new URL(targetAddress).port)
+  await targetModel().click()
+  targetModels = []
+  await applySettings().click()
   await page
-    .getByText('Ollama 서버 주소를 http:// 또는 https://로 시작하는 호스트 주소로 입력하세요.')
+    .getByText('선택한 모델이 이 서버에 없습니다. 설치 모델 목록을 다시 확인해 주세요.')
     .waitFor()
-  await address.fill(targetAddress)
+  assert.equal(
+    await page.evaluate(async () => (await window.desktop.ollamaSettings()).address),
+    originalAddress,
+  )
+  await assert.rejects(readFile(path.join(data, 'ollama.json'), 'utf8'), { code: 'ENOENT' })
+  targetModels = [{ name: 'test-model' }]
   await page.getByRole('button', { name: '연결 확인' }).click()
-  await page.getByText('연결 확인 완료 · 설치 모델 1개').waitFor()
-  await page.getByTestId('ai-settings-apply').click()
-  await page.getByText('서버 주소 적용 완료 · 설치 모델 1개').waitFor()
-  assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), 'test-model')
-  console.log('Ollama 서버 주소와 모델 목록 전환 통과')
+  await targetModel().click()
+  await applySettings().click()
+  await page.getByTestId('ai-settings-dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => localStorage.getItem('mgs-ai-model')), 'test-model')
+  console.log(
+    'Ollama 미적용 주소 목록 조회, 취소, 변경된 모델 목록 검증 및 주소와 모델 동시 적용 통과',
+  )
   const exited = new Promise((resolve) => {
     app.process().once('exit', resolve)
   })
@@ -250,13 +376,22 @@ try {
   await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-settings').click()
-  const restoredAddress = page.getByRole('textbox', { name: '서버 주소' })
+  await targetModel().waitFor()
+  assert.equal(await targetModel().getAttribute('aria-pressed'), 'true')
+  targetModels = [{ name: 'available-model' }]
+  await page.getByRole('button', { name: '연결 확인' }).click()
+  await page.getByText('선택한 모델이 이 서버에 없습니다. 사용할 모델을 선택해 주세요.').waitFor()
+  await page.locator('[data-model="available-model"]').waitFor()
+  targetModels = [{ name: 'test-model' }]
+  await page.getByRole('button', { name: '연결 확인' }).click()
+  await targetModel().waitFor()
   await page.getByRole('button', { name: '환경 기본 주소' }).click()
-  assert.equal(await restoredAddress.inputValue(), originalAddress)
+  assert.equal(await port().inputValue(), new URL(originalAddress).port)
   assert.equal(
     JSON.parse(await readFile(path.join(data, 'ollama.json'), 'utf8')).address,
     targetAddress,
   )
+  await originalModel().waitFor()
   await page.getByRole('button', { name: 'Blender', exact: true }).click()
   await page.getByRole('button', { name: '연동 테스트' }).click()
   await page.getByText('GLB 생성 및 검증을 완료했습니다.').waitFor({ timeout: 45000 })

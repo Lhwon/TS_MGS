@@ -31,18 +31,25 @@ export const registerAssistant = async ({ handle }: Bridge, userData: string) =>
     if (!hasCode(error, 'ENOENT')) console.warn('Ollama 주소 설정을 읽을 수 없습니다.')
   }
 
-  handle('ai:status', async () => {
-    return { ...(await aiStatus()), glbAvailable: true }
+  handle('ai:status', async (_event, includeFeatures) => {
+    const detail =
+      typeof includeFeatures === 'string' && includeFeatures.length <= 200
+        ? includeFeatures
+        : includeFeatures === true
+    return { ...(await aiStatus(undefined, detail)), glbAvailable: true }
   })
   handle('ai:ollama-settings', () => {
     return aiAddress()
   })
   handle('ai:ollama-test', (_event, address) => {
-    return aiStatus(normalizeAiAddress(address))
+    return aiStatus(normalizeAiAddress(address), true)
   })
-  handle('ai:ollama-apply', async (_event, input) => {
+  handle('ai:ollama-apply', async (_event, input, model) => {
     const address = normalizeAiAddress(input)
     const status = await aiStatus(address)
+    if (model !== undefined && !status.models.some(({ name }) => name === model))
+      throw new Error('선택한 모델이 이 서버에 없습니다. 설치 모델 목록을 다시 확인해 주세요.')
+
     const temporary = `${ollamaSettingsPath}.${randomUUID()}`
     try {
       await mkdir(path.dirname(ollamaSettingsPath), { recursive: true })

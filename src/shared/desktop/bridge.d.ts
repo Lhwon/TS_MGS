@@ -8,6 +8,7 @@ import type { SceneFile, SceneResource } from '@bem/map3d/scene-types'
 import type {
   AssistantHistory,
   AssistantStatus,
+  AssistantThink,
   AssistantTurn,
   DrawingVision,
   CadDrawingSummary,
@@ -72,10 +73,13 @@ export interface DesktopMapProject {
 }
 export interface DesktopBridge {
   apiVersion?: number
-  aiStatus?(): Promise<AssistantStatus>
+  aiStatus?(includeFeatures?: boolean | string): Promise<AssistantStatus>
   ollamaSettings?(): Promise<{ address: string; defaultAddress: string }>
   ollamaTest?(address: string): Promise<AssistantStatus>
-  ollamaApply?(address: string): Promise<{
+  ollamaApply?(
+    address: string,
+    model?: string,
+  ): Promise<{
     address: string
     status: AssistantStatus
   }>
@@ -83,12 +87,14 @@ export interface DesktopBridge {
     id: string
     prompt: string
     model?: string
+    think?: AssistantThink
     context: string
     history: AssistantHistory[]
   }): Promise<AssistantTurn>
   onAiText?(callback: (event: { id: string; text: string }) => void): () => void
   aiAnalyzeDrawing?(payload: {
     model?: string
+    think?: AssistantThink
     id: string
     image: string
     task?: 'overview' | 'objects'

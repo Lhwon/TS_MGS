@@ -60,17 +60,20 @@ try {
   await page.getByTestId('map-project-dialog').waitFor({ state: 'hidden' })
   await page.getByTestId('open-ai').click()
   const model = process.env.TS_MGS_TEST_LLM
+  await page.getByTestId('ai-settings').click()
+  const settings = page.getByTestId('ai-settings-dialog')
   if (model) {
-    await page.getByRole('button', { name: 'AI 모델 설정' }).click()
-    const settings = page.getByRole('dialog')
-    await settings.getByRole('button', { name: 'AI 모델', exact: true }).click()
     await settings.getByRole('textbox', { name: '모델 검색' }).fill(model)
     await settings.getByText(model, { exact: true }).click()
     await settings.getByTestId('ai-settings-apply').click()
-    await settings.waitFor({ state: 'hidden' })
-    assert.equal((await page.getByTestId('ai-selected-model').textContent()).trim(), model)
+    assert.equal(await page.evaluate(() => localStorage.getItem('mgs-ai-model')), model)
+    console.log('추론 모델', model)
+  } else {
+    const selected = settings.locator('[data-model][aria-pressed="true"]')
+    console.log('추론 모델', await selected.getAttribute('data-model'))
+    await settings.getByRole('button', { name: '취소', exact: true }).click()
   }
-  console.log('추론 모델', (await page.getByTestId('ai-selected-model').textContent()).trim())
+  await settings.waitFor({ state: 'hidden' })
   if (files.length) {
     await page.getByTestId('drawing-file').setInputFiles(files)
     await page.getByTestId('drawing-attachment').last().waitFor()

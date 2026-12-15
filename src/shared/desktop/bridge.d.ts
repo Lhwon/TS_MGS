@@ -74,6 +74,9 @@ export interface DesktopMapProject {
 export interface DesktopBridge {
   apiVersion?: number
   aiStatus?(includeFeatures?: boolean | string): Promise<AssistantStatus>
+  prepareAssistantWindow?(): Promise<string | null>
+  openAssistantLink?(url: string): Promise<void>
+  onAssistantWindowClosed?(listener: (name: string) => void): () => void
   ollamaSettings?(): Promise<{ address: string; defaultAddress: string }>
   ollamaTest?(address: string): Promise<AssistantStatus>
   ollamaApply?(
@@ -207,6 +210,8 @@ export interface IpcRequests {
   'scene:save': DesktopApi['saveScene']
   'scene:export': DesktopApi['exportScene']
   'ai:status': DesktopApi['aiStatus']
+  'ai:prepare-chat-window': DesktopApi['prepareAssistantWindow']
+  'ai:open-chat-link': DesktopApi['openAssistantLink']
   'ai:propose': DesktopApi['aiPropose']
   'ai:drawing': DesktopApi['aiAnalyzeDrawing']
   'ai:cad-drawing': (path: string) => ReturnType<DesktopApi['aiReadCad']>

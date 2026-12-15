@@ -26,6 +26,16 @@ const send = <K extends keyof IpcEvents>(channel: K, ...args: Parameters<IpcEven
 const desktop: DesktopApi = {
   apiVersion: 2,
   aiStatus: (includeFeatures) => invoke('ai:status', includeFeatures),
+  prepareAssistantWindow: () => invoke('ai:prepare-chat-window'),
+  openAssistantLink: (url) => invoke('ai:open-chat-link', url),
+  onAssistantWindowClosed: (listener) => {
+    /** 열린 창의 이름과 종료 알림을 렌더러에 전달 */
+    const onClosed = (_event: IpcRendererEvent, name: unknown) => {
+      if (typeof name === 'string') listener(name)
+    }
+    ipcRenderer.on('ai:chat-window-closed', onClosed)
+    return () => ipcRenderer.removeListener('ai:chat-window-closed', onClosed)
+  },
   ollamaSettings: () => invoke('ai:ollama-settings'),
   ollamaTest: (address) => invoke('ai:ollama-test', address),
   ollamaApply: (address, model) => invoke('ai:ollama-apply', address, model),

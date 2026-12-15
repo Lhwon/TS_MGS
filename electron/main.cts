@@ -14,6 +14,7 @@ import { cancelAi, cancelAll } from './ai/requests.cjs'
 import { createGlbService } from './ai/glb/service.cjs'
 import { createBridge } from './ipc/bridge.cjs'
 import { registerAssistant } from './ipc/assistant.cjs'
+import { registerAssistantWindow } from './ipc/assistantWindow.cjs'
 import { registerGlb } from './ipc/glb.cjs'
 import { registerMap } from './ipc/map.cjs'
 import { registerScene } from './ipc/scene.cjs'
@@ -98,7 +99,7 @@ app.whenReady().then(async () => {
       app.quit()
     })
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  registerAssistantWindow(bridge, window, (url) => shell.openExternal(url))
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== entryURL) event.preventDefault()
   })

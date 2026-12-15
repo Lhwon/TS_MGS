@@ -5,7 +5,8 @@
   작성일자: 2026-12-04
 -->
 <script setup lang="ts">
-import { useId, type Component } from 'vue'
+import { computed, useId, type Component } from 'vue'
+import { VDefaultsProvider } from 'vuetify/components'
 
 interface AppDialogProps {
   // 팝업 제목 및 버튼 표시 문구
@@ -15,6 +16,7 @@ interface AppDialogProps {
   danger?: boolean
   errorIcon?: boolean
   hideCancel?: boolean
+  attach?: boolean | string | HTMLElement
   closeLabel?: string
   cancelLabel?: string
   applyLabel?: string
@@ -63,6 +65,19 @@ const emit = defineEmits<{
 // 팝업 제목과 대화상자의 접근성 연결
 const titleId = useId()
 
+// 별도 문서에 열린 팝업의 선택 목록과 툴팁도 같은 창으로 전달
+const popupDefaults = computed(() => {
+  const attach = props.attach
+  if (!attach || typeof attach !== 'object') return
+  const menu = { attach, transition: false }
+  return {
+    VMenu: menu,
+    VTooltip: menu,
+    VSelect: { menuProps: menu },
+    VAutocomplete: { menuProps: menu },
+  }
+})
+
 /**
  * 닫기 및 취소 버튼과 Escape 입력에 대한 공통 종료 처리
  * 닫기가 제한된 상태에서는 팝업 유지
@@ -88,6 +103,7 @@ const apply = () => {
   <v-dialog
     v-bind="$attrs"
     :model-value="open"
+    :attach="attach"
     :aria-labelledby="titleId"
     :scrim="!!blocking"
     persistent
@@ -95,99 +111,101 @@ const apply = () => {
     scrollable
     @keydown.esc.stop.prevent="close"
   >
-    <v-card
-      class="app-dialog pa-0"
-      :data-testid="cardTestId"
-    >
-      <!-- 팝업 제목 및 닫기 버튼 -->
-      <v-card-item class="popup-drag-handle px-4 py-2">
-        <template
-          v-if="titleIcon"
-          #prepend
-        >
-          <v-icon
-            :icon="titleIcon"
-            :color="danger || errorIcon ? 'error' : 'primary'"
-            size="20"
-          />
-        </template>
-        <v-card-title
-          :id="titleId"
-          :title="title"
-          class="app-dialog-title font-weight-bold"
-        >
-          {{ title }}
-        </v-card-title>
+    <VDefaultsProvider :defaults="popupDefaults">
+      <v-card
+        class="app-dialog pa-0"
+        :data-testid="cardTestId"
+      >
+        <!-- 팝업 제목 및 닫기 버튼 -->
+        <v-card-item class="popup-drag-handle px-4 py-2">
+          <template
+            v-if="titleIcon"
+            #prepend
+          >
+            <v-icon
+              :icon="titleIcon"
+              :color="danger || errorIcon ? 'error' : 'primary'"
+              size="20"
+            />
+          </template>
+          <v-card-title
+            :id="titleId"
+            :title="title"
+            class="app-dialog-title font-weight-bold"
+          >
+            {{ title }}
+          </v-card-title>
 
-        <template #append>
-          <slot name="title-actions" />
+          <template #append>
+            <slot name="title-actions" />
+            <v-btn
+              v-if="!blocking || !closeDisabled"
+              type="button"
+              icon="mgs:close"
+              variant="text"
+              class="studio-icon"
+              :ripple="false"
+              :title="closeLabel"
+              :aria-label="closeLabel"
+              :disabled="closeDisabled"
+              @click="close"
+            />
+          </template>
+        </v-card-item>
+
+        <v-divider />
+
+        <!-- 동적 컴포넌트 또는 기본 슬롯 콘텐츠 -->
+        <v-card-text class="pa-4">
+          <component
+            :is="bodyComponent"
+            v-if="bodyComponent"
+            v-bind="bodyProps"
+          />
+
+          <slot v-else />
+        </v-card-text>
+
+        <v-divider v-if="showFooter" />
+
+        <!-- 공통 하단 버튼 및 추가 사용자 정의 액션 -->
+        <v-card-actions
+          v-if="showFooter"
+          class="flex-shrink-0 flex-wrap justify-end ga-2 px-4 py-3"
+        >
+          <v-spacer />
+
+          <slot name="actions" />
+
           <v-btn
-            v-if="!blocking || !closeDisabled"
             type="button"
-            icon="mgs:close"
             variant="text"
-            class="studio-icon"
-            :ripple="false"
-            :title="closeLabel"
-            :aria-label="closeLabel"
+            v-if="!hideCancel"
+            :text="cancelLabel"
+            min-width="72"
             :disabled="closeDisabled"
+            :data-testid="cancelTestId"
             @click="close"
           />
-        </template>
-      </v-card-item>
 
-      <v-divider />
-
-      <!-- 동적 컴포넌트 또는 기본 슬롯 콘텐츠 -->
-      <v-card-text class="pa-4">
-        <component
-          :is="bodyComponent"
-          v-if="bodyComponent"
-          v-bind="bodyProps"
-        />
-
-        <slot v-else />
-      </v-card-text>
-
-      <v-divider v-if="showFooter" />
-
-      <!-- 공통 하단 버튼 및 추가 사용자 정의 액션 -->
-      <v-card-actions
-        v-if="showFooter"
-        class="flex-shrink-0 flex-wrap justify-end ga-2 px-4 py-3"
-      >
-        <v-spacer />
-
-        <slot name="actions" />
-
-        <v-btn
-          type="button"
-          variant="text"
-          v-if="!hideCancel"
-          :text="cancelLabel"
-          min-width="72"
-          :disabled="closeDisabled"
-          :data-testid="cancelTestId"
-          @click="close"
-        />
-
-        <slot name="secondary" />
-        <v-btn
-          v-if="showApply"
-          :type="applyForm ? 'submit' : 'button'"
-          :form="applyForm"
-          :text="applyLabel"
-          :prepend-icon="applyIcon"
-          min-width="72"
-          :disabled="applyDisabled || applyLoading"
-          :loading="applyLoading"
-          :data-testid="applyTestId"
-          :color="danger ? 'error' : 'primary'"
-          variant="flat"
-          @click="apply"
-        />
-      </v-card-actions>
-    </v-card>
+          <slot name="secondary" />
+          <v-btn
+            v-if="showApply"
+            :type="applyForm ? 'submit' : 'button'"
+            :form="applyForm"
+            :text="applyLabel"
+            :prepend-icon="applyIcon"
+            min-width="72"
+            :disabled="applyDisabled || applyLoading"
+            :loading="applyLoading"
+            :data-testid="applyTestId"
+            :color="danger ? 'error' : 'primary'"
+            variant="flat"
+            @click="apply"
+          />
+        </v-card-actions>
+      </v-card>
+    </VDefaultsProvider>
   </v-dialog>
 </template>
 

@@ -17,6 +17,7 @@ import {
   pointText,
   outlineLabels,
   pointPairs,
+  vehicleContour,
   type Outline,
   type ContourKind,
 } from '../model/contourFiles.ts'
@@ -113,15 +114,7 @@ const useVehicle = () => {
   if (!reference.value || !group.value) return
   error.value = ''
   try {
-    const values = reference.value.split(';').filter((value) => value !== '')
-    if (!values.length || values.length % 2) throw Error('AGV 설정 좌표가 올바르지 않습니다.')
-    group.value.areas[0] = pointText(
-      pointPairs(
-        Array.from({ length: values.length / 2 }, (_, i) =>
-          values.slice(i * 2, i * 2 + 2).join(' '),
-        ).join('\n'),
-      ),
-    )
+    group.value.areas[0] = pointText(vehicleContour(reference.value))
     area.value = 0
   } catch (cause) {
     error.value = userMessage(cause, 'AGV 설정 좌표를 확인하세요.')

@@ -34,6 +34,16 @@ export const pointPairs = (text: string) =>
       return pair.map(nativeInteger)
     })
 
+/** AGV 설정의 세미콜론 구분 좌표를 차량 기준점 상대 좌표로 변환 */
+export const vehicleContour = (text: string) => {
+  const values = text.trim().replace(/;$/, '').split(';')
+  if (values.length % 2) throw Error('AGV 설정 좌표가 올바르지 않습니다.')
+  return Array.from({ length: values.length / 2 }, (_, i) => [
+    nativeInteger(values[i * 2]),
+    nativeInteger(values[i * 2 + 1]),
+  ])
+}
+
 /** 외곽선을 파일의 좌표 순서 그대로 편집기 입력으로 변환 */
 export const pointText = (pairs: number[][]) => pairs.map((pair) => pair.join('\t')).join('\n')
 

@@ -10,6 +10,7 @@ import {
   MAX_NODES,
   type MapDocument,
   type MapEdge,
+  type MapNode,
 } from '@/entities/map/model/map.ts'
 
 // Check Illegal Node에서 선택한 양 끝 번호를 포함하는 공백 구간
@@ -176,6 +177,46 @@ export const subdividePaths = (
   }
 }
 /**
+ * 편집기 및 JMAPX 계획 방향별로 탐색과 차량 진행각에 동일한 연결 목록 반환
+ * @param map 시험 대상 지도
+ * @param basis 연결 해석 기준
+ */
+export const pathConnections = (map: MapDocument, basis: 'editor' | 'planning') => {
+  if (basis === 'planning') return planningEdges(map)
+
+  const links: ReturnType<typeof planningEdges> = new Map()
+  for (const node of map.nodes) links.set(node.id, [])
+  for (const edge of map.edges) {
+    links.get(edge.from)?.push({ target: edge.to, edge, reverse: false })
+    if ((edge.direction ?? 1) === 1)
+      links.get(edge.to)?.push({ target: edge.from, edge, reverse: true })
+  }
+  return links
+}
+
+/**
+ * 차량 지정각과 역주행 설정을 반영하고 미지정 시 두 노드의 진행각 반환
+ * @param node 출발 노드
+ * @param next 연결 노드
+ * @param control 해당 진행 방향의 제어 설정
+ * @param inspection 수동 지정각을 유지하는 검사 여부
+ */
+export const vehicleHeading = (
+  node: MapNode,
+  next: MapNode,
+  control?: Record<string, number>,
+  inspection = false,
+) => {
+  const degree = control?.vehicleDegree
+  const angle =
+    degree !== undefined && degree >= 0
+      ? degree / 1000
+      : (Math.atan2(next.y - node.y, next.x - node.x) * 180) / Math.PI
+  const flip = control?.reverse === 1 && !(inspection && control.manualDegree === 1)
+  return (angle + (flip ? 180 : 360)) % 360
+}
+
+/**
  * 지정한 방향 기준의 최단 거리와 실제 노드 순서 계산
  * @param map 조회할 편집 문서
  * @param start 출발 노드 번호
@@ -212,16 +253,8 @@ export const shortestMapPath = (
     adjacency.get(from)?.push({ to, distance })
   }
 
-  if (basis === 'planning') {
-    // 원본 형식의 계획 방향을 저장 모듈과 같은 규칙으로 확인
-    for (const [from, connections] of planningEdges(map)) {
-      for (const { target, edge } of connections) append(from, target, edge)
-    }
-  } else {
-    for (const edge of map.edges) {
-      append(edge.from, edge.to, edge)
-      if ((edge.direction ?? 1) === 1) append(edge.to, edge.from, edge)
-    }
+  for (const [from, connections] of pathConnections(map, basis)) {
+    for (const { target, edge } of connections) append(from, target, edge)
   }
 
   const distances = new Map<number, number>([[start, 0]])

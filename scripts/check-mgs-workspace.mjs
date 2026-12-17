@@ -29,11 +29,27 @@ const server = await createServer({
           ? source.replace(
               '  return {\n    capture,',
               String.raw`
+  ;(window as any).__mgsGridVisible = () => grid.visible
   ;(window as any).__mgsProject = (x: number, y: number) => {
     camera.updateMatrixWorld()
     const point = new THREE.Vector3(x, y, 0).project(camera)
     const rect = renderer.domElement.getBoundingClientRect()
     return { x: rect.left + (1 + point.x) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 }
+  }
+  ;(window as any).__mgsPlanContour = () => pathBodies?.geometry.getAttribute('position').count
+  ;(window as any).__mgsPlanVehicles = () => {
+    if (!pathVehicles.visible || pathVehicles.parent !== scene) return []
+    if (!pathBodies || pathBodies.parent !== scene || pathBodies.count * verticesPerVehicle !== pathVehicles.geometry.drawRange.count)
+      throw Error('차량 본체와 외곽선 재생 단계 불일치')
+    const positions = pathVehicles.geometry.getAttribute('position')
+    const frames = []
+    for (let i = 0; i < pathVehicles.geometry.drawRange.count; i += verticesPerVehicle) {
+      const x = positions.getX(i + 8)
+      const y = positions.getY(i + 8)
+      const angle = Math.atan2(positions.getY(i + 9) - y, positions.getX(i + 9) - x)
+      frames.push([x + pathVehicles.position.x, y + pathVehicles.position.y, Math.round(angle * 180 / Math.PI)])
+    }
+    return frames
   }
   ;(window as any).__mgsNodePreview = () => {
     if (!nodePlacementPoint.visible) return null
@@ -75,6 +91,52 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle' })
   await page.getByTestId('mgs-workspace').waitFor()
+
+  // 시스템 설정 취소와 적용 및 재시작 시 언어와 테마 복원 검증
+  const gear = page.getByTestId('open-system-settings')
+  const system = page.getByTestId('system-settings')
+  const gridButton = page.getByTestId('map-grid-toggle')
+  await gear.click()
+  await system.waitFor({ timeout: 4000 })
+  assert.equal(await page.locator('.studio-menu:visible').count(), 0)
+  await system.getByTestId('language-en').click()
+  await system.getByTestId('theme-dark').click()
+  await page.getByTestId('system-settings-cancel').click()
+  await system.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ko')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+  await gear.click()
+  await system.getByTestId('language-en').click()
+  await system.getByTestId('theme-dark').click()
+  await page.getByTestId('system-settings-apply').click()
+  await system.waitFor({ state: 'hidden' })
+  assert.equal(await gridButton.getAttribute('aria-label'), 'Show grid')
+  await page.reload({ waitUntil: 'networkidle' })
+  await gear.waitFor()
+  assert.equal(await gear.getAttribute('aria-label'), 'System settings')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en')
+  await gear.click()
+  await system.getByTestId('language-ko').click()
+  await system.getByTestId('theme-light').click()
+  await page.getByTestId('system-settings-apply').click()
+  await system.waitFor({ state: 'hidden' })
+  assert.equal(await gridButton.getAttribute('aria-label'), '격자 표시')
+
+  // 빠른 격자 전환과 GRID 리본이 동일한 지도 렌더링 상태를 공유하는지 검증
+  await gridButton.click()
+  await page.waitForFunction(() => !window.__mgsGridVisible(), null, { timeout: 4000 })
+  assert.equal(await gridButton.getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.locator('.studio-menu:visible').count(), 0)
+  await page.locator('[data-ribbon-tab="GRID"]').click()
+  const gridRibbon = page.getByTestId('mgs-quick').locator('[data-tool="TBT_show_grid"]')
+  assert.equal(await gridRibbon.getAttribute('aria-pressed'), 'false')
+  await gridRibbon.click()
+  await page.waitForFunction(() => window.__mgsGridVisible(), null, { timeout: 4000 })
+  assert.equal(await gridButton.getAttribute('aria-pressed'), 'true')
+  await page.locator('[data-ribbon-tab="Drawing"]').click()
+  console.log('System preferences, cancel, reload, grid and ribbon synchronization OK')
+
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const { emptyDocument, serializeLegacy, previewLegacy } =
@@ -201,6 +263,81 @@ try {
     )
   }
   await switchTab('View')
+  // 화면 폭에 따라 표시 항목이 같은 그룹 안에서만 이동하는지 확인
+  const viewGroups = await page.evaluate(async () => {
+    const { MGS_RIBBON } = await import('/src/features/map-editor/config/ribbon.ts')
+    return MGS_RIBBON.find((tab) => tab.name === 'View').groups.map((group) => ({
+      name: group.name,
+      ids: group.selector ? [group.selector] : group.buttons.map((button) => button.id),
+    }))
+  })
+
+  /** 그룹별 명령과 표시 제목을 실제 화면에서 조회 */
+  const readGroups = (container) =>
+    container.locator('[role="group"]').evaluateAll((groups) =>
+      groups.map((group) => ({
+        name: group.getAttribute('aria-label'),
+        heading: group.querySelector('.display-heading, strong')?.textContent.trim(),
+        ids: Array.from(group.querySelectorAll('[data-tool]'), (element) => element.dataset.tool),
+      })),
+    )
+
+  for (const width of [1920, 740, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await settle()
+    const direct = await readGroups(quick)
+    assert.ok(
+      await quick.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          Array.from(el.querySelectorAll('button[data-tool]')).every(
+            (item) =>
+              item.scrollWidth <= item.clientWidth + 1 &&
+              item.scrollHeight <= item.clientHeight + 1,
+          ),
+      ),
+      'View 리본 명령 잘림 방지',
+    )
+    const more = await overflow.isVisible()
+    if (width === 1920) {
+      assert.equal(more, false)
+      assert.deepEqual(
+        direct.map((group) => group.name),
+        viewGroups.map((group) => group.name),
+      )
+    }
+    if (more) {
+      await overflow.click()
+      await extras.waitFor()
+    }
+    const displayed = more ? direct.concat(await readGroups(extras)) : direct
+    assert.equal(displayed.length, viewGroups.length)
+    for (const group of viewGroups) {
+      assert.deepEqual(
+        displayed.find((item) => item.name === group.name),
+        { ...group, heading: group.name },
+      )
+    }
+    if (width !== 1440) {
+      const selector = (width === 1920 ? quick : extras).locator('[data-tool="portType"]')
+      if (width === 740) assert.match(await selector.innerText(), /LowHeight Port/)
+      await selector.locator('.v-field').click()
+      await page
+        .getByRole('option', { name: width === 1920 ? 'LowHeight Port' : '강조 없음', exact: true })
+        .click()
+      await settle()
+      assert.equal(
+        await page.evaluate(() => window.__mgsEditor.portDisplayType),
+        width === 1920 ? 'LowHeight Port' : '',
+      )
+    }
+    if (more && (await extras.isVisible())) {
+      await page.keyboard.press('Escape')
+      await extras.waitFor({ state: 'hidden' })
+    }
+    console.log('View groups', width, direct.length, displayed.length)
+  }
+
   /** 레이어 표시 변경 재현 */
   const changeLayer = async () => {
     await overflow.click()
@@ -405,7 +542,7 @@ try {
   await page.locator('.studio-menu').waitFor({ state: 'hidden' })
   assert.equal(
     await quick.getByTestId('port-mode').getAttribute('aria-label'),
-    '포트 편집 (E) · 지도 우클릭',
+    '포트 편집 (E) · MAP 우클릭',
   )
   await quick.getByTestId('more-tools').click()
   const tools = page.locator('.studio-menu:visible')
@@ -464,22 +601,48 @@ try {
   await tools.getByRole('button', { name: 'Path Plan Test' }).click()
   const plan = page.getByTestId('path-plan-test')
   await plan.waitFor()
-  for (const [x, y] of [
-    [-1200, -400],
-    [1200, 1200],
-  ]) {
+  await plan.evaluate(async (card) => {
+    const overlay = card.closest('.v-overlay__content')
+    await Promise.all(overlay.getAnimations().map((transition) => transition.finished))
+  })
+  /** 경로 시험 팝업을 연 상태에서 실제 지도 노드 클릭 */
+  const planClick = async (x, y, button) => {
     const screen = await point(x, y)
     const target = await page.evaluate(({ x, y }) => {
       const element = document.elementFromPoint(x, y)
       return [element?.tagName, element?.className, element?.closest('[role="dialog"]')?.className]
     }, screen)
     assert.equal(target[0], 'CANVAS', JSON.stringify({ screen, target }))
-    await page.mouse.click(screen.x, screen.y)
+    await page.mouse.click(screen.x, screen.y, { button })
   }
+  await planClick(1200, 1200, 'right')
+  assert.deepEqual(await page.evaluate(() => [...window.__mgsEditor.pathPlanTargets]), [])
+  await planClick(-1200, -400, 'left')
+  assert.deepEqual(await page.evaluate(() => window.__mgsPlanVehicles()), [[-1200, -400, 0]])
+  await planClick(1200, 1200, 'right')
   assert.deepEqual(await page.evaluate(() => [...window.__mgsEditor.pathPlanTargets]), [1, 3])
   await plan.getByText('4,000 mm').waitFor({ timeout: 4000 })
   await page.waitForFunction(() => window.__mgsEditor.pathPlanPreview.length === 3)
+  assert.deepEqual(await page.evaluate(() => window.__mgsPlanVehicles()), [
+    [-1200, -400, 0],
+    [1200, -400, 90],
+    [1200, 1200, 90],
+  ])
+  // 단계별 재생, 도착점 변경, 새 출발점 선택과 도달 불가능한 경로의 잔상 검증
+  await plan.getByText('One step by step').click()
+  assert.equal(await page.evaluate(() => window.__mgsPlanVehicles().length), 1)
+  await plan.getByRole('button', { name: 'Next' }).click()
+  assert.equal(await page.evaluate(() => window.__mgsPlanVehicles().length), 2)
+  await plan.getByText('One step by step').click()
+  await planClick(1200, -400, 'right')
+  assert.deepEqual(await page.evaluate(() => [...window.__mgsEditor.pathPlanTargets]), [1, 2])
+  await planClick(1200, 1200, 'left')
+  assert.deepEqual(await page.evaluate(() => [...window.__mgsEditor.pathPlanTargets]), [3])
+  await planClick(-1200, -400, 'right')
+  await plan.getByText(/도달할 수 있는 경로가 없습니다/).waitFor({ timeout: 4000 })
+  assert.equal(await page.evaluate(() => window.__mgsPlanVehicles().length), 1)
   await plan.getByRole('button', { name: 'Close', exact: true }).click()
+  assert.deepEqual(await page.evaluate(() => window.__mgsPlanVehicles()), [])
 
   await page.getByTestId('tray-Problems').click()
   await page.getByRole('button', { name: 'Verify Blocking Data' }).click()
@@ -779,8 +942,18 @@ try {
   const beforeSwitch = await snapshot()
   await page.getByTestId('mode-facility').click()
   await page.locator('.facility-layout').waitFor()
+  await gear.click()
+  await system.waitFor()
+  await page.getByTestId('system-settings-cancel').click()
+  await system.waitFor({ state: 'hidden' })
+  const facilityGrid = page.getByTestId('facility-grid-toggle')
+  await facilityGrid.click({ timeout: 5000 })
+  assert.equal(await facilityGrid.getAttribute('aria-pressed'), 'false')
   await page.getByTestId('mode-map').click()
   await workspace.waitFor()
+  assert.equal(await gridButton.getAttribute('aria-pressed'), 'false')
+  await gridButton.click()
+  await page.waitForFunction(() => window.__mgsGridVisible(), null, { timeout: 4000 })
   assert.equal(await snapshot(), beforeSwitch)
   {
     // 편집 초안 수명과 선택 변경 및 실제 필드 이력 검증
@@ -925,13 +1098,26 @@ try {
     const preview = await page.evaluate(() => window.__mgsNodePreview())
     assert.equal(preview.x, original.x, '미리보기의 수직 정렬')
     assert.equal(preview.guideCount, 1)
+    const readout = workspace.locator('.map-placement-readout')
+    assert.equal(
+      await readout.locator('.placement-distance').innerText(),
+      `${preview.y - original.y} mm`,
+    )
+    assert.equal(
+      await readout.locator('.placement-point').innerText(),
+      `(${preview.x}, ${preview.y}) 90.0°`,
+    )
     await page.mouse.move(1, 1)
     assert.equal(await page.evaluate(() => window.__mgsNodePreview()), null)
+    assert.equal(await readout.isVisible(), false, '지도 바깥에서는 작도 치수 숨김')
     await clickAt(390, 200)
     const vertical = await lastNode()
     assert.equal(vertical.x, original.x, '연속 노드의 X 좌표 수직 정렬')
     assert.notEqual(vertical.y, original.y)
     assert.deepEqual(vertical, { x: preview.x, y: preview.y })
+    const nextPoint = await project(1300, 320)
+    await page.mouse.move(nextPoint.x, nextPoint.y)
+    assert.equal(await readout.locator('.placement-angle').innerText(), '90.0° - 90.0° → 0.0°')
     await clickAt(1300, 320)
     const horizontal = await lastNode()
     assert.equal(horizontal.y, vertical.y, '연속 노드의 Y 좌표 수평 정렬')
@@ -996,6 +1182,9 @@ try {
       })
     })
     await settle()
+    const curvePoint = await project(980, 400)
+    await page.mouse.move(curvePoint.x, curvePoint.y)
+    assert.equal(await readout.locator('.placement-distance').innerText(), 'R 500 mm')
     await clickAt(980, 400)
     assert.ok(
       await page.evaluate(() => window.__mgsEditor.document.nodes.some((n) => n.curve)),
@@ -1070,6 +1259,77 @@ try {
     )
     console.log('Overview focus and area selection without document edits OK')
   }
+  // JMAPX의 계획 방향으로 실제 출발 및 도착 선택과 Block PP 전환 검증
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.evaluate(async () => {
+    const { emptyDocument, serializeLegacy } = await import('/src/entities/map/index.ts')
+    const editor = window.__mgsEditor
+    const map = emptyDocument()
+    map.nodes = [
+      [0, 0],
+      [3000, 0],
+      [6000, 0],
+      [6000, 3000],
+      [6000, 6000],
+    ].map(([x, y], i) => ({
+      id: i + 1,
+      uid: i + 1,
+      realId: i + 1,
+      name: 'N' + (i + 1),
+      x,
+      y,
+    }))
+    map.edges = map.nodes.slice(1).map(({ id }) => ({
+      id: 'link-' + id,
+      from: id,
+      to: id - 1,
+      direction: 0,
+      drivingType: 1,
+    }))
+    editor.load(serializeLegacy(map).content, 'path-plan.jmapx')
+    editor.projectSettings.agv =
+      '[AGV_TYPE_01]\nwidth=1600\nheight=980\npoly_vhl=-800;-490;600;-490;800;-290;800;290;600;490;-800;490;'
+  })
+  await page.getByTestId('fit-map').click()
+  await settle()
+  await page.keyboard.press('p')
+  await plan.waitFor({ timeout: 4000 })
+  await settle()
+  assert.equal(await page.evaluate(() => window.__mgsEditor.pathPlanOpen), true)
+  await planClick(0, 0, 'left')
+  await planClick(6000, 6000, 'right')
+  const blockOption = plan.getByTestId('use-block-pp').locator('input')
+  assert.ok(await blockOption.isChecked())
+  assert.deepEqual(await page.evaluate(() => window.__mgsEditor.pathPlanTargets), [1, 5])
+  await plan.getByText('12,000 mm').waitFor({ timeout: 4000 })
+  await page.waitForFunction(() => window.__mgsPlanVehicles().length === 5, null, { timeout: 4000 })
+  const journey = await page.evaluate(() => window.__mgsPlanVehicles())
+  assert.deepEqual(
+    journey.map(([x, y]) => [x, y]),
+    [
+      [0, 0],
+      [3000, 0],
+      [6000, 0],
+      [6000, 3000],
+      [6000, 6000],
+    ],
+  )
+  assert.deepEqual(
+    journey.map((frame) => frame[2]),
+    [0, 0, 90, 90, 90],
+  )
+  assert.equal(await page.evaluate(() => window.__mgsPlanContour()), 6)
+  if (process.env.MGS_PLAN_SCREENSHOT) {
+    await settle()
+    await page.screenshot({ path: process.env.MGS_PLAN_SCREENSHOT })
+  }
+  await plan.getByText('Use Block PP').click()
+  await page.waitForFunction(() => window.__mgsPlanVehicles().length === 5, null, { timeout: 4000 })
+  assert.deepEqual(await page.evaluate(() => window.__mgsPlanVehicles()), journey)
+  await plan.getByRole('button', { name: 'Path Clear' }).click()
+  assert.deepEqual(await page.evaluate(() => window.__mgsPlanVehicles()), [])
+  assert.equal(await page.evaluate(() => window.__mgsEditor.dirty), false)
+  await plan.getByRole('button', { name: 'Close', exact: true }).click()
   assert.deepEqual(errors, [])
   console.log(
     'MGS workspace layout, both themes, rotate, crosshair, Bay INI, port types and path picking passed',

@@ -677,6 +677,115 @@ try {
     await page.mouse.click(screen.x, screen.y, { button: 'right' })
   }
   const context = page.getByRole('menu')
+  // 선택 도구로 직각 커브를 가리킨 뒤 실제 레이블 캔버스에서 원호의 점선 간격 검증
+  const originalCurve = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const before = { ...editor.curveOptions }
+    editor.selectedId = 2
+    editor.tool = 'select'
+    Object.assign(editor.curveOptions, {
+      autoSelect: true,
+      force: false,
+      reverse: false,
+      dynamicRadius: false,
+      radius: 1000,
+      angle: 90,
+      divide: 90,
+    })
+    return before
+  })
+  /** 분할각이 큰 경우도 현을 잇는 직선 대신 호를 따라 표시되는지 점검 */
+  const arcDashes = (radius, reverse = false) =>
+    page.evaluate(
+      async ({ radius, reverse }) => {
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        })
+        const canvas = document.querySelector('canvas.map-labels')
+        const bounds = canvas.getBoundingClientRect()
+        const ctx = canvas.getContext('2d')
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+        let on = false
+        let runs = 0
+        for (let i = 5; i < 85; i += 0.25) {
+          const angle = (i * Math.PI) / 180
+          const p = window.__contextPoint(
+            reverse ? 3000 - radius * Math.sin(angle) : 3000 - radius + radius * Math.cos(angle),
+            reverse ? radius - radius * Math.cos(angle) : radius * Math.sin(angle),
+          )
+          const x = Math.floor(((p.x - bounds.left) * canvas.width) / bounds.width)
+          const y = Math.floor(((p.y - bounds.top) * canvas.height) / bounds.height)
+          const index = (y * canvas.width + x) * 4
+          const lit =
+            !document.elementFromPoint(p.x, p.y)?.closest('[role="menu"]') &&
+            pixels[index] > 200 &&
+            pixels[index + 1] > 90 &&
+            pixels[index + 1] < 210 &&
+            pixels[index + 2] < 100 &&
+            pixels[index + 3] > 120
+          if (lit && !on) runs++
+          on = lit
+        }
+        return runs
+      },
+      { radius, reverse },
+    )
+  const bend = await point(1900, 1100)
+  await page.mouse.move(bend.x, bend.y)
+  const runs = await arcDashes(1000)
+  assert.ok(runs >= 5, '선택 도구에서 곡선 미리보기 점선 표시')
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    editor.tool = 'add'
+    editor.curveOptions.reverse = true
+  })
+  await page.mouse.move(bend.x - 1, bend.y)
+  assert.ok((await arcDashes(1000, true)) >= 5, '노드 도구의 반대 방향 커브 미리보기')
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    editor.tool = 'select'
+    editor.curveOptions.reverse = false
+  })
+  await rightClick(1900, 1100)
+  const nodeItems = [
+    '[A] Add (Node)',
+    '[E] Edit (Node)',
+    '[Q] Edit (Path)',
+    '[S] Setting (Connected Path)',
+    '[D] Delete',
+    '[R] Repeat Insert',
+    '[I] Insert (1)',
+    '[F] Fit and Connect',
+    '[C] Connect',
+  ]
+  assert.deepEqual(
+    await context
+      .getByRole('menuitem')
+      .allTextContents()
+      .then((items) => items.map((text) => text.trim())),
+    nodeItems,
+  )
+  assert.ok((await arcDashes(1000)) >= 5, '우클릭 상태에서 곡선 유지')
+  await page.keyboard.press('a')
+  await page.getByTestId('add-curve-radius').locator('input').fill('800')
+  const changedRuns = await arcDashes(800)
+  assert.ok(changedRuns >= 5, '추가 창 반경 변경에 따른 곡선 갱신')
+  await page.getByTestId('confirm-add').click()
+  const arcEnd = await page.evaluate(async (before) => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const { x, y } = editor.selectedNode
+    editor.undo()
+    Object.assign(editor.curveOptions, before)
+    return [x, y]
+  }, originalCurve)
+  assert.deepEqual(arcEnd, [2200, 800])
+  assert.equal(await arcDashes(800), 0, '작도 종료 후 점선 제거')
+  console.log('Arc preview', { runs, changedRuns, arcEnd })
+
   // 기본 작도 설정에서 짧은 이동과 선택 해제 후 두 기존 노드의 교차 축 확인
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -684,7 +793,24 @@ try {
     editor.selectedId = 2
     editor.tool = 'add'
   })
+  await rightClick(0, 0)
+  assert.ok(await page.getByTestId('context-add').isDisabled())
+  await page.keyboard.press('f')
+  await context.getByText('[C] Current Node Fit to Target', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   const short = await point(2690, 50)
+  await page.mouse.move(short.x, short.y)
+  const shortLabels = await page
+    .locator('.map-placement-readout span')
+    .evaluateAll((labels) =>
+      labels.map((label) => label.getBoundingClientRect().top).sort((a, b) => a - b),
+    )
+  assert.equal(shortLabels.length, 3)
+  assert.ok(
+    shortLabels.slice(1).every((y, index) => y - shortLabels[index] >= 22),
+    '짧은 구간에서 작도 수치 분리',
+  )
   await page.mouse.click(short.x, short.y)
   const shortNode = await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -700,6 +826,11 @@ try {
   assert.ok(Math.abs(shortNode.x - 2690) <= 10, '짧은 수평 이동 시 기준 노드와 중첩 방지')
   const vertical = await point(2920, 950)
   await page.mouse.move(vertical.x, vertical.y)
+  assert.equal(
+    await page.locator('.map-placement-readout').isVisible(),
+    false,
+    '선택점 없이 치수 숨김',
+  )
   const cursorX = await page
     .locator('.map-crosshair')
     .evaluate(
@@ -723,12 +854,23 @@ try {
   })
   assert.equal(positions[0][0], 3000)
   assert.deepEqual(positions[1], [0, positions[0][1]], '서로 다른 노드의 X와 Y 동시 정렬')
-  const xInput = page.getByTestId('add-x')
+  const xInput = page.getByTestId('add-x').locator('input')
   const yInput = page.getByLabel(/^Y\s*\(\s*mm\s*\)$/)
   // 선택 도구에서 우클릭 직전의 십자선과 추가 창, 다시 찍은 위치와 실제 저장 좌표 비교
   const nearAxis = await point(1700, 100)
   const axis = await point(1700, 0)
   await page.mouse.move(nearAxis.x, nearAxis.y)
+  const measurement = page.locator('.map-placement-readout')
+  assert.equal(await measurement.isVisible(), true, '선택 도구에서도 연결할 노드의 치수 표시')
+  assert.equal(await measurement.locator('.placement-distance').innerText(), '1,300 mm')
+  assert.equal(await measurement.locator('.placement-angle').innerText(), '0.0° + 180.0° → 180.0°')
+  assert.equal(await measurement.locator('.placement-point').innerText(), '(1,700, 0) 180.0°')
+  const angleBox = await measurement.locator('.placement-angle').boundingBox()
+  const compass = await page.locator('.map-compass').boundingBox()
+  assert.ok(
+    angleBox.y + angleBox.height <= compass.y || angleBox.x + angleBox.width <= compass.x,
+    '각도와 나침반의 겹침 방지',
+  )
   const cursorY = await page
     .locator('.map-crosshair')
     .evaluate(
@@ -738,6 +880,7 @@ try {
     )
   await rightClick(1700, 100)
   await page.getByTestId('context-add').click()
+  assert.equal(await measurement.isVisible(), false, '노드 추가 창과 작도 치수 중복 표시 방지')
   assert.equal(await yInput.inputValue(), '0')
   const repick = await point(1350, 160)
   await page.mouse.click(repick.x, repick.y)
@@ -783,6 +926,118 @@ try {
     return [node?.direction, edge?.direction, editor.document.nodes.length]
   })
   assert.deepEqual(added, [1, 1, 2], 'Offset, 축 지정, 방향과 단일 실행 취소')
+  const form = page.getByRole('form', { name: 'Node Add' })
+  /** 연결 노드를 선택하고 지도에서 실제 추가 창 실행 */
+  const openConnected = async () => {
+    await page.evaluate(async () => {
+      const { useEditor } = await import('/src/features/map-editor/index.ts')
+      useEditor().selectedId = 2
+    })
+    await rightClick(1700, 100)
+    await page.getByTestId('context-add').click()
+    assert.equal(await form.getByLabel('Node ID', { exact: true }).inputValue(), '3')
+    assert.equal(await form.getByLabel('Distance').inputValue(), '1300')
+    assert.equal(await form.getByLabel('Virtual Node').isChecked(), false)
+  }
+  /** 주행 유형 목록에서 표시 이름으로 선택 */
+  const chooseDriving = async (name) => {
+    await page.getByTestId('add-driving').locator('.v-field').click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
+  await openConnected()
+  await xInput.press('v')
+  await xInput.press('d')
+  for (const name of ['Overlap', 'BLK Separ', 'Magnet'])
+    await form.getByRole('button', { name, exact: true }).click()
+  await chooseDriving('Left Diagonal')
+  await page.getByTestId('confirm-add').click()
+  // 기존 직선이 없는 연결점의 특수 주행 거절과 설정 보존 확인
+  assert.match(await form.getByRole('alert').innerText(), /기준 직선/)
+  assert.equal(await form.getByLabel('Node ID', { exact: true }).inputValue(), '3')
+  await page.getByTestId('add-connection').locator('.v-field').click()
+  await page.getByRole('option', { name: '1', exact: true }).click()
+  await page.getByTestId('confirm-add').click()
+  const persisted = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const { serializeLegacy, previewLegacy } = await import('/src/entities/map/index.ts')
+    const editor = useEditor()
+    const saved = serializeLegacy(editor.document, editor.legacySource)
+    const restored = previewLegacy(saved.content, 'added.jmapx')
+    const result = [editor.document, restored].map((map) => {
+      const node = map.nodes.find((item) => item.id === 3)
+      const edge = map.edges.find((item) => item.from === 3 && item.to === 1)
+      return [
+        node?.virtual,
+        node?.realId,
+        node?.property,
+        node?.addressType,
+        edge?.direction,
+        edge?.drivingType,
+      ]
+    })
+    editor.undo()
+    return result
+  })
+  for (const values of persisted)
+    assert.deepEqual(
+      values,
+      [true, 100001, 33, 2, 1, 4],
+      '신규 가상 노드 속성과 연결 경로의 저장 및 복원',
+    )
+
+  await openConnected()
+  await chooseDriving('Right Curve')
+  await form.getByLabel('Radius', { exact: true }).fill('900')
+  await form.getByLabel('Degree', { exact: true }).fill('90')
+  await form.getByLabel('Divide Degree', { exact: true }).fill('30')
+  await form.getByRole('button', { name: 'Barcode', exact: true }).click()
+  assert.equal(await form.getByLabel('Node ID', { exact: true }).inputValue(), '5')
+  const end = [Number(await xInput.inputValue()), Number(await yInput.inputValue())]
+  await page.getByTestId('confirm-add').click()
+  const curved = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    const editor = useEditor()
+    const { nodes, edges } = editor.document
+    const node = nodes.at(-1)
+    const result = [
+      nodes.length,
+      node.id,
+      node.x,
+      node.y,
+      node.addressType,
+      nodes.slice(2, -1).every((mid) => mid.virtual && !mid.addressType),
+      edges
+        .slice(1)
+        .every((edge) => edge.radius === 900 && edge.curveAngle === 90 && edge.drivingType === 3),
+    ]
+    editor.undo()
+    editor.clearSelection()
+    return result
+  })
+  assert.deepEqual(
+    curved,
+    [5, 5, ...end, 1, true, true],
+    '커브 미리보기와 실제 끝점의 번호, 좌표 및 속성',
+  )
+  // 연결 없는 추가 창에서 드래그와 빈 좌표, 음수 직접 입력 및 취소 확인
+  await rightClick(1700, 100)
+  await page.getByTestId('context-add').click()
+  assert.equal(await form.getByLabel('Distance').inputValue(), '-1')
+  assert.equal(await form.getByRole('button', { name: 'Offset' }).isDisabled(), true)
+  const title = await form.locator('header').boundingBox()
+  await page.mouse.move(title.x + 40, title.y + 16)
+  await page.mouse.down()
+  await page.mouse.move(title.x - 60, title.y + 16)
+  await page.mouse.up()
+  assert.equal((await form.locator('header').boundingBox()).x, title.x - 100)
+  await xInput.fill('')
+  assert.equal(await page.getByTestId('confirm-add').isDisabled(), true)
+  await xInput.pressSequentially('-1200')
+  assert.equal(await xInput.inputValue(), '-1200')
+  await xInput.press('Escape')
+  await form.waitFor({ state: 'detached' })
+  console.log('Node Add', { persisted, curved })
+
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
     const editor = useEditor()
@@ -792,7 +1047,7 @@ try {
   })
   await rightClick(0, 0)
   await context.getByRole('menuitem', { name: /^N3 / }).click()
-  await context.getByText('노드 3 선택됨').waitFor()
+  await context.getByText('Node[3] is selected.').waitFor()
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -804,7 +1059,9 @@ try {
   })
   console.log('Original node form, axis pick, offset, direction, overlap selection OK')
   await rightClick(1500, 0)
-  await context.getByRole('menuitem', { name: '노드 한 개 삽입' }).click()
+  await context.getByRole('menuitem', { name: '[I] Insert (1)', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '삽입', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(
     await page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -816,7 +1073,7 @@ try {
     3,
   )
   await rightClick(0, 0)
-  await context.getByRole('menuitem', { name: '반복 삽입' }).click()
+  await context.getByRole('menuitem', { name: '[R] Repeat Insert', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '삽입', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.equal(
@@ -827,7 +1084,7 @@ try {
     4,
   )
   await rightClick(0, 0)
-  await context.getByRole('menuitem', { name: '연결 경로 설정' }).click()
+  await context.getByRole('menuitem', { name: '[S] Setting (Connected Path)', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '빈 파일로 시작' }).click()
   await page.getByLabel('제한 사이트 코드 목록').fill('7, 8')
   const routeDownload = page.waitForEvent('download')
@@ -837,12 +1094,69 @@ try {
   assert.match(await fs.readFile(await routeFile.path(), 'utf8'), /^1\t\d+\t\d+\t\d+\t2\t7\t8\t/)
   await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  // 상단 편집 모드와 실제 지도 우클릭을 통한 포트 편집 검증
+  await page.getByTestId('quick-edit-port').click()
+  const portDialog = page.getByTestId('port-editor')
+  const portButton = (name) => portDialog.getByRole('button', { name, exact: true })
+  const portTab = (name) => portDialog.getByRole('tab', { name, exact: true })
+  const closePort = async () => {
+    await portButton('취소').click()
+    await portDialog.waitFor({ state: 'hidden' })
+  }
+  const readPorts = () =>
+    page.evaluate(async () => {
+      const { useEditor } = await import('/src/features/map-editor/index.ts')
+      return useEditor().document.ports
+    })
+  const originalPorts = await readPorts()
+  await rightClick(0, 1600)
+  await context.getByRole('menuitem', { name: '[A] Add', exact: true }).click()
+  await portDialog.getByTestId('port-id').locator('input').fill('P2')
+  await closePort()
+  assert.deepEqual(await readPorts(), originalPorts, 'Add 취소 시 원본 포트 유지')
+  await rightClick(0, 1600)
+  await context.getByRole('menuitem', { name: '[E] Edit', exact: true }).click()
+  await portDialog.getByLabel('Caption', { exact: true }).fill('Modified')
+  await portDialog.getByTestId('port-id').locator('input').fill('P_01')
+  await portButton('Load').click()
+  await portButton('Modify Node ID').click()
+  await portDialog.waitFor({ state: 'hidden' })
+  await rightClick(3000, 0)
+  await portDialog.waitFor()
+  await portTab('Shape').click()
+  await portButton('Map Click').click()
+  await portDialog.waitFor({ state: 'hidden' })
+  const portCenter = await point(2000, 800)
+  await page.mouse.click(portCenter.x, portCenter.y)
+  await portTab('Setting').click()
+  await portDialog.getByLabel('LU Height [0]', { exact: true }).fill('130')
+  await portDialog.getByLabel('LU Height [0]', { exact: true }).press('Enter')
+  await page.getByTestId('feedback-cancel').click()
+  assert.deepEqual(await readPorts(), originalPorts, '수정 거부 시 기존 포트 유지')
+  await portButton('Save').click()
+  await page.getByTestId('feedback-apply').click()
+  const [modifiedPort] = await readPorts()
+  assert.equal(modifiedPort.id, 'P_01')
+  assert.equal(modifiedPort.uid, originalPorts[0].uid)
+  assert.equal(modifiedPort.name, 'Modified')
+  assert.notEqual(modifiedPort.nodeId, 1)
+  assert.ok(Math.hypot(modifiedPort.x - 2000, modifiedPort.y - 800) < 15)
+  assert.equal(modifiedPort.settings.b_load_port, 1)
+  assert.equal(modifiedPort.settings.lu_height0, 130)
+  await closePort()
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
-    useEditor().portMode = true
+    useEditor().undo()
   })
+  assert.deepEqual(await readPorts(), originalPorts, '포트 변경 이력과 UID 복원')
   await rightClick(0, 1600)
-  await context.getByRole('menuitem', { name: '포트 SCMD 설정' }).click()
+  await page.keyboard.press('r')
+  await context.getByText('[F] Bring to Front', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await context.getByRole('menuitem', { name: '[R] Sort', exact: true }).hover()
+  await context.getByRole('menuitem', { name: 'Send Backward', exact: true }).hover()
+  await page.keyboard.press('Escape')
+  await context.getByRole('menuitem', { name: '[S] Add Schedule', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '빈 파일로 시작' }).click()
   await page.getByRole('dialog').getByRole('button', { name: '명령 추가' }).click()
   await page.getByLabel('상위 메시지', { exact: true }).fill('FUNC\t100\t1')
@@ -854,7 +1168,7 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await rightClick(0, 1600)
-  await context.getByRole('menuitem', { name: '포트 그룹 추가' }).click()
+  await context.getByRole('menuitem', { name: '[G] Add Port Group', exact: true }).click()
   await page.getByTestId('object-add').click()
   const group = await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
@@ -862,14 +1176,95 @@ try {
   })
   assert.equal(group.nodeId, 1)
   assert.deepEqual(group.portIds, ['P1'])
+  await portButton('New Port').click()
+  await portDialog.getByTestId('port-id').locator('input').fill('P2')
+  await portButton('Save').click()
+  const addedPorts = await readPorts()
+  assert.equal(addedPorts.length, 2)
+  assert.equal(addedPorts[1].id, 'P2')
+  assert.equal(addedPorts[1].nodeId, 1)
+  assert.ok(addedPorts[1].uid > addedPorts[0].uid)
+  assert.equal(addedPorts[1].settings.handshaking, 1)
+  await portButton('취소').click()
+  await portButton('Edit Selected Ports').click()
+  await selectedEditor.getByText('P2', { exact: true }).first().waitFor()
+  await selectedEditor.getByRole('button', { name: '닫기', exact: true }).click()
+  await closePort()
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: '[T] Edit Port Group', exact: true }).click()
+  assert.equal(await portDialog.getByTestId('port-id').locator('input').inputValue(), group.id)
+  await portTab('Shape').click()
+  await portDialog.getByLabel('Port Width', { exact: true }).fill('1550')
+  await portButton('Save').click()
+  await page.getByTestId('feedback-apply').click()
+  const updatedGroup = await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    return useEditor().document.portGroups[0]
+  })
+  assert.equal(updatedGroup.width, 1550)
+  assert.deepEqual(updatedGroup.portIds, ['P1', 'P2'])
+  console.log('Port editor, map picking, rename, group members and shape OK')
   await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: '[U] Delete Port Group', exact: true }).click()
+  await page.getByTestId('feedback-apply').click()
+  await page.getByTestId('feedback-apply').waitFor({ state: 'hidden' })
+  assert.deepEqual(await readPorts(), addedPorts, '그룹 삭제 시 포트 유지')
+  /** 포트 표시 순서 명령의 실제 메뉴 경로 검증 */
+  const sortPort = async (x, y, command, expected) => {
+    await rightClick(x, y)
+    await context.getByRole('menuitem', { name: '[R] Sort', exact: true }).hover()
+    await context.getByRole('menuitem', { name: command, exact: true }).click()
+    assert.deepEqual(
+      (await readPorts()).map((port) => port.id),
+      expected,
+    )
+  }
+  await sortPort(0, 1600, '[F] Bring to Front', ['P2', 'P1'])
+  await sortPort(0, 1600, '[B] Send to Back', ['P1', 'P2'])
+  await sortPort(0, 1600, 'Bring Forward', ['P2', 'P1'])
+  await sortPort(0, 1600, 'Send Backward', ['P1', 'P2'])
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: '[E] Edit', exact: true }).click()
+  await portTab('Setting').click()
+  await portTab('Connect').click()
+  await portButton('Start Buffer').click()
+  await portDialog.waitFor({ state: 'hidden' })
+  const connectedPort = await point(0, 1600)
+  await page.mouse.click(connectedPort.x, connectedPort.y)
+  await portButton('Save').click()
+  await page.getByTestId('feedback-apply').click()
+  assert.deepEqual((await readPorts())[1].reservations.startBuffer, [addedPorts[0].uid])
+  await closePort()
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: '[D] Delete', exact: true }).click()
+  await page.getByTestId('feedback-apply').click()
+  await page.getByTestId('feedback-apply').waitFor({ state: 'hidden' })
+  assert.deepEqual(await readPorts(), originalPorts)
+  await rightClick(0, 0)
+  await context.getByRole('menuitem', { name: '[A] Add', exact: true }).click()
+  await portTab('Array').click()
+  await portDialog.getByLabel('Column Length', { exact: true }).fill('3000')
+  await portDialog.getByLabel('Row Num.', { exact: true }).fill('1')
+  await portButton('Wall').click()
+  await portButton('Make Port').click()
+  const arrayPorts = (await readPorts()).slice(1)
+  assert.deepEqual(
+    arrayPorts.map((port) => port.x),
+    [0, 3000],
+  )
+  assert.ok(arrayPorts.every((port) => /^W_\d{8}$/.test(port.id)))
+  await closePort()
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')
-    useEditor().portMode = false
+    useEditor().undo()
   })
+  assert.deepEqual(await readPorts(), originalPorts)
+  console.log('Sort, connection, delete, array and undo OK')
+  await page.getByTestId('quick-edit-port').click()
   await rightClick(2400, 1200)
-  await context.getByRole('menuitem', { name: '도형 이동' }).click()
+  await context.getByRole('menuitem', { name: '[M] Move', exact: true }).click()
   const destination = await point(2000, 1200)
   await page.mouse.click(destination.x, destination.y)
   const movedShape = await page.evaluate(async () => {
@@ -878,12 +1273,25 @@ try {
   })
   assert.ok(Math.abs(movedShape.centerX - 2000) < 10)
   assert.equal(movedShape.x2 - movedShape.x1, 400)
+  await page.evaluate(async () => {
+    const { useEditor } = await import('/src/features/map-editor/index.ts')
+    useEditor().vehiclePreviewMode = true
+  })
   await rightClick(0, 0)
-  await context.getByText('차량 배치 미리보기', { exact: true }).click()
-  await context.getByRole('menuitem', { name: '우클릭 노드에 배치' }).click()
+  await context.getByRole('menuitem', { name: '[A] Add', exact: true }).click()
   await rightClick(0, 0)
-  await context.getByText('차량 배치 미리보기', { exact: true }).click()
-  await context.getByRole('menuitem', { name: '차량 미리보기 지우기' }).click()
+  const clearVehicles = context.getByRole('menuitem', { name: '[C] Clear', exact: true })
+  assert.ok(await clearVehicles.isEnabled())
+  assert.equal(await context.getByTestId('context-add').count(), 0)
+  await page.keyboard.press('d')
+  await context.getByText('[3] 90°', { exact: true }).waitFor()
+  await page.keyboard.press('3')
+  await context.waitFor({ state: 'hidden' })
+  await rightClick(0, 0)
+  await clearVehicles.click()
+  await rightClick(0, 0)
+  assert.ok(await clearVehicles.isDisabled())
+  await page.keyboard.press('Escape')
   // 넓은 지도의 전체 보기에서 기존 500mm보다 먼 위치도 화면상 가까운 축으로 정렬
   await page.evaluate(async () => {
     const { useEditor } = await import('/src/features/map-editor/index.ts')

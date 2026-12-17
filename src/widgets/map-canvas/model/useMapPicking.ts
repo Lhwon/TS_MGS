@@ -24,11 +24,16 @@ export const useMapPicking = (editor: ReturnType<typeof useEditor>) => {
         return group
     }
   }
+  // 그룹으로 표시 중인 개별 포트의 중복 선택 방지
+  const groupedIds = computed(
+    () => new Set(editor.visibleDocument.portGroups?.flatMap((group) => group.portIds)),
+  )
   /** 표시 순서가 가장 앞인 포트의 식별자 반환 */
   const pickPort = (x: number, y: number) => {
     const ports = editor.visibleDocument.ports
     for (let i = ports.length - 1; i >= 0; i--) {
       const port = ports[i]
+      if (groupedIds.value.has(port.id)) continue
       if (
         Math.abs(x - port.x) <= (port.width ?? 420) / 2 &&
         Math.abs(y - port.y) <= (port.height ?? 260) / 2
@@ -37,6 +42,31 @@ export const useMapPicking = (editor: ReturnType<typeof useEditor>) => {
     }
     return null
   }
+  /** 우클릭 반경에서 노드보다 가까운 포트와 그룹 선택, 동거리에서 앞쪽 객체 우선 */
+  const nearestPort = (x: number, y: number, nodeDistance: number, unitsPerPixel: number) => {
+    const map = editor.visibleDocument
+    let closest = nodeDistance
+    let port: (typeof map.ports)[number] | undefined
+    let group: NonNullable<typeof map.portGroups>[number] | undefined
+    for (const item of map.ports) {
+      if (groupedIds.value.has(item.id)) continue
+      const distance = Math.hypot(item.x - x, item.y - y)
+      if (distance <= closest && distance < unitsPerPixel * 50) {
+        closest = distance
+        port = item
+      }
+    }
+    for (const item of map.portGroups ?? []) {
+      const distance = Math.hypot(item.x - x, item.y - y)
+      if (distance <= closest && distance < unitsPerPixel * 50) {
+        closest = distance
+        group = item
+        port = undefined
+      }
+    }
+    return { group, port }
+  }
+
   const nodesById = computed(
     () => new Map(editor.visibleDocument.nodes.map((node) => [node.id, node])),
   )
@@ -76,6 +106,15 @@ export const useMapPicking = (editor: ReturnType<typeof useEditor>) => {
       tolerance,
       selecting ? editor.selectedEdge?.id : undefined,
     )
-  return { nodesById, routes, pickPortGroup, pickPort, nearestRoute, repeatRoutes, hasIncoming }
+  return {
+    nearestPort,
+    nodesById,
+    routes,
+    pickPortGroup,
+    pickPort,
+    nearestRoute,
+    repeatRoutes,
+    hasIncoming,
+  }
 }
 export type MapPicking = ReturnType<typeof useMapPicking>

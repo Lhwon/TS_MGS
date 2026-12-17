@@ -626,9 +626,24 @@ export const serializeLegacy = (
       return [row[4], row] as const
     }),
   )
-  const removedPorts = new Set(
-    [...rawPorts.keys()].filter((id) => !map.ports.some((port) => port.id === id)),
+  // ID만 변경된 포트는 UID로 원본 행을 찾아 예약 목록과 미편집 열 보존
+  const currentIds = new Set(map.ports.map((port) => port.id))
+  const renamed = new Map(
+    [...oldPorts.values()]
+      .filter((port) => port.uid && !currentIds.has(port.id))
+      .map((port) => [port.uid, port]),
   )
+  for (const port of map.ports) {
+    const old = renamed.get(port.uid)
+    if (!old || rawPorts.has(port.id)) continue
+    const row = rawPorts.get(old.id)
+    if (!row || Number(row[208]) !== port.uid) continue
+    row[4] = fieldText(port.id)
+    rawPorts.delete(old.id)
+    rawPorts.set(port.id, row)
+    oldPorts.set(port.id, old)
+  }
+  const removedPorts = new Set([...rawPorts.keys()].filter((id) => !currentIds.has(id)))
   if (removedPorts.size) {
     const removedUids = new Set([...removedPorts].map((id) => Number(rawPorts.get(id)![208])))
     for (const [id, row] of rawPorts) {

@@ -6,6 +6,7 @@
  */
 import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, reactive, ref, watch, type Ref } from 'vue'
+import { nextPortUid } from './portDraft.ts'
 import { MAX_PORTS } from '@/entities/map/model/map.ts'
 import { repairPortGroups } from '@/entities/map/model/repairReferences.ts'
 import type { useEditor } from './editor.ts'
@@ -29,8 +30,13 @@ export const tabs = {
  * 편집을 시작한 지도와 선택 범위 안에서만 적용할 입력 세션 구성
  * @param editor 현재 지도 편집기
  * @param mode 대화상자에서 선택한 편집 종류
+ * @param groupId 그룹 편집창에서 한정한 포트 그룹 식별자
  */
-export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Ref<Mode | null>) => {
+export const useSelectionDraft = (
+  editor: ReturnType<typeof useEditor>,
+  mode: Ref<Mode | null>,
+  groupId?: string,
+) => {
   const tab = ref('')
   const side = ref<Side>('all')
   const portSetting = ref('Basic')
@@ -40,7 +46,17 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
   const shift = reactive({ x: 0, y: 0, target: '', clear: false })
   const portCreate = reactive({ prefix: '', suffix: 'number', start: 1 })
   const excluded = ref(new Set<string>())
-  const selected = computed(() => new Set(editor.selectedNodeIds))
+  const members = computed(
+    () => new Set(editor.document.portGroups?.find((item) => item.id === groupId)?.portIds),
+  )
+  const selected = computed(() => {
+    if (groupId === undefined) return new Set(editor.selectedNodeIds)
+    return new Set(
+      editor.document.ports
+        .filter((port) => members.value.has(port.id) && !excluded.value.has(port.id))
+        .map((port) => port.nodeId),
+    )
+  })
   const nodes = computed(() => editor.document.nodes.filter((node) => selected.value.has(node.id)))
   const realIds = computed(
     () => new Map(editor.document.nodes.map((node) => [node.id, node.realId])),
@@ -50,7 +66,9 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
     editor.document.ports.filter(
       (port) =>
         !excluded.value.has(port.id) &&
-        (selected.value.has(port.nodeId) || port.id === editor.selectedPortId),
+        (groupId !== undefined
+          ? members.value.has(port.id)
+          : selected.value.has(port.nodeId) || port.id === editor.selectedPortId),
     ),
   )
   const portGroups = computed(() => {
@@ -165,9 +183,7 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
         const start = Number(portCreate.start)
         if (portCreate.suffix === 'number' && (!Number.isSafeInteger(start) || start < 0))
           throw new Error('시작 번호는 0 이상의 정수로 입력하세요.')
-        const sourceMax =
-          Number(editor.legacySource?.content.split(/\r?\n/, 2)[1]?.split('\t')[7]) || 0
-        const maxUid = Math.max(sourceMax, 0, ...editor.document.ports.map((port) => port.uid ?? 0))
+        const firstUid = nextPortUid(editor.document, editor.legacySource?.content)
         const byId = new Map(nodes.value.map((node) => [node.id, node]))
         const portIds = new Set(editor.document.ports.map((port) => port.id))
         /** 입력값이 없는 포트 좌표에 기존 위치 적용 */
@@ -183,7 +199,7 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
         const additions = [...selected.value].map((id, index) => {
           const node = byId.get(id)
           if (!node) throw new Error('선택한 노드를 찾을 수 없습니다.')
-          const uid = maxUid + index + 1
+          const uid = firstUid + index
           const suffix =
             portCreate.suffix === 'uid'
               ? uid
@@ -211,7 +227,14 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
             nameDirection: 0,
           }
         })
-        editor.commit((map) => map.ports.push(...additions))
+        editor.commit((map) => {
+          map.ports.push(...additions)
+          if (groupId !== undefined) {
+            const owner = map.portGroups?.find((item) => item.id === groupId)
+            if (!owner) throw new Error('편집 중인 그룹이 없습니다.')
+            owner.portIds.push(...additions.map((port) => port.id))
+          }
+        })
       },
       `포트 ${nodes.value.length}개 추가 완료`,
       nodes.value.length > 0,
@@ -248,6 +271,10 @@ export const useSelectionDraft = (editor: ReturnType<typeof useEditor>, mode: Re
   }
   /** 지도에서 선택한 노드와 포트를 함께 초기화하는 목록 비우기 */
   const clear = () => {
+    if (groupId !== undefined) {
+      excluded.value = new Set(members.value)
+      return
+    }
     editor.clearSelection()
     if (mode.value === 'port') editor.selectedPortId = null
     excluded.value = new Set()

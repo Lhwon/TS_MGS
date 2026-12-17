@@ -12,6 +12,7 @@ import { useEditor } from '@/features/map-editor/model/editor.ts'
 
 import { tabs, useSelectionDraft } from '../model/useSelectionDraft.ts'
 import type { Mode } from '../model/selectionFields.ts'
+const props = defineProps<{ groupId?: string }>()
 const mode = defineModel<Mode | null>({ required: true })
 const emit = defineEmits<{ focus: [id: number] }>()
 const editor = useEditor()
@@ -56,7 +57,7 @@ const {
   deleteGroups,
   clear,
   mixed,
-} = useSelectionDraft(editor, mode)
+} = useSelectionDraft(editor, mode, props.groupId)
 /** 선택 목록을 확인한 뒤 삭제 명령 전달 */
 const remove = async () => {
   const selected = rows.value

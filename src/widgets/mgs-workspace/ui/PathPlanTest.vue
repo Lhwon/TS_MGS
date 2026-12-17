@@ -6,12 +6,16 @@
 -->
 <script setup lang="ts">
 import { userMessage } from '@/shared/lib/feedback.ts'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
 import { mdiArrowRight, mdiDeleteOutline, mdiPlus, mdiSkipNext } from '@mdi/js'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import FormField from '@/shared/ui/FormField.vue'
 import { blockPlanner, buildFeatureMap } from '@/features/map-editor/model/blockPath.ts'
-import { shortestMapPath } from '@/features/map-editor/model/operations.ts'
+import {
+  pathConnections,
+  shortestMapPath,
+  vehicleHeading,
+} from '@/features/map-editor/model/operations.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { useMapDialogKeys } from '@/features/map-editor/model/useMapDialogKeys.ts'
 
@@ -35,10 +39,32 @@ const bay = ref<string | number | null>(null)
 const vehicleBays = ref<number[]>([])
 
 // 현재 지도에 표시된 경로 노드 수
-const shownNodes = ref(0)
+const shownNodes = toRef(editor, 'pathPlanShown')
 
 // 식별자 기준 지도 노드 조회 정보
 const nodesById = computed(() => new Map(editor.document.nodes.map((node) => [node.id, node])))
+
+// 원본 지도는 Block PP 해제 시에도 JMAPX의 계획 방향 유지
+const basis = computed(() => (useBlocks.value || editor.document.legacy ? 'planning' : 'editor'))
+const connections = computed(() => pathConnections(editor.document, basis.value))
+
+/** 경로별 제어각을 계산하고 도착 차량에는 직전 구간의 방향 적용 */
+const vehicleRoute = (ids: number[]) => {
+  let heading = 0
+  return ids.map((id, index) => {
+    const node = nodesById.value.get(id)
+    if (!node) throw Error('경로에 포함된 노드를 찾을 수 없습니다.')
+    const nextId = ids[index + 1]
+    const links = connections.value.get(id)
+    const link = ids.length === 1 ? links?.[0] : links?.find((item) => item.target === nextId)
+    const next = nodesById.value.get(link?.target ?? nextId)
+    if (next) {
+      const control = link?.edge.controls?.[link.reverse ? 'backward' : 'forward']
+      heading = vehicleHeading(node, next, control)
+    }
+    return { id, x: node.x, y: node.y, heading }
+  })
+}
 
 // 출발 및 도착 노드 변경 시 동일한 구간 자료 재사용
 const planner = computed(() =>
@@ -62,7 +88,10 @@ const result = computed(() => {
       if (blockError.value) throw Error(blockError.value)
       return { path: planner.value(start, goal, vehicleBays.value), error: '' }
     }
-    return { path: shortestMapPath(editor.document, start, goal, vehicleBays.value), error: '' }
+    return {
+      path: shortestMapPath(editor.document, start, goal, vehicleBays.value, basis.value),
+      error: '',
+    }
   } catch (cause) {
     return {
       path: null,
@@ -105,7 +134,8 @@ const canAddBay = computed(() => {
  */
 const clear = () => {
   editor.pathPlanTargets = []
-  editor.pathPlanPreview = []
+  editor.pathPlanRoute = []
+  shownNodes.value = 0
 }
 
 /**
@@ -166,9 +196,17 @@ watch(
 
 // 경로 계산 결과와 재생 설정에 따른 지도 표시 범위 및 타이머 갱신
 watch(
-  [() => editor.pathPlanOpen, result, animate, stepByStep],
-  ([open, route], _, onCleanup) => {
-    const nodes = open ? (route?.path?.nodes ?? []) : []
+  [() => editor.pathPlanOpen, result, animate, stepByStep, () => editor.pathPlanTargets],
+  ([open, route, , , targets], _, onCleanup) => {
+    const nodes = open ? (route?.path?.nodes ?? targets.slice(0, 1)) : []
+    try {
+      editor.pathPlanRoute = vehicleRoute(nodes)
+    } catch (cause) {
+      editor.pathPlanRoute = []
+      shownNodes.value = 0
+      editor.message = userMessage(cause, '차량의 진행 방향을 확인하세요.')
+      return
+    }
 
     shownNodes.value = animate.value || stepByStep.value ? Math.min(nodes.length, 1) : nodes.length
 
@@ -178,7 +216,7 @@ watch(
         shownNodes.value++
 
         if (shownNodes.value >= nodes.length) window.clearInterval(timer)
-      }, 85)
+      }, 100)
 
       // 재생 설정 변경 또는 팝업 종료 시 이전 타이머 해제
       onCleanup(() => window.clearInterval(timer))
@@ -187,10 +225,13 @@ watch(
   { immediate: true },
 )
 
-// 현재 재생 단계에 해당하는 경로 노드를 지도 미리보기에 반영
-watch([result, shownNodes, () => editor.pathPlanOpen], ([route, count, open]) => {
-  editor.pathPlanPreview = open ? (route?.path?.nodes.slice(0, count) ?? []) : []
-})
+// 닫은 시험의 출발점과 도착점이 다음 실행에 남지 않도록 초기화
+watch(
+  () => editor.pathPlanOpen,
+  (open) => {
+    if (!open) clear()
+  },
+)
 
 useMapDialogKeys('path-plan-test', (key, modifier) => {
   if (key !== 'p' || modifier || !editor.pathPlanOpen) return false
@@ -212,7 +253,7 @@ onBeforeUnmount(() => {
   <AppDialog
     v-model="editor.pathPlanOpen"
     title="경로 계획 시험"
-    max-width="720"
+    max-width="352"
     :retain-focus="false"
     scroll-strategy="none"
     content-class="mgs-path-plan-overlay"
@@ -280,20 +321,23 @@ onBeforeUnmount(() => {
         <v-card-text class="pa-0 text-caption text-medium-emphasis">
           {{
             editor.pathPlanTargets.length === 0
-              ? '지도에서 출발 노드와 도착 노드를 차례대로 선택하세요.'
+              ? '출발 노드는 좌클릭, 도착 노드는 우클릭하세요.'
               : editor.pathPlanTargets.length === 1
-                ? '지도에서 도착 노드를 선택하세요.'
-                : '경로 결과를 확인하세요.'
+                ? '도착 노드를 우클릭하세요.'
+                : '출발점 변경은 좌클릭, 도착점 변경은 우클릭하세요.'
           }}
         </v-card-text>
+        <div
+          v-if="editor.document.units !== 'mm'"
+          class="text-caption text-warning"
+        >
+          차량 외곽을 표시하려면 도면 축척을 mm로 지정하세요.
+        </div>
       </v-sheet>
 
       <v-row density="comfortable">
         <!-- 경로 계산 결과 및 노드 목록 -->
-        <v-col
-          cols="12"
-          sm="7"
-        >
+        <v-col cols="12">
           <v-card
             variant="outlined"
             rounded="lg"
@@ -346,7 +390,7 @@ onBeforeUnmount(() => {
               <v-table
                 density="compact"
                 fixed-header
-                height="220"
+                height="144"
                 class="text-caption"
               >
                 <thead>
@@ -379,7 +423,7 @@ onBeforeUnmount(() => {
 
             <v-sheet
               v-else
-              min-height="160"
+              min-height="68"
               color="transparent"
               class="d-flex align-center justify-center pa-4"
             >
@@ -393,10 +437,7 @@ onBeforeUnmount(() => {
         </v-col>
 
         <!-- 경로 시험 옵션 및 차량 Bay 설정 -->
-        <v-col
-          cols="12"
-          sm="5"
-        >
+        <v-col cols="12">
           <v-card
             variant="outlined"
             rounded="lg"
@@ -408,28 +449,30 @@ onBeforeUnmount(() => {
             <v-divider />
 
             <v-card-text class="pa-2">
-              <v-checkbox
-                label="Use Block PP"
-                v-model="useBlocks"
-                data-testid="use-block-pp"
-                :disabled="editor.document.units !== 'mm'"
-              />
-              <v-checkbox
-                v-model="animate"
-                label="Use Animation"
-              />
-              <v-checkbox
-                v-model="stepByStep"
-                label="One step by step"
-              />
-              <v-checkbox
-                v-model="showVirtual"
-                label="Show Virtual Node"
-              />
-              <v-checkbox
-                v-model="showCurve"
-                label="Show Curve Node"
-              />
+              <div class="plan-options">
+                <v-checkbox
+                  label="Use Block PP"
+                  v-model="useBlocks"
+                  data-testid="use-block-pp"
+                  :disabled="editor.document.units !== 'mm'"
+                />
+                <v-checkbox
+                  v-model="animate"
+                  label="Use Animation"
+                />
+                <v-checkbox
+                  v-model="stepByStep"
+                  label="One step by step"
+                />
+                <v-checkbox
+                  v-model="showVirtual"
+                  label="Show Virtual Node"
+                />
+                <v-checkbox
+                  v-model="showCurve"
+                  label="Show Curve Node"
+                />
+              </div>
 
               <v-sheet
                 v-if="stepByStep"
@@ -440,7 +483,7 @@ onBeforeUnmount(() => {
                   size="small"
                   variant="text"
                 >
-                  {{ shownNodes }} / {{ result?.path?.nodes.length ?? 0 }}
+                  {{ result?.path ? shownNodes : 0 }} / {{ result?.path?.nodes.length ?? 0 }}
                 </v-chip>
                 <v-spacer />
                 <v-btn
@@ -543,7 +586,7 @@ onBeforeUnmount(() => {
         :prepend-icon="[mdiDeleteOutline]"
         size="small"
         variant="text"
-        :disabled="!editor.pathPlanTargets.length && !editor.pathPlanPreview.length"
+        :disabled="!editor.pathPlanTargets.length"
         @click="clear"
       >
         Path Clear
@@ -553,6 +596,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+.plan-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
 // 지도 선택을 위한 기존 경로 시험 팝업 위치 유지
 :global(.mgs-path-plan-overlay) {
   align-self: flex-end;

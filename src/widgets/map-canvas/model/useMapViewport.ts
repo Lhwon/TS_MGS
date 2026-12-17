@@ -19,7 +19,6 @@ interface MapViewportState {
   layers: () => Layers
   events: Parameters<typeof createMapScene>[1]
   showDrawing: Readonly<Ref<boolean>>
-  pathPoints: () => Parameters<Scene['setPathPlanPreview']>[0]
   onDocumentChange: () => void
   reportError: (message: string) => void
 }
@@ -32,7 +31,6 @@ export const useMapViewport = ({
   layers,
   events,
   showDrawing,
-  pathPoints,
   onDocumentChange,
   reportError,
 }: MapViewportState) => {
@@ -105,7 +103,6 @@ export const useMapViewport = ({
   )
   watch(layers, (value) => scene.value?.setLayers(value), { deep: true })
   watch(showDrawing, (visible) => scene.value?.setDrawingVisible(visible))
-  watch(pathPoints, (value) => scene.value?.setPathPlanPreview(value))
   watch(
     () => editor.viewTurns,
     (turns) => scene.value?.setViewRotation(turns),

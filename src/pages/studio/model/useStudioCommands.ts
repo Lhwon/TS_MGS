@@ -234,9 +234,11 @@ export const useStudioCommands = ({
       togglePortMode(editor)
     }
 
-    // 경로 계획 창 열기 및 닫기
+    // 작업 화면 재진입 후에도 같은 키 입력이 새 경로 시험 창의 닫기 단축키로 전달되지 않도록 처리
     if (key === 'p' && !mod) {
-      editor.openPathPlan()
+      event.preventDefault()
+      if (!event.repeat) editor.openPathPlan()
+      return
     }
 
     if (key === 'escape' && editor.pathPlanOpen) {

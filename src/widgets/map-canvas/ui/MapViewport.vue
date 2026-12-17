@@ -7,6 +7,8 @@
  */
 -->
 <script setup lang="ts">
+import MapContextMenu from './MapContextMenu.vue'
+import NodeAddForm from './NodeAddForm.vue'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
 import { ref, shallowRef, watch } from 'vue'
@@ -16,6 +18,7 @@ import { useMapContextMenu } from '../model/useMapContextMenu.ts'
 import { useMapInteraction } from '../model/useMapInteraction.ts'
 import { useVehiclePreview } from '../model/useVehiclePreview.ts'
 import { useMapViewport, type Scene } from '../model/useMapViewport.ts'
+import PortEditor from '@/features/map-editor/ui/PortEditor.vue'
 import ContextDataEditor from '@/features/map-editor/ui/ContextDataEditor.vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
@@ -33,13 +36,12 @@ const editor = useEditor()
 const host = ref<HTMLElement>()
 const error = ref('')
 const showDrawing = ref(true)
-const addX = ref<HTMLInputElement>()
 
 const scene = shallowRef<Scene>()
 /** 지도 표시 레이어 조회 */
 const layers = () => props.layers
 const picking = useMapPicking(editor)
-const { nodesById, routes, repeatRoutes, hasIncoming } = picking
+const { repeatRoutes } = picking
 const drafts = useMapDrafts(editor, scene, picking)
 const {
   referenceFrom,
@@ -48,45 +50,16 @@ const {
   calibrationError,
   calibrate,
   draft,
-  draftCurve,
-  draftPoint,
-  toggleOffset,
-  draftKey,
   repeat,
   repeatError,
   applyRepeat,
-  add,
   previewPointer,
   clearPointerPreview,
 } = drafts
 const context = useMapContextMenu(editor, host, picking, drafts)
-const {
-  menu,
-  menuElement,
-  portMenu,
-  shapeMenu,
-  contextData,
-  insertTarget,
-  canFit,
-  canAdd,
-  chooseNode,
-  closeMenu,
-  shapeAction,
-  portAction,
-  objectMenuKey,
-  menuAction,
-  menuKey,
-  handleMapContextMenu,
-} = context
-const {
-  vehicleDegrees,
-  vehicleConfig,
-  vehicleCount,
-  placeVehicle,
-  placeSelected,
-  loadVehicleConfig,
-  clearVehicles,
-} = useVehiclePreview(editor, scene, picking, closeMenu)
+const { portEditor, portTarget, contextData, closeMenu, handleMapContextMenu } = context
+const vehicles = useVehiclePreview(editor, scene, picking, closeMenu)
+const { vehicleConfig, loadVehicleConfig, clearVehicles } = vehicles
 const { handleMapClick, handleMapAreaDrag, cancel } = useMapInteraction({
   editor,
   scene,
@@ -114,11 +87,6 @@ const { resetViewport } = useMapViewport({
     cursorLeave: clearPointerPreview,
     zoom: (value) => emit('zoom', value),
   },
-  pathPoints: () =>
-    editor.pathPlanPreview.flatMap((id) => {
-      const node = nodesById.value.get(id)
-      return node ? [node] : []
-    }),
 
   onDocumentChange: cancel,
   reportError: (message) => {
@@ -169,14 +137,6 @@ const previewDrawing = (step: -1 | 0 | 1) => {
 }
 
 defineExpose({ fit, focus, zoomBy, capture, isolate, previewDrawing })
-
-watch(
-  () => draft.open,
-  (open) => {
-    if (open) addX.value?.focus()
-  },
-  { flush: 'post' },
-)
 
 watch(
   () => editor.mapRevision,
@@ -274,317 +234,24 @@ watch(
         {{ calibrationError }}
       </p>
     </details>
-    <div
-      v-if="portMenu"
-      ref="menuElement"
-      class="mgs-context-menu position-absolute pa-2"
-      role="menu"
-      tabindex="-1"
-      :style="{ left: `${portMenu.left}px`, top: `${portMenu.top}px` }"
-      @pointerdown.stop
-      @keydown.stop="objectMenuKey"
-      @keydown.esc.stop="closeMenu"
-    >
-      <strong>
-        {{
-          portMenu.groupId
-            ? `포트 그룹 ${portMenu.groupId}`
-            : portMenu.id
-              ? `포트 ${portMenu.id}`
-              : '포트를 추가할 수 있습니다'
-        }}
-      </strong>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || portMenu.nodeId === null"
-        @click="portAction('add')"
-      >
-        [A] 포트 추가
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!portMenu.id"
-        @click="portAction('edit')"
-      >
-        [E] 포트 편집
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || !portMenu.id"
-        @click="portAction('delete')"
-      >
-        [D] 삭제
-      </v-btn>
-      <hr />
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || !portMenu.id"
-        @click="portAction('front')"
-      >
-        Bring to Front
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || !portMenu.id"
-        @click="portAction('back')"
-      >
-        Send to Back
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || !portMenu.id"
-        @click="portAction('forward')"
-      >
-        Bring Forward
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || !portMenu.id"
-        @click="portAction('backward')"
-      >
-        Send Backward
-      </v-btn>
-      <hr />
-      <v-btn
-        role="menuitem"
-        :disabled="!portMenu.id"
-        @click="portAction('schedule')"
-      >
-        포트 SCMD 설정
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || portMenu.nodeId === null"
-        @click="portAction('addGroup')"
-      >
-        포트 그룹 추가
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="portMenu.groupId === null"
-        @click="portAction('editGroup')"
-      >
-        포트 그룹 편집
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason || portMenu.groupId === null"
-        @click="portAction('deleteGroup')"
-      >
-        포트 그룹 삭제
-      </v-btn>
-    </div>
-    <div
-      v-if="shapeMenu"
-      ref="menuElement"
-      class="mgs-context-menu position-absolute pa-2"
-      role="menu"
-      tabindex="-1"
-      :style="{ left: `${shapeMenu.left}px`, top: `${shapeMenu.top}px` }"
-      @pointerdown.stop
-      @keydown.stop="objectMenuKey"
-      @keydown.esc.stop="closeMenu"
-    >
-      <strong>도형 {{ shapeMenu.id }}</strong>
-      <v-btn
-        role="menuitem"
-        @click="shapeAction('edit')"
-      >
-        도형 편집
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason"
-        @click="shapeAction('move')"
-      >
-        도형 이동
-      </v-btn>
-      <v-btn
-        role="menuitem"
-        :disabled="!!editor.editBlockReason"
-        @click="shapeAction('delete')"
-      >
-        도형 삭제
-      </v-btn>
-    </div>
-    <div
-      v-if="menu"
-      ref="menuElement"
-      class="mgs-context-menu position-absolute pa-2"
-      role="menu"
-      tabindex="-1"
-      :style="{ left: `${menu.left}px`, top: `${menu.top}px` }"
-      @keydown.stop="menuKey"
-      @pointerdown.stop
-    >
-      <template v-if="menu.candidates.length > 1">
-        <strong>겹친 노드 선택</strong>
-        <v-btn
-          v-for="id in menu.candidates"
-          :key="id"
-          role="menuitem"
-          @click="chooseNode(id)"
-        >
-          N{{ id }} · {{ nodesById.get(id)?.name }} ({{ nodesById.get(id)?.x }},
-          {{ nodesById.get(id)?.y }})
-        </v-btn>
-      </template>
-      <strong v-else>
-        {{ menu.id === null ? '이 위치에 노드를 추가할 수 있습니다.' : `노드 ${menu.id} 선택됨` }}
-      </strong>
-      <template v-if="menu.candidates.length < 2 && !editor.vehiclePreviewMode">
-        <v-btn
-          role="menuitem"
-          data-testid="context-add"
-          :disabled="!canAdd"
-          @click="menuAction('add')"
-        >
-          [A] 노드 추가
-        </v-btn>
-        <hr />
-        <v-btn
-          role="menuitem"
-          :disabled="
-            menu.id === null || !!editor.document.nodes.find((n) => n.id === menu?.id)?.curve
-          "
-          @click="menuAction('edit')"
-        >
-          [E] 노드 편집
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="
-            menu.id === null ||
-            !routes.some(({ from, to }) => from.id === menu?.id || to.id === menu?.id)
-          "
-          @click="menuAction('path')"
-        >
-          [Q] 경로 편집
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="menu.id === null || !hasIncoming(menu.id)"
-          @click="menuAction('pathSetting')"
-        >
-          [S] 연결 경로 설정
-        </v-btn>
-        <hr />
-        <v-btn
-          role="menuitem"
-          :disabled="
-            !!editor.editBlockReason ||
-            menu.id === null ||
-            !!editor.document.nodes.find((n) => n.id === menu?.id)?.curve
-          "
-          @click="menuAction('delete')"
-        >
-          [D] 삭제
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="!!editor.editBlockReason || !repeatRoutes(menu.id).length"
-          @click="menuAction('repeat')"
-        >
-          [R] 반복 삽입
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="!!editor.editBlockReason || !insertTarget"
-          @click="menuAction('insert')"
-        >
-          [I] 노드 한 개 삽입
-        </v-btn>
-        <details
-          v-if="canFit"
-          data-fit-options
-        >
-          <summary>[F] 정렬 후 연결</summary>
-          <v-btn
-            role="menuitem"
-            @click="menuAction('fitCurrent')"
-          >
-            현재 노드를 대상에 맞추기
-          </v-btn>
-          <v-btn
-            role="menuitem"
-            @click="menuAction('fitTarget')"
-          >
-            대상 노드를 현재 노드에 맞추기
-          </v-btn>
-        </details>
-        <hr />
-        <v-btn
-          role="menuitem"
-          :disabled="
-            !!editor.editBlockReason ||
-            menu.id === null ||
-            menu.connection === null ||
-            menu.distance >= menu.connectDistance ||
-            !!editor.document.nodes.find((n) => n.id === menu?.id)?.curve
-          "
-          @click="menuAction('connect')"
-        >
-          [C] 연결
-        </v-btn>
-      </template>
-      <details
-        v-if="
-          menu.candidates.length < 2 &&
-          editor.document.units === 'mm' &&
-          (editor.vehiclePreviewMode ||
-            menu.id !== null ||
-            editor.selectedNodeIds.length ||
-            vehicleCount)
-        "
-        :open="editor.vehiclePreviewMode || undefined"
-      >
-        <summary>차량 배치 미리보기</summary>
-        <v-btn
-          role="menuitem"
-          @click="vehicleConfig?.click()"
-        >
-          차량 규격 불러오기
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="menu.id === null"
-          @click="placeVehicle(menu.id)"
-        >
-          우클릭 노드에 배치
-        </v-btn>
-        <v-btn
-          role="menuitem"
-          :disabled="!editor.selectedNodeIds.length"
-          @click="placeSelected(editor.selectedNodeIds)"
-        >
-          선택 노드에 배치
-        </v-btn>
-        <details v-if="menu.id !== null">
-          <summary>차량 각도 지정</summary>
-          <v-btn
-            v-for="degree in vehicleDegrees"
-            :key="degree"
-            role="menuitem"
-            @click="placeVehicle(menu.id, degree)"
-          >
-            {{ degree }}°
-          </v-btn>
-        </details>
-        <v-btn
-          role="menuitem"
-          :disabled="!vehicleCount"
-          @click="clearVehicles"
-        >
-          차량 미리보기 지우기
-        </v-btn>
-      </details>
-    </div>
+    <MapContextMenu
+      :context="context"
+      :picking="picking"
+      :vehicles="vehicles"
+    />
     <input
       ref="vehicleConfig"
       type="file"
       accept=".ini"
       class="d-none"
       @change="loadVehicleConfig"
+    />
+    <PortEditor
+      v-if="portTarget"
+      ref="portEditor"
+      :target="portTarget"
+      @focus="focus"
+      @close="portTarget = undefined"
     />
     <ContextDataEditor
       :key="editor.mapRevision"
@@ -661,158 +328,10 @@ watch(
         </p>
       </template>
     </AppDialog>
-    <form
+    <NodeAddForm
       v-if="draft.open"
-      class="mgs-node-form position-absolute pa-2"
-      @submit.prevent="add"
-      @pointerdown.stop
-      @keydown.stop="draftKey"
-    >
-      <strong>Add Node · {{ draft.curve ? '커브 노드' : '직선 노드' }}</strong>
-      <label class="app-form-field">
-        <span class="app-form-field-label">X ( {{ editor.document.units }} )</span>
-        <input
-          v-model.number="draft.x"
-          ref="addX"
-          type="number"
-          required
-          data-testid="add-x"
-        />
-      </label>
-      <label class="app-form-field">
-        <span class="app-form-field-label">Y ( {{ editor.document.units }} )</span>
-        <input
-          v-model.number="draft.y"
-          type="number"
-          required
-        />
-      </label>
-      <label class="app-form-field">
-        <span class="app-form-field-label">Connected Node</span>
-        <select v-model="draft.connection">
-          <option :value="null">없음</option>
-          <option
-            v-for="node in editor.document.nodes.filter((n) => !n.curve)"
-            :key="node.id"
-            :value="node.id"
-          >
-            {{ node.id }}
-          </option>
-        </select>
-      </label>
-      <div class="d-flex ga-1 flex-wrap">
-        <v-btn
-          type="button"
-          size="small"
-          :active="draft.pickX"
-          @click="draft.pickX = !draft.pickX"
-        >
-          X 지정
-        </v-btn>
-        <v-btn
-          type="button"
-          size="small"
-          :active="draft.pickY"
-          @click="draft.pickY = !draft.pickY"
-        >
-          Y 지정
-        </v-btn>
-        <v-btn
-          type="button"
-          size="small"
-          :active="draft.offset"
-          :disabled="draft.connection === null || draft.curve"
-          @click="toggleOffset"
-        >
-          Offset
-        </v-btn>
-      </div>
-      <small v-if="draft.offset">
-        적용 좌표 X {{ draftPoint.x }}, Y {{ draftPoint.y }} {{ editor.document.units }}
-      </small>
-      <v-btn-toggle
-        v-model="draft.direction"
-        mandatory
-        density="compact"
-        color="primary"
-        aria-label="경로 방향"
-      >
-        <v-btn
-          type="button"
-          :value="0"
-        >
-          단방향
-        </v-btn>
-        <v-btn
-          type="button"
-          :value="1"
-        >
-          양방향
-        </v-btn>
-      </v-btn-toggle>
-      <template v-if="draft.curve">
-        <v-btn
-          type="button"
-          @click="draft.curve = false"
-        >
-          직선으로 변경 (S)
-        </v-btn>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Radius (mm)</span>
-          <input
-            v-model.number="editor.curveOptions.radius"
-            type="number"
-            min="1"
-            step="1"
-            :disabled="editor.curveOptions.dynamicRadius"
-            required
-            data-testid="add-curve-radius"
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Curve Degree (°)</span>
-          <input
-            v-model.number="editor.curveOptions.angle"
-            type="number"
-            min="1"
-            max="359"
-            step="1"
-            required
-            data-testid="add-curve-angle"
-          />
-        </label>
-        <label class="app-form-field">
-          <span class="app-form-field-label">Divide Degree (°)</span>
-          <input
-            v-model.number="editor.curveOptions.divide"
-            type="number"
-            min="1"
-            :max="editor.curveOptions.angle"
-            step="1"
-            required
-            data-testid="add-curve-divide"
-          />
-        </label>
-        <small v-if="draftCurve">
-          끝점 {{ draftCurve.points.at(-1)?.x }}, {{ draftCurve.points.at(-1)?.y }} mm · 커브 가상
-          노드 {{ draftCurve.points.length - 2 }}개
-        </small>
-      </template>
-      <div>
-        <v-btn
-          type="submit"
-          data-testid="confirm-add"
-        >
-          Add
-        </v-btn>
-        <v-btn
-          type="button"
-          @click="draft.open = false"
-        >
-          Close
-        </v-btn>
-      </div>
-    </form>
+      :drafts="drafts"
+    />
   </div>
 </template>
 
@@ -830,6 +349,38 @@ watch(
   background:
     linear-gradient(currentColor, currentColor) calc(var(--pointer-x) - 20px) 0 / 1px 100% no-repeat,
     linear-gradient(currentColor, currentColor) 0 calc(var(--pointer-y) - 18px) / 100% 1px no-repeat;
+}
+
+// 실제 지도 캡처와 포인터 선택에서 제외되는 작도 치수 표시
+:deep(.map-placement-readout) {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+
+  span {
+    position: absolute;
+    left: var(--anchor-x);
+    transform: translateX(
+      clamp(calc(24px - var(--anchor-x)), -50%, calc(var(--max-x) - var(--anchor-x) - 100%))
+    );
+    white-space: nowrap;
+    background: var(--surface);
+    border: 1px solid var(--app-border);
+    border-radius: 5px;
+    padding: 0 7px;
+    line-height: 20px;
+  }
+
+  .placement-distance {
+    color: var(--accent);
+    border-color: currentColor;
+  }
 }
 
 // 도면 배경과 같은 좌표계의 기준점 및 실제 거리 입력
@@ -936,100 +487,5 @@ strong {
 }
 :deep(.mgs-selection-box)[hidden] {
   display: none;
-}
-.mgs-context-menu {
-  z-index: 30;
-  width: 260px;
-  max-height: 100%;
-  overflow: auto;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--app-border);
-  box-shadow: var(--shadow);
-  border-radius: 8px;
-  font:
-    12px 'Pretendard',
-    sans-serif;
-}
-.mgs-node-form {
-  z-index: 30;
-  width: 260px;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--app-border);
-  box-shadow: var(--shadow);
-  border-radius: 8px;
-  font:
-    12px 'Pretendard',
-    sans-serif;
-}
-.mgs-context-menu:focus-visible {
-  outline-offset: 0;
-}
-.mgs-context-menu strong {
-  display: block;
-  padding: var(--space-2);
-}
-.mgs-context-menu summary {
-  cursor: pointer;
-  padding: 6px 8px;
-}
-.mgs-context-menu details button {
-  padding-inline-start: var(--space-6);
-}
-.mgs-context-menu button {
-  display: flex;
-  justify-content: flex-start;
-  width: 100%;
-  padding-inline: var(--space-2);
-  text-align: start;
-  border: 0;
-  background: transparent;
-  color: inherit;
-}
-.mgs-context-menu button:hover:enabled {
-  background: var(--surface-muted);
-}
-.mgs-context-menu button:focus-visible {
-  background: var(--surface-muted);
-}
-.mgs-context-menu button:disabled {
-  color: var(--text-secondary);
-  cursor: default;
-}
-.mgs-context-menu hr {
-  border: 0;
-  border-top: 1px solid var(--app-border);
-  margin: var(--space-1) 0;
-}
-.mgs-node-form {
-  top: 70px;
-  max-height: calc(100% - 80px);
-  overflow-y: auto;
-  right: var(--space-5);
-  display: grid;
-  gap: var(--space-2);
-}
-.mgs-node-form label {
-  display: grid;
-  gap: 4px;
-}
-.mgs-node-form input {
-  width: 100%;
-  padding: 6px;
-  border: 1px solid var(--app-border);
-  background: var(--surface);
-  color: var(--text);
-}
-.mgs-node-form select {
-  width: 100%;
-  padding: 6px;
-  border: 1px solid var(--app-border);
-  background: var(--surface);
-  color: var(--text);
-}
-.mgs-node-form > div:last-child button {
-  padding: 5px 14px;
-  margin-right: 6px;
 }
 </style>

@@ -5,9 +5,11 @@
  * 작성일자: 2026-12-12
  */
 import { confirmAction, confirmDelete } from '@/shared/lib/feedback.ts'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { hitShape } from '@/entities/map/lib/mapPicking.ts'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
+import type { PortTarget } from '@/features/map-editor/model/portDraft.ts'
+import type PortEditor from '@/features/map-editor/ui/PortEditor.vue'
 import type { MapPicking } from './useMapPicking.ts'
 import type { MapDrafts } from './useMapDrafts.ts'
 
@@ -18,20 +20,19 @@ export const useMapContextMenu = (
   picking: MapPicking,
   drafts: MapDrafts,
 ) => {
-  const { pickPort, pickPortGroup, nodesById, routes, repeatRoutes, nearestRoute, hasIncoming } =
-    picking
-  const { attempt, draft, repeat, repeatError } = drafts
+  const { nearestPort, nodesById, routes, repeatRoutes, nearestRoute, hasIncoming } = picking
+  const { attempt, repeat, repeatError } = drafts
+  const portTarget = ref<PortTarget>()
+  const portEditor = ref<InstanceType<typeof PortEditor>>()
   const portMenu = ref<{
     id: string | null
     groupId: string | null
     nodeId: number | null
-    x: number
-    y: number
     left: number
     top: number
   }>()
 
-  const shapeMenu = ref<{ id: number; left: number; top: number }>()
+  const shapeMenu = ref<{ id: number | null; left: number; top: number }>()
   const shapeMove = ref<{ isCurrent: () => boolean; id: number; x: number; y: number }>()
   const menu = ref<{
     id: number | null
@@ -42,18 +43,59 @@ export const useMapContextMenu = (
     distance: number
     connection: number | null
     tolerance: number
+    addDistance: number
     connectDistance: number
     candidates: number[]
   }>()
 
   const contextData = ref<{ nodeId: number } | { portId: string }>()
   const menuElement = ref<HTMLElement>()
+  const menuGap = 10
+
+  /**
+   * 실제 메뉴 크기를 반영하여 지도 안에서 커브를 가장 적게 가리는 위치 선택
+   * @param anchor 클릭 지점 오른쪽 아래의 기본 메뉴 위치
+   */
+  const positionMenu = (anchor: { left: number; top: number }) => {
+    const element = menuElement.value
+    if (!element || !host.value) return
+    const { clientWidth, clientHeight } = host.value
+    const { offsetWidth, offsetHeight } = element
+    const opposite = anchor.left - offsetWidth - 2 * menuGap
+    const below = Math.max(0, Math.min(anchor.top, clientHeight - offsetHeight))
+    const above = Math.max(0, anchor.top - offsetHeight - 2 * menuGap)
+    const sides = [anchor.left, opposite].filter(
+      (left) => left >= 0 && left + offsetWidth <= clientWidth,
+    )
+    if (!sides.length) sides.push(Math.max(0, Math.min(anchor.left, clientWidth - offsetWidth)))
+
+    const points = drafts.curveScreenPoints()
+    let best = { left: sides[0], top: below }
+    let covered = Infinity
+    for (const top of [below, above]) {
+      for (const left of sides) {
+        const count = points.filter(
+          ({ x, y }) => x >= left && x <= left + offsetWidth && y >= top && y <= top + offsetHeight,
+        ).length
+        if (count < covered) {
+          best = { left, top }
+          covered = count
+        }
+      }
+    }
+    element.style.left = best.left + 'px'
+    element.style.top = best.top + 'px'
+    element.focus({ preventScroll: true })
+  }
+
   /** 가까운 노드의 우클릭과 빈 위치의 추가 동작 구분 */
   const canAdd = computed(() => {
     const target = menu.value
     if (!target || editor.editBlockReason || target.candidates.length > 1) return false
     if (target.id !== null && nodesById.value.get(target.id)?.curve) return false
-    return editor.document.units === 'px' ? target.id === null : target.distance >= 100
+    return (
+      !editor.vehiclePreviewMode && (target.id === null || target.distance >= target.addDistance)
+    )
   })
 
   /**
@@ -66,7 +108,7 @@ export const useMapContextMenu = (
     target.id = id
     target.candidates = []
     target.distance = 0
-    void nextTick(() => menuElement.value?.focus())
+    void nextTick(() => positionMenu(target))
   }
 
   const insertTarget = computed(() => {
@@ -110,7 +152,7 @@ export const useMapContextMenu = (
   const shapeAction = async (action: 'edit' | 'move' | 'delete') => {
     const current = editor.captureMapContext()
     const id = shapeMenu.value?.id
-    if (id === undefined) return
+    if (id == null) return
     const shape = editor.document.shapes?.find((item) => item.id === id)
     if (!shape) return
     if (action === 'edit') openObjectEditor('shapes', { id: String(id) })
@@ -172,9 +214,10 @@ export const useMapContextMenu = (
       )
         return
       if (action === 'addGroup' && target.nodeId !== null) {
-        openObjectEditor('portGroups', { nodeId: target.nodeId, add: true })
+        portTarget.value = { group: true, nodeId: target.nodeId }
       } else if (action === 'editGroup' && target.groupId !== null) {
-        openObjectEditor('portGroups', { id: target.groupId })
+        if (target.nodeId === null) throw new Error('포트 그룹의 기준 노드를 확인하세요.')
+        portTarget.value = { group: true, nodeId: target.nodeId, id: target.groupId }
       } else if (action === 'deleteGroup' && target.groupId !== null) {
         editor.commit((map) => {
           map.portGroups = map.portGroups?.filter((group) => group.id !== target.groupId)
@@ -182,11 +225,11 @@ export const useMapContextMenu = (
       } else if (action === 'add') {
         const node = editor.document.nodes.find((item) => item.id === target.nodeId)
         if (!node) throw new Error('포트를 연결할 노드를 먼저 선택하세요.')
-        const id = editor.addPort(node.id, target.x, target.y)
-        if (id !== undefined) openObjectEditor('ports', { id })
+        portTarget.value = { group: false, nodeId: node.id }
       } else if (target.id) {
         editor.selectedPortId = target.id
-        if (action === 'edit') openObjectEditor('ports', { id: target.id })
+        if (action === 'edit' && target.nodeId !== null)
+          portTarget.value = { group: false, nodeId: target.nodeId, id: target.id }
         else if (action === 'schedule') contextData.value = { portId: target.id }
         else if (action === 'delete') {
           editor.removePort(target.id)
@@ -200,37 +243,6 @@ export const useMapContextMenu = (
       }
     })
     closeMenu()
-  }
-  /** 포트와 도형 메뉴에서 원본 명령 키를 마우스 동작과 동일하게 실행 */
-  const objectMenuKey = (event: KeyboardEvent) => {
-    const key = event.key.toLowerCase()
-    if (portMenu.value) {
-      const actions: Partial<Record<string, Parameters<typeof portAction>[0]>> = {
-        a: 'add',
-        e: 'edit',
-        d: 'delete',
-        s: 'schedule',
-        g: 'addGroup',
-        t: 'editGroup',
-        u: 'deleteGroup',
-      }
-      const action = actions[key]
-      if (action) {
-        event.preventDefault()
-        portAction(action)
-      }
-    } else if (shapeMenu.value) {
-      const actions: Partial<Record<string, Parameters<typeof shapeAction>[0]>> = {
-        e: 'edit',
-        m: 'move',
-        d: 'delete',
-      }
-      const action = actions[key]
-      if (action) {
-        event.preventDefault()
-        shapeAction(action)
-      }
-    }
   }
   /**
    * 메뉴 바깥 영역의 입력을 감지하여 열린 메뉴를 정리하는 외부 클릭 처리
@@ -260,7 +272,7 @@ export const useMapContextMenu = (
       | 'fitTarget',
   ) => {
     const target = menu.value
-    if (!target || target.candidates.length > 1) return
+    if (!target || editor.vehiclePreviewMode || target.candidates.length > 1) return
     const current = editor.captureMapContext()
     if (action === 'pathSetting' && target.id !== null && hasIncoming(target.id)) {
       contextData.value = { nodeId: target.id }
@@ -276,13 +288,24 @@ export const useMapContextMenu = (
       closeMenu()
       return
     }
-    if (action !== 'insert' && target.id !== null && nodesById.value.get(target.id)?.curve) {
+    if (target.id !== null && nodesById.value.get(target.id)?.curve) {
       closeMenu()
       return
     }
     if (action === 'insert' && !editor.editBlockReason && insertTarget.value) {
       const { edgeId, startId, offset } = insertTarget.value
-      attempt(() => editor.insertPathNodes(edgeId, startId, [offset]))
+      closeMenu()
+      if (
+        (await confirmAction({
+          title: 'Insert (1)',
+          message: '경로에 노드 한 개를 삽입하시겠습니까?',
+          action: '삽입',
+        })) &&
+        current() &&
+        !editor.editBlockReason
+      )
+        attempt(() => editor.insertPathNodes(edgeId, startId, [offset]))
+      return
     }
     if (action === 'repeat' && !editor.editBlockReason && target.id !== null) {
       const route = repeatRoutes(target.id)[0]
@@ -331,6 +354,7 @@ export const useMapContextMenu = (
         action === 'connect' &&
         !editor.editBlockReason &&
         target.connection !== null &&
+        target.id !== target.connection &&
         target.distance < target.connectDistance
       ) {
         const { id, connection } = target
@@ -346,47 +370,6 @@ export const useMapContextMenu = (
       }
     }
     closeMenu()
-  }
-  /**
-   * 우클릭 메뉴에서 이동 및 실행과 닫기를 지원하는 메뉴 키보드 탐색
-   *
-   * @param event 브라우저 또는 데스크톱에서 전달한 입력 이벤트
-   */
-  const menuKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      closeMenu()
-      draft.open = false
-      return
-    }
-    const key = event.key.toLowerCase()
-    const fitOptions = menuElement.value?.querySelector<HTMLDetailsElement>('[data-fit-options]')
-    if (fitOptions && key === 'f') {
-      event.preventDefault()
-      fitOptions.open = !fitOptions.open
-      return
-    }
-    if (fitOptions?.open && (key === 'c' || key === 't')) {
-      event.preventDefault()
-      menuAction(key === 'c' ? 'fitCurrent' : 'fitTarget')
-      return
-    }
-    const action = (
-      {
-        a: 'add',
-        e: 'edit',
-        d: 'delete',
-        c: 'connect',
-        q: 'path',
-        s: 'pathSetting',
-        i: 'insert',
-        r: 'repeat',
-      } as const
-    )[key as 'a']
-    if (action) {
-      event.preventDefault()
-      event.stopPropagation()
-      menuAction(action)
-    }
   }
   /**
    * 포트 모드와 도형 및 노드 우선순위에 따른 우클릭 메뉴 선택과 화면 배치
@@ -409,16 +392,20 @@ export const useMapContextMenu = (
     unitsPerPixel: number,
   ) => {
     closeMenu()
-    if (!host.value || editor.nodeEditorOpen) return
-    const position = {
-      left: Math.max(0, Math.min(screenX + 10, host.value.clientWidth - 270)),
-      top: Math.max(0, Math.min(screenY + 10, host.value.clientHeight - 200)),
-    }
+    if (!host.value || editor.nodeEditorOpen || portEditor.value?.pickNode(nodeId)) return
+    const position = { left: screenX + menuGap, top: screenY + menuGap }
     if (shapeMove.value) {
       shapeMove.value = undefined
       return
     }
-    if (editor.pathPlanOpen) return
+    if (editor.pathPlanOpen) {
+      const [start] = editor.pathPlanTargets
+      if (start === undefined) return
+      const { group, port } = nearestPort(worldX, worldY, distance, unitsPerPixel)
+      const goal = group ? group.nodeId : port ? port.nodeId : nodeId
+      if (goal != null && nodesById.value.has(goal)) editor.pathPlanTargets = [start, goal]
+      return
+    }
     if (editor.vehiclePreviewMode) {
       editor.selectedId = nodeId
       menu.value = {
@@ -429,27 +416,38 @@ export const useMapContextMenu = (
         distance,
         connection: null,
         tolerance: unitsPerPixel * 12,
+        addDistance: 0,
         connectDistance: 0,
         candidates: [],
       }
     } else if (editor.portMode) {
-      const group = pickPortGroup(worldX, worldY)
-      const portId = group ? null : pickPort(worldX, worldY)
-      const port = editor.visibleDocument.ports.find((item) => item.id === portId)
+      const { group, port } = nearestPort(worldX, worldY, distance, unitsPerPixel)
+      const portId = port?.id ?? null
+      if (contextData.value && 'portId' in contextData.value) {
+        const selected = portId ?? group?.portIds[0]
+        if (selected) contextData.value = { portId: selected }
+        return
+      }
+      const anchor = group ? (group.nodeId ?? null) : (port?.nodeId ?? nodeId)
+      if (anchor === null || !nodesById.value.has(anchor)) {
+        if (port || group) editor.message = '포트의 기준 노드를 찾을 수 없습니다.'
+        return
+      }
+      editor.clearSelection()
+      if (portId !== null) editor.selectedPortId = portId
+      else if (!group) editor.selectedId = anchor
       portMenu.value = {
         ...position,
         id: portId,
         groupId: group?.id ?? null,
-        nodeId: group?.nodeId ?? port?.nodeId ?? nodeId ?? editor.selectedId,
-        x: worldX,
-        y: worldY,
+        nodeId: anchor,
       }
     } else {
       const shape = [...(editor.visibleDocument.shapes ?? [])]
         .reverse()
         .find((item) => hitShape(item, worldX, worldY, unitsPerPixel * 5))
-      if (shape && (editor.shapeTool !== null || nodeId === null))
-        shapeMenu.value = { ...position, id: shape.id }
+      if (editor.shapeTool !== null || (shape && nodeId === null))
+        shapeMenu.value = { ...position, id: shape?.id ?? null }
       else {
         // 원본의 우클릭 반경은 지도 단위와 무관한 화면 20픽셀 기준
         const candidates: number[] = []
@@ -470,28 +468,30 @@ export const useMapContextMenu = (
           distance,
           connection: editor.selectedId,
           tolerance: unitsPerPixel * 12,
-          connectDistance: Math.max(50, unitsPerPixel * 4),
+          // 원본 MGS의 추가 및 연결 판정 기준을 화면 픽셀에서 지도 거리로 변환
+          addDistance: unitsPerPixel * 10,
+          connectDistance: unitsPerPixel * 5,
         }
       }
     }
-    void nextTick(() => {
-      const element = menuElement.value
-      if (!element || !host.value) return
-      const top = Math.max(
-        0,
-        Math.min(position.top, host.value.clientHeight - element.offsetHeight),
-      )
-      element.style.top = `${top}px`
-      element.style.maxHeight = `${host.value.clientHeight - top}px`
-      element.focus({ preventScroll: true })
-    })
+    void nextTick(() => positionMenu(position))
   }
+
+  // 우클릭 메뉴가 열린 동안 실제 추가할 위치에 미리보기 고정
+  watch(
+    () => (canAdd.value ? menu.value : undefined),
+    (target) => {
+      drafts.contextPoint.value = target
+    },
+  )
 
   onMounted(() => document.addEventListener('pointerdown', outsideMenu, true))
   onBeforeUnmount(() => document.removeEventListener('pointerdown', outsideMenu, true))
   return {
     menu,
     menuElement,
+    portTarget,
+    portEditor,
     portMenu,
     shapeMenu,
     shapeMove,
@@ -503,9 +503,7 @@ export const useMapContextMenu = (
     closeMenu,
     shapeAction,
     portAction,
-    objectMenuKey,
     menuAction,
-    menuKey,
     handleMapContextMenu,
   }
 }

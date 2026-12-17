@@ -43,6 +43,7 @@ export const useMapInteraction = ({
   const handleMapClick = (nodeId: number | null, worldX: number, worldY: number) =>
     attempt(() => {
       closeMenu()
+      if (context.portEditor.value?.pick(nodeId, pickPort(worldX, worldY), worldX, worldY)) return
       if (editor.nodeEditorOpen) {
         const pick = editor.nodeCoordinatePick
         if (pick && pick.nodeId === editor.selectedId && !editor.editBlockReason)
@@ -50,9 +51,8 @@ export const useMapInteraction = ({
         return
       }
       if (editor.pathPlanOpen) {
-        if (nodeId !== null)
-          editor.pathPlanTargets =
-            editor.pathPlanTargets.length === 1 ? [editor.pathPlanTargets[0], nodeId] : [nodeId]
+        // 도착점 변경은 우클릭에서만 처리하고 좌클릭은 새 출발점으로 재설정
+        if (nodeId !== null) editor.pathPlanTargets = [nodeId]
         return
       }
       if (editor.vehiclePreviewMode) {
@@ -141,8 +141,13 @@ export const useMapInteraction = ({
     start: { x: number; y: number },
     end: { x: number; y: number },
     adding: boolean,
+    client?: { x: number; y: number },
   ) =>
     attempt(() => {
+      if (context.portEditor.value) {
+        context.portEditor.value.drop(pickPort(start.x, start.y), client)
+        return
+      }
       if (
         editor.nodeEditorOpen ||
         editor.pathPlanOpen ||
@@ -168,7 +173,9 @@ export const useMapInteraction = ({
   }
   /** 진행 중인 지도 입력 취소 */
   const escape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') cancel()
+    if (event.key !== 'Escape') return
+    if (context.portEditor.value) context.portEditor.value.close()
+    else cancel()
   }
   watch(
     () => [
@@ -181,7 +188,10 @@ export const useMapInteraction = ({
       editor.pathPlanOpen,
       editor.vehiclePreviewMode,
     ],
-    cancel,
+    () => {
+      context.portTarget.value = undefined
+      cancel()
+    },
   )
   onMounted(() => window.addEventListener('keydown', escape))
   onBeforeUnmount(() => window.removeEventListener('keydown', escape))

@@ -6,11 +6,14 @@
  */
 import { userMessage } from '@/shared/lib/feedback.ts'
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { vehicleContour } from '@/features/map-editor/model/contourFiles.ts'
+import { vehicleHeading } from '@/features/map-editor/model/operations.ts'
 import { planningEdges } from '@/entities/map/model/legacyWriter.ts'
 import type { MapNode } from '@/entities/map/index.ts'
 import type { Scene } from './useMapViewport.ts'
 import type { MapPicking } from './useMapPicking.ts'
 import type { useEditor } from '@/features/map-editor/model/editor.ts'
+import { parseSettings, vehicleSections } from '@/features/map-editor/model/projectIni.ts'
 import { DEFAULT_AES_VEHICLE, readAesVehicle } from '@/features/map-editor/model/aes.ts'
 
 /** 저장 문서와 분리한 미리보기 목록 및 차량 규격 관리 */
@@ -22,8 +25,31 @@ export const useVehiclePreview = (
 ) => {
   const vehicleDegrees = Array.from({ length: 8 }, (_, index) => index * 45)
   const vehicleConfig = ref<HTMLInputElement>()
-  const vehicleDimensions = ref(DEFAULT_AES_VEHICLE)
+  const vehicleDimensions = ref<typeof DEFAULT_AES_VEHICLE & { contour?: number[][] }>(
+    DEFAULT_AES_VEHICLE,
+  )
   const vehicleCount = ref(0)
+  const vehicleName = ref('')
+
+  /** 미리보기 치수와 우클릭 제목을 같은 차량 설정에서 갱신 */
+  const setVehicle = (settings?: string) => {
+    const data = settings ? parseSettings('agv', settings) : undefined
+    const section = vehicleSections[0]
+    const outline = data?.[section + '.poly_vhl']
+    const size = settings ? readAesVehicle(settings) : DEFAULT_AES_VEHICLE
+    let contour: number[][] | undefined
+    if (outline) {
+      try {
+        contour = vehicleContour(outline)
+        if (contour.length < 3) throw Error('차량 외곽선의 좌표가 부족합니다.')
+      } catch {
+        contour = undefined
+        editor.message = '차량 외곽선을 읽을 수 없어 설정된 치수로 표시합니다.'
+      }
+    }
+    vehicleDimensions.value = { ...size, contour }
+    vehicleName.value = (data?.[section + '.name'] ?? '').replaceAll('_', ' ')
+  }
   const links = computed(() => planningEdges(editor.visibleDocument))
   let timer: ReturnType<typeof setInterval> | undefined
 
@@ -34,13 +60,7 @@ export const useVehiclePreview = (
       const next = nodesById.value.get(target)
       if (!next) continue
       const control = edge.controls?.[reverse ? 'backward' : 'forward']
-      const degree = control?.vehicleDegree
-      const angle =
-        degree !== undefined && degree >= 0
-          ? degree / 1000
-          : (Math.atan2(next.y - node.y, next.x - node.x) * 180) / Math.PI
-      const flip = control?.reverse === 1 && !(inspection && control.manualDegree === 1)
-      const heading = (angle + (flip ? 180 : 360)) % 360
+      const heading = vehicleHeading(node, next, control, inspection)
       result.push({ node, heading })
       if (inspection) result.push({ node: next, heading })
     }
@@ -81,7 +101,7 @@ export const useVehiclePreview = (
     try {
       const text = await file.text()
       if (!current()) return
-      vehicleDimensions.value = readAesVehicle(text)
+      setVehicle(text)
       editor.message = `${file.name} 차량 치수 적용 완료`
     } catch (cause) {
       if (!current()) return
@@ -126,6 +146,20 @@ export const useVehiclePreview = (
     }
   }
 
+  // 수동 차량 배치와 독립적으로 시험 경로를 그리며 축척 미확정 도면에는 경로선만 표시
+  watch([scene, () => editor.pathPlanRoute, vehicleDimensions], ([view, route, dimensions]) => {
+    if (!view) return
+    view.setPathPlanPreview(
+      route,
+      editor.document.units === 'mm' ? dimensions : undefined,
+      editor.pathPlanShown,
+    )
+  })
+  watch(
+    () => editor.pathPlanShown,
+    (count) => scene.value?.showPathPlanVehicles(count),
+  )
+
   watch(
     () => editor.vehicleInspection,
     (ids) => {
@@ -136,9 +170,9 @@ export const useVehiclePreview = (
     () => editor.vehicleIni,
     (settings) => {
       try {
-        vehicleDimensions.value = settings ? readAesVehicle(settings) : DEFAULT_AES_VEHICLE
+        setVehicle(settings)
       } catch (cause) {
-        vehicleDimensions.value = DEFAULT_AES_VEHICLE
+        setVehicle()
         editor.message = userMessage(cause, '차량 규격을 확인하세요.')
       }
     },
@@ -150,6 +184,7 @@ export const useVehiclePreview = (
     vehicleDegrees,
     vehicleConfig,
     vehicleCount,
+    vehicleName,
     placeVehicle,
     placeSelected,
     loadVehicleConfig,

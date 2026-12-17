@@ -6,6 +6,7 @@
  */
 import { createMapLabels } from '@/entities/map/lib/createMapLabels.ts'
 import * as THREE from 'three'
+import type { MapCurve } from '@/entities/map/model/curve.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
 import {
@@ -22,9 +23,46 @@ import type { MapNodePlacement } from '@/entities/map/model/pathEditing.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
 
 import { bindMapInput, type MapEvents } from './mapInput.ts'
-import { toNdc } from './coordinates.ts'
-import { paintOverlay } from './mapOverlay.ts'
+import { toNdc, toScreen } from './coordinates.ts'
+import { createPlacementReadout, paintOverlay, type PlacementMeasurement } from './mapOverlay.ts'
 import { releaseTopology } from './mapResources.ts'
+
+type VehicleSize = {
+  width: number
+  height: number
+  leftWidth: number
+  topHeight: number
+  contour?: number[][]
+}
+
+/** 차량 기준점에 상대적인 외곽 네 변과 진행 화살표의 선분 좌표 반환 */
+const vehicleSegments = ({ width, height, leftWidth, topHeight }: VehicleSize) => {
+  const right = width - leftWidth
+  const top = height - topHeight
+  const arrow = Math.min(width, height) / 5
+  const a = [-leftWidth, -topHeight]
+  const b = [right, -topHeight]
+  const c = [right, top]
+  const d = [-leftWidth, top]
+  const tip = [right, 0]
+  return [
+    a,
+    b,
+    b,
+    c,
+    c,
+    d,
+    d,
+    a,
+    [0, 0],
+    tip,
+    tip,
+    [right - arrow, arrow],
+    tip,
+    [right - arrow, -arrow],
+  ]
+}
+
 /**
  * 노드와 경로 및 포트를 표시하는 지도 렌더러 생성
  * 화면 좌표 변환과 원본 마우스 조작 및 자원 해제를 캡슐화하는 편집 화면 관리
@@ -39,7 +77,14 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
   const scene = new THREE.Scene()
   const camera = new THREE.OrthographicCamera(-5000, 5000, 4000, -4000, 0.1, 100000)
-  let grid: THREE.LineSegments
+  let grid: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
+  // WebGL 선 두께 제한과 무관하게 원점 격자선만 화면 기준으로 강조하는 공용 면
+  const axisGeometry = new THREE.PlaneGeometry(1, 1)
+  const axisMaterial = new THREE.MeshBasicMaterial({ depthWrite: false })
+  const horizontalAxis = new THREE.Mesh(axisGeometry, axisMaterial)
+  const verticalAxis = new THREE.Mesh(axisGeometry, axisMaterial)
+  const axisWidthPx = 2
+  const gridExtent = 50000
   const topologyGroup = new THREE.Group()
   let nodeMesh: THREE.InstancedMesh | null = null
   let nodeBorders: THREE.InstancedMesh | null = null
@@ -65,18 +110,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       depthWrite: false,
     }),
   )
-  const curvePreview = new THREE.Line(
-    new THREE.BufferGeometry(),
-    new THREE.LineDashedMaterial({
-      color: 0xff9900,
-      dashSize: 100,
-      gapSize: 60,
-      depthTest: false,
-      depthWrite: false,
-    }),
-  )
-  curvePreview.visible = false
-  curvePreview.renderOrder = 20
+  // 지도 데이터와 분리하여 편집 화면에만 투영할 작도 중인 원호
+  let curvePreview: MapCurve | undefined
   // 포인터 이동마다 자석 안내선과 노드 표시의 GPU 버퍼 재사용
   const guidePositions = new THREE.BufferAttribute(new Float32Array(12), 3)
   guidePositions.setUsage(THREE.DynamicDrawUsage)
@@ -105,6 +140,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   const vehiclePreviews = new THREE.Group()
   const vehicleOutline = new THREE.LineBasicMaterial({
     color: 0xff9900,
+    transparent: true,
     depthTest: false,
     depthWrite: false,
   })
@@ -113,7 +149,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     x: number,
     y: number,
     degree: number,
-    dimensions: { width: number; height: number; leftWidth: number; topHeight: number },
+    dimensions: VehicleSize,
     limit?: number,
   ) => {
     // 주행 검사의 순환 표시 한도에 도달하면 가장 오래된 외곽의 GPU 버퍼 해제
@@ -122,23 +158,11 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       vehiclePreviews.remove(oldest)
       if (oldest instanceof THREE.Line) oldest.geometry.dispose()
     }
-    const { width, height, leftWidth, topHeight } = dimensions
-    const right = width - leftWidth
-    const top = height - topHeight
-    const arrow = Math.min(width, height) / 5
-    const points = [
-      [-leftWidth, -topHeight],
-      [right, -topHeight],
-      [right, top],
-      [-leftWidth, top],
-      [-leftWidth, -topHeight],
-      [0, 0],
-      [right, 0],
-      [right - arrow, arrow],
-      [right, 0],
-      [right - arrow, -arrow],
-    ].map(([px, py]) => new THREE.Vector3(px, py, 0))
-    const outline = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), vehicleOutline)
+    const points = vehicleSegments(dimensions).map(([px, py]) => new THREE.Vector3(px, py, 0))
+    const outline = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(points),
+      vehicleOutline,
+    )
     outline.position.set(x, y, 0)
     outline.rotation.z = (degree * Math.PI) / 180
     outline.renderOrder = 20
@@ -152,27 +176,34 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     requestRender()
   }
   /**
-   * 원본 커브 설계점을 로컬 좌표로 바꾸어 실제 맵 위에 표시하는 점선 미리보기
-   * @param points 계산한 커브 좌표 또는 미리보기 해제용 빈 목록
+   * 노드 생성에 사용할 원호를 라벨 캔버스에 전달
+   * @param curve 현재 커브의 중심과 분할점 또는 미리보기 해제
    */
-  const setCurvePreview = (points: { x: number; y: number }[] = []) => {
-    if (points.length < 2 && !curvePreview.visible) return
-    curvePreview.visible = points.length > 1
-    curvePreview.geometry.dispose()
-    const origin = points[0] ?? { x: 0, y: 0 }
-    curvePreview.position.set(origin.x, origin.y, 0)
-    curvePreview.geometry = new THREE.BufferGeometry().setFromPoints(
-      points.map((point) => new THREE.Vector3(point.x - origin.x, point.y - origin.y, 0)),
-    )
-    curvePreview.computeLineDistances()
+  const setCurvePreview = (curve?: MapCurve) => {
+    if (curvePreview === curve) return
+    curvePreview = curve
     requestRender()
+  }
+
+  /** 우클릭 메뉴 배치 시에만 현재 커브의 시작점과 분할점 및 끝점을 화면 좌표로 변환 */
+  const curveScreenPoints = () => {
+    if (!curvePreview) return []
+    const point = new THREE.Vector3()
+    return curvePreview.points.map(({ x, y }) =>
+      toScreen(point.set(x, y, 0).project(camera), viewportWidth, viewportHeight),
+    )
   }
 
   /**
    * 정렬된 배치점과 기준 노드를 잇는 수평 및 수직 안내선 갱신
    * @param placement 보정된 배치점과 축별 기준점 또는 표시 해제
+   * @param measurement 선택한 노드를 기준으로 산출한 거리와 각도 및 다음 위치
    */
-  const setNodePlacementPreview = (placement?: MapNodePlacement) => {
+  const setNodePlacementPreview = (
+    placement?: MapNodePlacement,
+    measurement?: PlacementMeasurement,
+  ) => {
+    readout.update(measurement, viewportWidth, viewportHeight)
     if (!placement) {
       if (!nodePlacementPoint.visible) return
       nodePlacementPoint.visible = false
@@ -199,16 +230,83 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   }
   const pathPlanPreview = new THREE.Line(
     new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: 0xffa600, depthTest: false, depthWrite: false }),
+    new THREE.LineBasicMaterial({
+      color: 0xffa600,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    }),
   )
   pathPlanPreview.renderOrder = 21
   pathPlanPreview.visible = false
 
+  // 경로선과 차량을 분리하여 재생 중에는 GPU 버퍼 재생성 없이 표시 범위만 확장
+  const pathVehicles = new THREE.LineSegments(new THREE.BufferGeometry(), vehicleOutline)
+  pathVehicles.renderOrder = 22
+  pathVehicles.visible = false
+  let verticesPerVehicle = 0
+
+  // 차량 형상은 한 번만 삼각분할하고 각 노드마다 위치와 회전만 저장
+  const bodyMaterial = new THREE.MeshBasicMaterial({
+    color: vehicleOutline.color,
+    transparent: true,
+    opacity: 0.26,
+    depthTest: false,
+    depthWrite: false,
+  })
+  let pathBodies: THREE.InstancedMesh | undefined
+
+  /** 기존 MGS의 전면 폭 축소 규칙 또는 프로젝트에 저장된 차량 외곽선으로 차체 생성 */
+  const createBodies = (size: VehicleSize, count: number) => {
+    const { width, height, leftWidth, topHeight, contour } = size
+    const right = width - leftWidth
+    const top = height - topHeight
+    const frontRatio = 0.9
+    const profile = contour ?? [
+      [-leftWidth, -topHeight],
+      [right, -topHeight * frontRatio],
+      [right, top * frontRatio],
+      [-leftWidth, top],
+    ]
+    const shape = new THREE.Shape(profile.map(([x, y]) => new THREE.Vector2(x, y)))
+    const bodies = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape), bodyMaterial, count)
+    bodies.renderOrder = 20
+    scene.add(bodies)
+    return bodies
+  }
+
+  /** 경로 교체 및 지도 종료 시 차량 인스턴스와 형상 버퍼 해제 */
+  const clearBodies = () => {
+    if (!pathBodies) return
+    scene.remove(pathBodies)
+    pathBodies.geometry.dispose()
+    pathBodies.dispose()
+    pathBodies = undefined
+  }
+
+  /** 경로 순서에 따른 누적 차량 표시 범위 갱신 */
+  const showPathPlanVehicles = (count: number) => {
+    if (pathBodies) pathBodies.count = Math.min(count, pathBodies.instanceMatrix.count)
+    pathVehicles.visible = count > 0 && verticesPerVehicle > 0
+    pathVehicles.geometry.setDrawRange(0, count * verticesPerVehicle)
+    requestRender()
+  }
+
   /**
-   * 지도에 저장하지 않는 경로 시험 결과를 화면의 계획 경로에 표시
-   * @param points 표시할 순서대로 연결된 지도 좌표
+   * 출발점 기준 좌표로 전체 경로와 각 노드의 회전된 차량 외곽 생성
+   * @param points 순서대로 연결된 노드 좌표와 차량 각도
+   * @param dimensions 축척이 확정된 지도의 차량 치수
+   * @param count 현재 단계까지 표시할 차량 수
    */
-  const setPathPlanPreview = (points: { x: number; y: number }[]) => {
+  const setPathPlanPreview = (
+    points: { x: number; y: number; heading: number }[],
+    dimensions: VehicleSize | undefined,
+    count: number,
+  ) => {
+    clearBodies()
+    pathVehicles.geometry.dispose()
+    pathVehicles.geometry = new THREE.BufferGeometry()
+    verticesPerVehicle = 0
     const origin = points[0]
     pathPlanPreview.visible = points.length > 1
     pathPlanPreview.geometry.dispose()
@@ -218,8 +316,31 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       pathPlanPreview.geometry.setFromPoints(
         points.map(({ x, y }) => new THREE.Vector3(x - origin.x, y - origin.y, 0)),
       )
+      if (dimensions) {
+        pathBodies = createBodies(dimensions, points.length)
+        pathBodies.position.copy(pathPlanPreview.position)
+        const matrix = new THREE.Matrix4()
+        const segments = vehicleSegments(dimensions)
+        verticesPerVehicle = segments.length
+        const positions = new Float32Array(points.length * verticesPerVehicle * 3)
+        const vertex = new THREE.Vector3()
+        let offset = 0
+        for (const [index, { x, y, heading }] of points.entries()) {
+          const radians = THREE.MathUtils.degToRad(heading)
+          matrix.makeRotationZ(radians).setPosition(x - origin.x, y - origin.y, 0)
+          pathBodies.setMatrixAt(index, matrix)
+          for (const [px, py] of segments) {
+            vertex.set(px, py, 0).applyMatrix4(matrix).toArray(positions, offset)
+            offset += 3
+          }
+        }
+        // 첫 단계만 보일 때도 전체 경로의 경계로 화면 잘림 방지
+        pathBodies.computeBoundingSphere()
+        pathVehicles.position.copy(pathPlanPreview.position)
+        pathVehicles.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+      }
     }
-    requestRender()
+    showPathPlanVehicles(count)
   }
 
   const drawingPlane = new THREE.Mesh(
@@ -488,6 +609,9 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     if (mapTheme.projectGrid !== theme.projectGrid) {
       const config = theme.projectGrid
       const vertices: number[] = []
+      // 프로젝트 격자에서는 실제 경계선이 원점을 지나는 경우에만 해당 구간 강조
+      verticalAxis.visible = !config
+      horizontalAxis.visible = !config
       if (config) {
         const left = config.x - config.width / 2
         const bottom = config.y - config.height / 2
@@ -496,11 +620,17 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
         for (let i = 0; i <= config.columns; i++) {
           const x = left + config.width * i
           vertices.push(x, bottom, -10, x, top, -10)
+          if (x === 0) verticalAxis.visible = true
         }
         for (let i = 0; i <= config.rows; i++) {
           const y = bottom + config.height * i
           vertices.push(left, y, -10, right, y, -10)
+          if (y === 0) horizontalAxis.visible = true
         }
+        verticalAxis.position.set(0, (bottom + top) / 2, -10)
+        horizontalAxis.position.set((left + right) / 2, 0, -10)
+        verticalAxis.scale.y = top - bottom
+        horizontalAxis.scale.x = right - left
       }
       grid.geometry.dispose()
       grid.geometry = new THREE.BufferGeometry().setAttribute(
@@ -515,9 +645,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     mapDocument = map
     updateDrawing()
     scene.background = new THREE.Color(mapTheme.background)
-    ;(grid.material as THREE.LineBasicMaterial).color
-      .set(mapTheme.grid)
-      .lerp(new THREE.Color(mapTheme.background), 0.5)
+    grid.material.color.set(mapTheme.grid).lerp(new THREE.Color(mapTheme.background), 0.5)
+    axisMaterial.color.copy(grid.material.color)
     clearTopology()
     const topology = createMapTopology(map, mapTheme, true)
     topologyGroup.add(...[...topology.group.children])
@@ -744,7 +873,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       const centre = screenToWorld(viewportWidth / 2, viewportHeight / 2)
       const left = screenToWorld(0, viewportHeight / 2)
       const right = screenToWorld(viewportWidth, viewportHeight / 2)
-      const scale = viewStep(left.distanceTo(right), viewportWidth) / 500
+      const worldWidth = left.distanceTo(right)
+      const scale = viewStep(worldWidth, viewportWidth) / 500
       if (!mapTheme.projectGrid) {
         grid.scale.set(scale, scale, 1)
         grid.position.set(
@@ -752,14 +882,22 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
           Math.round(centre.y / (500 * scale)) * 500 * scale,
           0,
         )
+        // 화면을 따라 이동하는 격자의 로컬 좌표로 지도 원점 고정
+        verticalAxis.position.set(-grid.position.x / scale, 0, -10)
+        horizontalAxis.position.set(0, -grid.position.y / scale, -10)
+        verticalAxis.scale.y = gridExtent * 2
+        horizontalAxis.scale.x = gridExtent * 2
       }
+      const thickness = (axisWidthPx * worldWidth) / (viewportWidth * grid.scale.x)
+      verticalAxis.scale.x = thickness
+      horizontalAxis.scale.y = thickness
       renderer.render(scene, camera)
       drawLabels()
     })
   }
 
   /** 렌더러의 현재 투영과 선택 표시 캐시 전달 */
-  const drawLabels = () =>
+  const drawLabels = (includePreview = true) =>
     paintOverlay({
       labelCanvas,
       camera,
@@ -773,6 +911,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       reviewNodes,
       boundaryLines,
       edgeOverlay,
+      curvePreview: includePreview ? curvePreview : undefined,
       screenToWorld,
       getScale,
     })
@@ -796,18 +935,20 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     drawingPlane.geometry.dispose()
     releaseDrawing()
     drawingPlane.material.dispose()
-    curvePreview.geometry.dispose()
-    curvePreview.material.dispose()
     nodePlacementGuides.geometry.dispose()
     nodePlacementGuides.material.dispose()
     nodePlacementPoint.geometry.dispose()
     nodePlacementPoint.material.dispose()
     pathPlanPreview.geometry.dispose()
     pathPlanPreview.material.dispose()
+    pathVehicles.geometry.dispose()
+    clearBodies()
+    bodyMaterial.dispose()
     clearVehiclePreviews()
     vehicleOutline.dispose()
 
     finishFit()
+    readout.dispose()
     input.dispose()
     cancelAnimationFrame(animationFrame)
     observer.disconnect()
@@ -816,7 +957,9 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     canvas.removeEventListener('webglcontextlost', contextLost)
     clearTopology()
     grid.geometry.dispose()
-    ;(grid.material as THREE.Material).dispose()
+    grid.material.dispose()
+    axisGeometry.dispose()
+    axisMaterial.dispose()
     highlightMesh.geometry.dispose()
     highlightMesh.material.dispose()
     portOutline.geometry.dispose()
@@ -839,8 +982,8 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
   camera.position.set(0, 0, 10000)
   camera.lookAt(0, 0, 0)
   const positions: number[] = []
-  for (let n = -50000; n <= 50000; n += 500)
-    positions.push(n, -50000, -10, n, 50000, -10, -50000, n, -10, 50000, n, -10)
+  for (let n = -gridExtent; n <= gridExtent; n += 500)
+    positions.push(n, -gridExtent, -10, n, gridExtent, -10, -gridExtent, n, -10, gridExtent, n, -10)
   grid = new THREE.LineSegments(
     new THREE.BufferGeometry().setAttribute(
       'position',
@@ -852,6 +995,9 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     }),
   )
   grid.renderOrder = -200
+  verticalAxis.renderOrder = grid.renderOrder
+  horizontalAxis.renderOrder = grid.renderOrder
+  grid.add(verticalAxis, horizontalAxis)
   highlightMesh.renderOrder = 10
   highlightMesh.visible = false
   portOutline.visible = false
@@ -861,10 +1007,10 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     topologyGroup,
     highlightMesh,
     portOutline,
-    curvePreview,
     nodePlacementGuides,
     nodePlacementPoint,
     pathPlanPreview,
+    pathVehicles,
     drawingPlane,
     vehiclePreviews,
   )
@@ -883,6 +1029,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     bounds: () => ({ viewportWidth, viewportHeight }),
     documentData: () => (visibleLayers.nodes ? mapDocument : undefined),
   })
+  const readout = createPlacementReadout(host, camera)
   const { setTool, setCrosshair, cancelInteraction } = input
   canvas.addEventListener('webglcontextlost', contextLost)
   observer = new ResizeObserver(() => resizeViewport())
@@ -895,7 +1042,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
    */
   const capture = () => {
     renderer.render(scene, camera)
-    drawLabels()
+    drawLabels(false)
     const output = document.createElement('canvas')
     output.width = renderer.domElement.width
     output.height = renderer.domElement.height
@@ -903,6 +1050,7 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
     if (!context) throw new Error('지도 캡처 화면을 만들 수 없습니다.')
     context.drawImage(renderer.domElement, 0, 0)
     context.drawImage(labelCanvas, 0, 0, output.width, output.height)
+    if (curvePreview) requestRender()
     return output.toDataURL('image/png')
   }
   return {
@@ -915,8 +1063,10 @@ export const createMapScene = (host: HTMLElement, callbacks: MapEvents) => {
       if (!paused) requestRender()
     },
     setCurvePreview,
+    curveScreenPoints,
     setNodePlacementPreview,
     setPathPlanPreview,
+    showPathPlanVehicles,
     setCrosshair,
     setPortDisplayType,
     setViewRotation,

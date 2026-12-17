@@ -52,10 +52,12 @@ export const useEditor = defineStore('editor', () => {
   const openPathPlan = () => {
     if (workspace.pathPlanOpen.value) return
     selection.clearSelection()
+    workspace.tool.value = 'select'
     workspace.portMode.value = false
     workspace.vehiclePreviewMode.value = false
     workspace.pathPlanTargets.value = []
-    workspace.pathPlanPreview.value = []
+    workspace.pathPlanRoute.value = []
+    workspace.pathPlanShown.value = 0
     workspace.pathPlanOpen.value = true
   }
 

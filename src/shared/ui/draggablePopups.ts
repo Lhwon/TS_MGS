@@ -6,7 +6,7 @@
  */
 
 const headingSelector = '.popup-drag-handle'
-const popupSelector = '.v-dialog > .v-overlay__content'
+const popupSelector = '.v-dialog > .v-overlay__content, [data-draggable-popup]'
 
 /** 화면 안에 팝업이 들어오도록 이동량을 제한하는 계산 */
 const clampOffset = (offset: number, start: number, end: number, viewport: number) =>

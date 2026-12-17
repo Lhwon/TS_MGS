@@ -37,8 +37,11 @@ export const pickMgsNode = (
       distance = value
     }
   }
-  const worldLimit = units === 'px' ? 0 : button === 'left' ? 700 : 500
-  const limit = Math.max(worldLimit, unitsPerPixel * 8)
+  // 우클릭 메뉴는 원본의 화면 반경을 사용하고 좌클릭은 작도용 지도 거리 유지
+  const limit =
+    button === 'right' && unitsPerPixel > 0
+      ? unitsPerPixel * 50
+      : Math.max(units === 'px' ? 0 : button === 'left' ? 700 : 500, unitsPerPixel * 8)
   return { node: distance < limit ? nearest : undefined, distance }
 }
 // 정방향 드래그는 선택 추가이며 역방향 드래그는 선택 해제인 원본 규칙

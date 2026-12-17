@@ -32,6 +32,7 @@ export interface MapEvents {
       y: number
     },
     adding: boolean,
+    client?: MapPoint,
   ): void
   cursor(x: number, y: number): MapPoint | void
   cursorLeave(): void
@@ -130,6 +131,8 @@ export const bindMapInput = ({
     const p = getPointerPosition(event)
     const world = screenToWorld(p.x, p.y)
     canvas.focus()
+    // 팝업이나 드래그 조작 중 이전 포인터의 작도 치수 해제
+    events.cursorLeave()
     if (event.button === 2) {
       const unitsPerPixel = 10 / getScale()
       const target = pickMgsNode(
@@ -215,7 +218,7 @@ export const bindMapInput = ({
   const pointerMove = (event: PointerEvent) => {
     const p = getPointerPosition(event)
     const world = screenToWorld(p.x, p.y)
-    updateCursor(p, world)
+    if (!drag) updateCursor(p, world)
     if (!drag || drag.pointerId !== event.pointerId) return
     crosshair.hidden = true
     if (drag.isCurrent && !drag.isCurrent()) return cancelDrag()
@@ -266,7 +269,11 @@ export const bindMapInput = ({
       previousDrag.moved ||
       Math.hypot(p.x - previousDrag.startX, p.y - previousDrag.startY) >= 4
     ) {
-      if (toolMode === 'select') events.area(previousDrag.anchor, world, p.x > previousDrag.startX)
+      if (toolMode === 'select')
+        events.area(previousDrag.anchor, world, p.x > previousDrag.startX, {
+          x: event.clientX,
+          y: event.clientY,
+        })
       return
     }
     const target = pickMgsNode(

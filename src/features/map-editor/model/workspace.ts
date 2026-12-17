@@ -81,7 +81,12 @@ export const useMapWorkspace = (
   const boundaryNodes = shallowRef<{ id: number; lines: number }[]>([])
   const pathPlanOpen = ref(false)
   const pathPlanTargets = ref<number[]>([])
-  const pathPlanPreview = ref<number[]>([])
+  // 경로 형상이 바뀔 때만 렌더링 버퍼를 생성하고 재생 중에는 표시 개수만 갱신
+  const pathPlanRoute = shallowRef<{ id: number; x: number; y: number; heading: number }[]>([])
+  const pathPlanShown = ref(0)
+  const pathPlanPreview = computed(() =>
+    pathPlanRoute.value.slice(0, pathPlanShown.value).map(({ id }) => id),
+  )
 
   const shapeTool = ref<number | null>(null)
   const nodeEditorOpen = ref(false)
@@ -219,7 +224,8 @@ export const useMapWorkspace = (
     boundaryNodes.value = []
     pathPlanOpen.value = false
     pathPlanTargets.value = []
-    pathPlanPreview.value = []
+    pathPlanRoute.value = []
+    pathPlanShown.value = 0
     shapeTool.value = null
     tool.value = 'select'
   }
@@ -247,6 +253,8 @@ export const useMapWorkspace = (
       boundaryNodes,
       pathPlanOpen,
       pathPlanTargets,
+      pathPlanRoute,
+      pathPlanShown,
       pathPlanPreview,
       shapeTool,
       nodeEditorOpen,

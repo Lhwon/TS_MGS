@@ -9,8 +9,10 @@ import { mdiTools, mdiDockRight, mdiRotateRight } from '@mdi/js'
 import CanvasFocus from '@/shared/ui/CanvasFocus.vue'
 import ToolButton from '@/shared/ui/ToolButton.vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
+import type { MapRibbonState } from '@/features/map-editor/config/ribbonControls.ts'
 
-defineProps<{ right: boolean; zoom: number }>()
+defineProps<{ right: boolean; zoom: number; ribbon: MapRibbonState }>()
 const emit = defineEmits<{
   right: []
   fit: []
@@ -18,6 +20,7 @@ const emit = defineEmits<{
   settings: [tab: string]
 }>()
 const editor = useEditor()
+const t = useStudioText()
 </script>
 <template>
   <div
@@ -29,13 +32,16 @@ const editor = useEditor()
     <v-spacer />
     <ToolButton
       icon="mgs:layers"
-      label="레이어 및 표시 설정"
+      :label="t('layers')"
       @click="emit('settings', 'View')"
     />
     <ToolButton
       icon="mgs:grid"
-      label="격자 설정"
-      @click="emit('settings', 'GRID')"
+      data-testid="map-grid-toggle"
+      :label="t('grid')"
+      :active="ribbon.layers.grid"
+      :disabled="!!ribbon.unavailableReason('TBT_show_grid')"
+      @click="ribbon.run('TBT_show_grid')"
     />
     <ToolButton
       :icon="mdiRotateRight"
@@ -48,23 +54,23 @@ const editor = useEditor()
     />
     <ToolButton
       icon="mgs:minus"
-      label="축소"
+      :label="t('zoomOut')"
       @click="emit('zoomBy', 1 / 1.2)"
     />
     <ToolButton
       icon="mgs:fit"
-      :label="'화면 맞춤 · ' + zoom.toFixed(3)"
+      :label="t('fit') + ' · ' + zoom.toFixed(3)"
       data-testid="fit-map"
       @click="emit('fit')"
     />
     <ToolButton
       icon="mgs:plus"
-      label="확대"
+      :label="t('zoomIn')"
       @click="emit('zoomBy', 1.2)"
     />
     <ToolButton
       :icon="mdiDockRight"
-      label="속성"
+      :label="t('properties')"
       :active="right"
       data-testid="toggle-right"
       @click="emit('right')"
@@ -83,7 +89,7 @@ const editor = useEditor()
         <ToolButton
           v-bind="props"
           :icon="mdiTools"
-          label="추가 도구"
+          :label="t('more')"
           data-testid="more-tools"
         />
       </template>
@@ -92,7 +98,7 @@ const editor = useEditor()
         style="max-height: 65dvh"
       >
         <v-btn
-          text="그리기 설정"
+          :text="t('drawing')"
           @click="emit('settings', 'Drawing')"
         />
         <slot />

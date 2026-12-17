@@ -6,6 +6,7 @@
 -->
 <script setup lang="ts">
 import CanvasFocus from '@/shared/ui/CanvasFocus.vue'
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
 import ToolButton from '@/shared/ui/ToolButton.vue'
 import { mdiDockLeft, mdiDockRight, mdiOfficeBuildingOutline, mdiCubeOutline } from '@mdi/js'
 import type { FacilityWorkspace } from '@/widgets/facility-studio/model/useFacilityWorkspace.ts'
@@ -18,6 +19,15 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ left: []; right: [] }>()
+const t = useStudioText()
+
+// 도구 실행 식별자는 유지하고 표시 이름만 현재 언어로 변환
+const viewLabels: Record<string, () => string> = {
+  'scene.scene-fit': () => t('fitScene'),
+  'scene.scene-top': () => t('topView'),
+  'scene.facility-grid-toggle': () => t('grid'),
+}
+
 // 화면에 표시할 작업 상태와 편집 동작 연결
 const {
   contextTitle,
@@ -51,14 +61,14 @@ const changeMode = (mode: typeof workspace.value) => {
     />
     <ToolButton
       :icon="mdiCubeOutline"
-      label="설비 배치"
+      :label="t('equipment')"
       data-testid="facility-equipment-mode"
       :active="workspace === 'equipment'"
       @click="changeMode('equipment')"
     />
     <ToolButton
       :icon="mdiOfficeBuildingOutline"
-      label="건물 편집"
+      :label="t('building')"
       data-testid="facility-building-mode"
       :active="workspace === 'building'"
       @click="changeMode('building')"
@@ -79,7 +89,7 @@ const changeMode = (mode: typeof workspace.value) => {
       <ToolButton
         v-if="command.menu === 'View'"
         :data-testid="command.testId"
-        :label="command.label"
+        :label="viewLabels[command.id]?.() ?? command.label"
         :active="command.active"
         :disabled="command.disabled"
         @click="command.run()"
@@ -89,7 +99,7 @@ const changeMode = (mode: typeof workspace.value) => {
     <ToolButton
       v-if="!sitePreview"
       :icon="mdiDockRight"
-      label="속성 패널"
+      :label="t('inspector')"
       :active="right"
       data-testid="inspector-toggle"
       @click="emit('right')"

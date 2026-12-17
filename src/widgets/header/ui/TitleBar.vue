@@ -5,6 +5,8 @@
   작성일자: 2026-12-02
 -->
 <script setup lang="ts">
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
+
 defineProps<{
   projectName: string
   sceneFile?: string
@@ -13,6 +15,8 @@ defineProps<{
   mapDirty: boolean
   mapReadOnly: boolean
 }>()
+
+const t = useStudioText()
 </script>
 
 <template>
@@ -39,10 +43,10 @@ defineProps<{
     <span class="d-none d-sm-inline text-no-wrap text-medium-emphasis">
       {{
         !sceneFile && mapReadOnly
-          ? '읽기 전용'
+          ? t('readOnly')
           : (sceneFile ? sceneDirty : mapDirty)
-            ? '미저장'
-            : '저장됨'
+            ? t('unsaved')
+            : t('saved')
       }}
     </span>
   </div>

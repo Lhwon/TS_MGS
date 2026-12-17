@@ -36,4 +36,7 @@ export interface RibbonItem extends RibbonAction {
 export interface ToolGroup {
   label: string
   buttons: RibbonItem[]
+  // 여러 행을 사용하는 그룹의 열별 너비와 인라인 입력 영역
+  columnWidths?: number[]
+  control?: string
 }

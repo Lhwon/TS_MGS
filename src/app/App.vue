@@ -9,13 +9,15 @@ import { canvasFocus } from '@/shared/theme/workspace.ts'
 import { provide, onMounted, onUnmounted, ref, watch } from 'vue'
 import { applySystemPalette } from '@/shared/theme/palette.ts'
 import { enablePopupDragging } from '@/shared/ui/draggablePopups.ts'
-import { useTheme } from 'vuetify'
+import { useLocale, useTheme } from 'vuetify'
+import { applyLanguage } from '@/shared/lib/studioLocale.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import Header from '@/widgets/header/ui/Header.vue'
 import Contents from '@/pages/studio/ui/Contents.vue'
 
 const editor = useEditor()
 const theme = useTheme()
+const { current: language } = useLocale()
 const mode = ref<'map' | 'facility'>('map')
 const assistantOpen = ref(false)
 const maximized = ref(false)
@@ -30,6 +32,9 @@ const changeMode = (next: typeof mode.value) => {
 }
 
 let stopPopupDragging: (() => void) | undefined
+
+// 작업 화면 및 팝업과 동일한 언어로 문서 정보 동기화
+watch(language, applyLanguage, { immediate: true })
 
 // 화면 전환 시 숨겨진 패널 복귀
 watch([mode, assistantOpen], () => {

@@ -336,7 +336,7 @@ export const MGS_RIBBON: readonly { name: string; groups: readonly RibbonGroup[]
             id: 'TBT_show_font_style',
             label: 'Node\nHighlight',
             toggle: true,
-            width: 70,
+            width: 94,
           },
           {
             id: 'TBT_show_port_caption',

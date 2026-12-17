@@ -30,6 +30,7 @@ import AreaEditor from '@/features/map-editor/ui/AreaEditor.vue'
 import MapOperations from '@/features/map-editor/ui/MapOperations.vue'
 import SelectedMapEditor from '@/features/map-editor/ui/SelectedMapEditor.vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
 import type { Layers } from '@/entities/map/model/view.ts'
 import { openMapOperation } from '@/features/map-editor/model/editorTools.ts'
 import { buildMapReport, nodeIdGaps } from '@/entities/map/model/report.ts'
@@ -65,6 +66,7 @@ const emit = defineEmits<{
 }>()
 
 const editor = useEditor()
+const t = useStudioText()
 const mapTopDirections = ['N', 'W', 'S', 'E'] as const
 const inspector = ref<InstanceType<typeof MapInspector>>()
 const summary = ref<InstanceType<typeof MgsSummary>>()
@@ -80,12 +82,12 @@ const showLeft = ref(true)
 const maximized = inject(canvasFocus, ref(false))
 const showRight = ref<boolean>()
 const activity = ref('Explorer')
-const activities = [
-  { id: 'Explorer', icon: mdiFileTreeOutline, label: '탐색기' },
-  { id: 'Search', icon: mdiMagnify, label: '객체 검색' },
-  { id: 'Layers', icon: mdiLayersOutline, label: '레이어' },
-  { id: 'Project', icon: mdiInformationOutline, label: '프로젝트 정보' },
-]
+const activities = computed(() => [
+  { id: 'Explorer', icon: mdiFileTreeOutline, label: t('explorer') },
+  { id: 'Search', icon: mdiMagnify, label: t('search') },
+  { id: 'Layers', icon: mdiLayersOutline, label: t('layerPanel') },
+  { id: 'Project', icon: mdiInformationOutline, label: t('projectInfo') },
+])
 const hasSelection = computed(
   () => !!editor.selectedNodeIds.length || !!editor.selectedEdge || !!editor.selectedPortId,
 )
@@ -418,6 +420,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="map-column d-flex flex-column flex-grow-1">
         <MapTools
+          :ribbon="ribbon"
           :right="right"
           :zoom="zoom"
           @fit="emit('fit')"
@@ -577,9 +580,10 @@ onBeforeUnmount(() => {
         {{ editor.document.ports.length }}
       </span>
       <span>
-        선택 {{ selected.length + Number(!!editor.selectedPortId) + Number(!!editor.selectedEdge) }}
+        {{ t('selected') }}
+        {{ selected.length + Number(!!editor.selectedPortId) + Number(!!editor.selectedEdge) }}
       </span>
-      <span>{{ editor.readOnly ? '읽기 전용' : editor.dirty ? '미저장' : '저장됨' }}</span>
+      <span>{{ editor.readOnly ? t('readOnly') : editor.dirty ? t('unsaved') : t('saved') }}</span>
     </footer>
     <MapCopyDialog
       v-if="copyOpen"

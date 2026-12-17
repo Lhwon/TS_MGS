@@ -6,45 +6,95 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { mdiDotsHorizontal } from '@mdi/js'
+import { mdiChevronDown, mdiDotsHorizontal } from '@mdi/js'
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
 import type { RibbonItem, ToolGroup } from '@/widgets/header/model/ribbon.types.ts'
 
 const props = defineProps<{ groups: ToolGroup[] }>()
+const t = useStudioText()
+
 // 실제 표시 폭과 테마의 도구 단위 폭으로 노출 개수 계산
 const host = ref<HTMLElement>()
-const capacity = ref(0)
+
+const width = ref(0)
+const cell = ref(0)
+const gap = ref(0)
 let frame = 0
+
 const observer = new ResizeObserver(([entry]) => {
-  const cell = parseFloat(getComputedStyle(entry.target).getPropertyValue('--ribbon-cell'))
+  const style = getComputedStyle(entry.target)
+
   cancelAnimationFrame(frame)
+
   frame = requestAnimationFrame(() => {
-    capacity.value = Math.floor(entry.contentRect.width / cell)
+    width.value = entry.contentRect.width
+    cell.value = parseFloat(style.getPropertyValue('--ribbon-cell'))
+    gap.value = parseFloat(style.getPropertyValue('--space-1'))
   })
 })
 
-// 각 그룹의 첫 도구를 우선하고 원래 그룹 순서 유지
+// 원본에서 열을 지정한 표시 그룹은 전체를 노출하거나 더보기로 이동
+const grouped = computed(
+  () => props.groups.length > 0 && props.groups.every((group) => group.columnWidths?.length),
+)
+
+/**
+ * 열 사이 간격과 양측 여백을 포함한 그룹 너비 반환
+ * @param columns 원본 리본의 열별 너비
+ */
+const groupWidth = (columns: number[]) =>
+  columns.reduce((sum, value) => sum + value, 0) + gap.value * (columns.length + 2)
+
+// 일반 리본은 각 그룹의 첫 도구를 우선하고 원래 그룹 순서 유지
 const layout = computed(() => {
-  const groups = props.groups.filter((g) => g.buttons.length)
+  const groups = props.groups.filter((group) => group.buttons.length || group.control)
+  const visible: ToolGroup[] = []
+  const overflow: ToolGroup[] = []
+
+  if (grouped.value) {
+    const sizes = groups.map((group) => groupWidth(group.columnWidths ?? []))
+    const total = sizes.reduce((sum, value) => sum + value, 0)
+    let remaining = width.value - (total > width.value ? cell.value : 0)
+
+    groups.forEach((group, index) => {
+      if (sizes[index] > remaining) {
+        overflow.push(group)
+        return
+      }
+
+      visible.push(group)
+      remaining -= sizes[index]
+    })
+    return { visible, overflow }
+  }
+
+  const capacity = cell.value ? Math.floor(width.value / cell.value) : 0
   const count = groups.reduce((n, g) => n + g.buttons.length, 0)
-  let free = Math.max(0, capacity.value - Number(count > capacity.value))
-  return groups.map(({ label, buttons }, index) => {
+  let free = Math.max(0, capacity - Number(count > capacity))
+
+  groups.forEach(({ label, buttons }, index) => {
     const take = Math.min(
       buttons.length,
       Math.max(Number(free > 0), free - (groups.length - index - 1)),
     )
     free -= take
-    return { label, visible: buttons.slice(0, take), extra: buttons.slice(take) }
+
+    if (take) visible.push({ label, buttons: buttons.slice(0, take) })
+    if (take < buttons.length) overflow.push({ label, buttons: buttons.slice(take) })
   })
+
+  return { visible, overflow }
 })
-const overflow = computed(() => layout.value.filter((g) => g.extra.length))
 
 /** 목록의 키보드 활성화를 기존 포인터 명령 계약으로 변환 */
 const choose = (item: RibbonItem, event: MouseEvent | KeyboardEvent) => {
   if (!item.disabled) item.run(event instanceof MouseEvent ? event : new MouseEvent('click'))
 }
+
 onMounted(() => {
   if (host.value) observer.observe(host.value)
 })
+
 onBeforeUnmount(() => {
   observer.disconnect()
   cancelAnimationFrame(frame)
@@ -56,90 +106,110 @@ onBeforeUnmount(() => {
     class="ribbon-strip d-flex align-center flex-grow-1"
     role="toolbar"
   >
-    <template
-      v-for="group in layout"
+    <div
+      v-for="group in layout.visible"
       :key="group.label"
+      class="ribbon-group"
+      :class="{ 'display-group': grouped }"
+      role="group"
+      :aria-label="group.label"
     >
       <div
-        v-if="group.visible.length"
-        class="ribbon-group"
-        role="group"
-        :aria-label="group.label"
+        v-if="grouped"
+        class="display-heading"
       >
-        <div class="d-flex">
-          <v-btn
-            v-for="item in group.visible"
-            :key="item.id"
-            class="ribbon-action pa-0"
-            :data-tool="item.id"
-            :data-testid="item.testId"
-            :aria-label="item.label"
-            :title="[item.label, item.reason].filter(Boolean).join(' · ')"
-            :aria-pressed="item.active"
-            :variant="item.active ? 'tonal' : 'text'"
-            :color="item.active ? 'primary' : undefined"
-            :disabled="item.disabled"
-            @click="item.run"
-          >
-            <v-icon
-              :icon="item.icon"
-              size="var(--ribbon-icon)"
-            />
-            <span>{{ item.caption || item.label }}</span>
-          </v-btn>
-        </div>
-        <div
-          class="group-title text-truncate text-center"
-          :title="group.label"
-        >
-          {{ group.label }}
-        </div>
+        {{ group.label }}
       </div>
-    </template>
+      <div
+        :class="grouped ? 'display-grid' : 'd-flex'"
+        :style="{ gridTemplateColumns: group.columnWidths?.map((value) => value + 'px').join(' ') }"
+      >
+        <slot
+          v-if="group.control"
+          :name="group.control"
+        />
+        <v-btn
+          v-for="item in group.buttons"
+          :key="item.id"
+          class="pa-0"
+          :class="grouped ? 'display-toggle' : 'ribbon-action'"
+          :data-tool="item.id"
+          :data-testid="item.testId"
+          :aria-label="item.label"
+          :title="[item.label, item.reason].filter(Boolean).join(' · ')"
+          :aria-pressed="item.active"
+          :variant="item.active ? 'tonal' : 'text'"
+          :color="item.active ? 'primary' : undefined"
+          :disabled="item.disabled"
+          @click="item.run"
+        >
+          <v-icon
+            v-if="!grouped"
+            :icon="item.icon"
+            size="var(--ribbon-icon)"
+          />
+          <span>{{ item.caption || item.label }}</span>
+        </v-btn>
+      </div>
+    </div>
     <v-menu
-      v-if="overflow.length"
+      v-if="layout.overflow.length"
       location="bottom end"
     >
       <template #activator="{ props: trigger }">
         <div class="ribbon-group">
           <v-btn
             v-bind="trigger"
-            class="ribbon-action pa-0"
-            aria-label="리본 더보기"
+            class="pa-0"
+            :class="grouped ? 'display-more' : 'ribbon-action'"
+            :append-icon="grouped ? mdiChevronDown : undefined"
+            :aria-label="t('overflow')"
             data-testid="ribbon-overflow"
           >
             <v-icon
+              v-if="!grouped"
               :icon="mdiDotsHorizontal"
               size="var(--ribbon-icon)"
             />
-            <span>더보기</span>
+            <span>{{ t('moreCaption') }}</span>
           </v-btn>
-          <div class="group-title text-center">추가 명령</div>
         </div>
       </template>
       <v-list
         class="overflow-y-auto"
         style="max-height: 65vh"
-        aria-label="리본 더보기"
+        :class="{ 'display-overflow': grouped }"
+        :aria-label="t('overflow')"
       >
-        <template
-          v-for="group in overflow"
+        <div
+          v-for="group in layout.overflow"
           :key="group.label"
+          role="group"
+          :aria-label="group.label"
         >
-          <strong class="px-4 text-medium-emphasis">{{ group.label }}</strong>
+          <strong
+            :class="grouped ? 'px-2' : 'px-4'"
+            class="text-medium-emphasis"
+          >
+            {{ group.label }}
+          </strong>
+          <slot
+            v-if="group.control"
+            :name="group.control"
+          />
           <v-list-item
-            v-for="item in group.extra"
+            v-for="item in group.buttons"
             :key="item.id"
             :title="item.label"
             :data-tool="item.id"
             :data-testid="item.testId"
-            :prepend-icon="item.icon"
+            :prepend-icon="grouped ? undefined : item.icon"
             :disabled="item.disabled"
             :active="item.active"
             :subtitle="item.reason"
             @click="choose(item, $event)"
           />
-        </template>
+        </div>
       </v-list>
     </v-menu>
   </div>
@@ -161,9 +231,12 @@ onBeforeUnmount(() => {
   inset-block: var(--space-1);
   border-left: 1px solid var(--border);
 }
+.display-more.v-btn,
 .ribbon-action.v-btn {
   width: calc(var(--ribbon-cell) - var(--space-2));
   margin-inline: var(--space-1);
+}
+.ribbon-action.v-btn {
   height: calc(var(--studio-ribbon) - var(--studio-strip) + var(--space-2));
 }
 .ribbon-action :deep(.v-btn__content) {
@@ -182,12 +255,60 @@ onBeforeUnmount(() => {
   --mgs-icon-size: var(--ribbon-icon);
   flex: none;
 }
-.group-title {
-  color: var(--text-secondary);
+.display-group {
+  padding-inline: calc(var(--space-1) * 1.5);
+}
+.display-group + .display-group::before {
+  left: 0;
+}
+.display-heading {
+  margin-inline: var(--space-1);
+  line-height: 20px;
   font-size: var(--studio-body);
-  line-height: 1.5;
-  width: 0;
-  min-width: 100%;
-  padding-inline: var(--space-1);
+  font-weight: 700;
+}
+.display-grid {
+  display: grid;
+  align-items: center;
+  grid-template-rows: repeat(2, 1fr);
+  column-gap: var(--space-1);
+  row-gap: 2px;
+  height: calc(var(--studio-ribbon) - 20px - var(--space-2));
+}
+.display-grid > :deep(.v-input) {
+  grid-row: span 2;
+  min-width: 0;
+}
+.display-toggle.v-btn {
+  min-width: 0;
+  height: 100%;
+  font-size: var(--studio-body);
+}
+.display-toggle.v-btn[aria-pressed='false'] {
+  background: var(--surface-muted);
+}
+.display-overflow > [role='group'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(352px, 85vw);
+  padding: var(--space-1);
+  gap: var(--space-1);
+}
+.display-overflow strong,
+.display-overflow :deep(.v-input) {
+  grid-column: 1/-1;
+}
+.display-overflow > [role='group'] + [role='group'] {
+  border-top: 1px solid var(--border);
+  margin-top: var(--space-1);
+}
+.display-overflow .v-list-item {
+  min-height: var(--studio-button);
+  padding: var(--space-2);
+  border-radius: var(--control-radius);
+}
+.display-overflow :deep(.v-list-item-title) {
+  font-size: var(--studio-body);
+  white-space: normal;
 }
 </style>

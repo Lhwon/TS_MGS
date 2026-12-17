@@ -7,6 +7,8 @@
 import { mgsIcons } from '@/shared/ui/mgsIcons.ts'
 import { vuetifyColors } from '@/shared/theme/palette.ts'
 import { createVuetify } from 'vuetify'
+import { en, ko } from 'vuetify/locale'
+import { readLanguage } from '@/shared/lib/studioLocale.ts'
 import {
   VApp,
   VMenu,
@@ -72,6 +74,7 @@ const table = { density: 'compact', hover: true }
 
 /** 공통 스타일과 팔레트를 사용하는 Vuetify 기본 구성 정의 */
 export const vuetify = createVuetify({
+  locale: { locale: readLanguage(), fallback: 'ko', messages: { ko, en } },
   icons: { aliases, sets: { mdi, mgs: mgsIcons } },
   components: {
     VApp,

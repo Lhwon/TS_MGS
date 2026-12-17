@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed, useId, type Component } from 'vue'
 import { VDefaultsProvider } from 'vuetify/components'
+import { useStudioText } from '@/shared/lib/studioLocale.ts'
 
 interface AppDialogProps {
   // 팝업 제목 및 버튼 표시 문구
@@ -51,9 +52,6 @@ defineOptions({
 const open = defineModel<boolean>({ required: true })
 
 const props = withDefaults(defineProps<AppDialogProps>(), {
-  closeLabel: '팝업 닫기',
-  cancelLabel: '취소',
-  applyLabel: '적용',
   showApply: true,
   showFooter: true,
 })
@@ -64,6 +62,7 @@ const emit = defineEmits<{
 
 // 팝업 제목과 대화상자의 접근성 연결
 const titleId = useId()
+const t = useStudioText()
 
 // 별도 문서에 열린 팝업의 선택 목록과 툴팁도 같은 창으로 전달
 const popupDefaults = computed(() => {
@@ -145,8 +144,8 @@ const apply = () => {
               variant="text"
               class="studio-icon"
               :ripple="false"
-              :title="closeLabel"
-              :aria-label="closeLabel"
+              :title="closeLabel ?? t('close')"
+              :aria-label="closeLabel ?? t('close')"
               :disabled="closeDisabled"
               @click="close"
             />
@@ -181,7 +180,7 @@ const apply = () => {
             type="button"
             variant="text"
             v-if="!hideCancel"
-            :text="cancelLabel"
+            :text="cancelLabel ?? t('cancel')"
             min-width="72"
             :disabled="closeDisabled"
             :data-testid="cancelTestId"
@@ -193,7 +192,7 @@ const apply = () => {
             v-if="showApply"
             :type="applyForm ? 'submit' : 'button'"
             :form="applyForm"
-            :text="applyLabel"
+            :text="applyLabel ?? t('apply')"
             :prepend-icon="applyIcon"
             min-width="72"
             :disabled="applyDisabled || applyLoading"

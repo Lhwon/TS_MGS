@@ -1,13 +1,13 @@
 /**
  * 파일명: floorMarkingMesh.ts
- * 설명: 바닥 표식의 렌더링 메시 생성
+ * 설명: 도형의 렌더링 메시 생성
  * 작성자: hwlee
  * 작성일자: 2026-12-02
  */
 import * as THREE from 'three'
 import type { FloorMarkingDraft } from './floorMarkings'
 
-/** 도형의 중앙선과 폭으로 높이 없는 페인트 버퍼 생성 */
+/** 중심선과 선 폭을 바탕으로 평면 도형의 정점 버퍼 생성 */
 export const createFloorMarkingMesh = (marking: FloorMarkingDraft, unit: number) => {
   const origin = marking.points[0]
   const points = marking.points.map((p) => new THREE.Vector2(p.x - origin.x, p.y - origin.y))
@@ -52,7 +52,7 @@ const createStrokeGeometry = (
   circular: boolean,
 ) => {
   const vertices: number[] = []
-  /** 바닥 표식의 정점 좌표 구성 */
+  /** 도형의 정점 좌표 구성 */
   const vertex = (x: number, y: number) => vertices.push(x, y, 0)
   if (circular) {
     const centerRadius = points[0].length()

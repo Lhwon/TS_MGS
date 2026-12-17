@@ -131,14 +131,11 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     paintSelection,
     paintPoints,
     markings,
-    canFinishPaint,
     togglePaintTool,
-    finishPaint,
     applyFloorBoundary,
     updateFloor,
     moveFloor,
     removeFloor,
-    finishDrawingOnEnter,
   } = useFacilityFloorTools({
     studio,
     map,
@@ -337,12 +334,12 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     })
   }
 
-  /** 활성 도구에 따라 바닥 클릭을 벽 및 설비 또는 페인트 배치로 전달 */
+  /** 활성 도구에 따라 바닥 클릭을 벽, 설비 또는 도형 배치로 전달 */
   const handleFloorClick = (worldX: number, worldY: number) => {
     attempt(() => {
       const point = { x: worldX, y: worldY }
       if (tool.value === 'paint') {
-        if (!studio.busy) paint.addPoint(point)
+        if (!studio.busy && paint.addPoint(point) === 'line') tool.value = 'select'
         return
       }
       if (tool.value === 'ceiling' || tool.value === 'wall') return appendStructurePoint(point)
@@ -960,10 +957,8 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       paintStyle,
       paintSelection,
       paintPoints,
-      canFinishPaint,
       markings,
       studio,
-      finishPaint,
       paint,
       attempt,
       workspace,
@@ -1005,7 +1000,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       showScene,
       bindHost,
       catalogDropTarget,
-      finishDrawingOnEnter,
       allowCatalogDrop,
       leaveCatalogDrop,
       dropCatalogModel,

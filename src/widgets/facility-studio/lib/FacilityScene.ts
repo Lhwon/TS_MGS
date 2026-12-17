@@ -2133,7 +2133,7 @@ export const createFacilityScene = (
     if (measurementLabel.textContent !== label) measurementLabel.textContent = label
   }
 
-  /** 페인트 미리보기 자원 정리 */
+  /** 도형 미리보기 자원 정리 */
   const clearPaintPreview = () => {
     paintMesh?.removeFromParent()
     paintMesh?.geometry.dispose()
@@ -2141,7 +2141,7 @@ export const createFacilityScene = (
     paintMesh = undefined
   }
 
-  /** 다음 포인터 위치를 포함한 도료 도형 미리보기 갱신 */
+  /** 다음 포인터 위치를 포함한 도형 미리보기 갱신 */
   const updatePaintPreview = () => {
     if (!paintPreviewDirty) return
     paintPreviewDirty = false
@@ -2155,7 +2155,7 @@ export const createFacilityScene = (
       if (
         point &&
         (point.x !== last.x || point.y !== last.y) &&
-        (paintDraft.shape === 'line' || points.length < floorMarkingPointCount[paintDraft.shape])
+        points.length < floorMarkingPointCount[paintDraft.shape]
       )
         points.push(point)
     }

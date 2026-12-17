@@ -81,15 +81,9 @@ export const useFacilityFloorTools = ({
 
   const paint = useFloorMarkings(studio, () => reference.value)
 
-  const {
-    style: paintStyle,
-    selectedId: paintSelection,
-    points: paintPoints,
-    markings,
-    canFinish: canFinishPaint,
-  } = paint
+  const { style: paintStyle, selectedId: paintSelection, points: paintPoints, markings } = paint
 
-  /** 위에서 보며 바닥에 페인트 도형을 지정하는 도구 실행 */
+  /** 평면 시점에서 도형 그리기 도구 실행 */
   const togglePaintTool = () => {
     if (tool.value === 'paint') {
       tool.value = 'select'
@@ -104,11 +98,6 @@ export const useFacilityFloorTools = ({
       tool.value = 'paint'
       void nextTick(fitPaintView)
     })
-  }
-
-  /** 페인트 영역 확정 */
-  const finishPaint = () => {
-    if (!studio.busy && paint.canFinish.value) attempt(() => paint.finish())
   }
 
   /** 새 사각형이나 현재 선택한 영역의 크기 변경을 설계 이력에 반영 */
@@ -138,15 +127,6 @@ export const useFacilityFloorTools = ({
     floorId.value = ''
   }
 
-  /** 캔버스의 Enter 입력으로 작성 중인 페인트 선 확정 */
-  const finishDrawingOnEnter = (event: KeyboardEvent) => {
-    if (!(event.target instanceof HTMLCanvasElement) || event.isComposing) return
-    if (tool.value === 'paint' && paintStyle.value.shape === 'line' && paint.canFinish.value) {
-      event.preventDefault()
-      finishPaint()
-    }
-  }
-
   return {
     floorId,
     floorAreas,
@@ -161,13 +141,10 @@ export const useFacilityFloorTools = ({
     paintSelection,
     paintPoints,
     markings,
-    canFinishPaint,
     togglePaintTool,
-    finishPaint,
     applyFloorBoundary,
     updateFloor,
     moveFloor,
     removeFloor,
-    finishDrawingOnEnter,
   }
 }

@@ -105,7 +105,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     publish(validateFacilityDraft(next))
   }
 
-  /** 표식만 검증하고 기존 모델과 바닥 및 실행 취소 이력 유지 */
+  /** 도형만 검증하고 기존 모델과 바닥 및 실행 취소 이력 유지 */
   const setFloorMarkings = (markings: FloorMarking[], mapRef?: FacilityDocument['mapRef']) => {
     const floorMarkings = parseFloorMarkings(markings)
     publish({

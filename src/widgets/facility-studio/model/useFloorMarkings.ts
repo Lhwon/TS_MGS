@@ -1,13 +1,11 @@
 /**
  * 파일명: useFloorMarkings.ts
- * 설명: 바닥 표식 작성 상태와 입력 처리
+ * 설명: 도형 작성 상태와 입력 처리
  * 작성자: hwlee
  * 작성일자: 2026-12-02
  */
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
-  MAX_MARKING_POINTS,
-  canDrawFloorMarking,
   floorMarkingPointCount,
   type FacilityDocument,
   type FloorMarkingStyle,
@@ -19,7 +17,7 @@ import {
 } from '@/features/facility-editor/model/floorMarkingEditing.ts'
 import type { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 
-/** 바닥 클릭과 표식 스타일 및 확정 작업을 같은 작성 상태로 관리 */
+/** 바닥 클릭과 도형 스타일 및 확정 작업을 같은 작성 상태로 관리 */
 export const useFloorMarkings = (
   studio: ReturnType<typeof useFacilityEditor>,
   reference: () => FacilityDocument['mapRef'],
@@ -39,30 +37,34 @@ export const useFloorMarkings = (
     widthMm: style.value.shape !== 'line' && style.value.filled ? 100 : style.value.widthMm,
     points: points.value,
   }))
-  const canFinish = computed(() => canDrawFloorMarking(draft.value))
-  /** 작성 중인 표식 입력 초기화 */
+
+  /** 작성 중인 도형 입력 초기화 */
   const reset = () => {
     points.value = []
   }
 
-  watch(() => style.value.shape, reset)
-
-  /** 진행 중인 작업 마무리 */
-  const finish = (boundary = points.value) => {
-    selectedId.value = saveFloorMarking(studio, reference(), { ...draft.value, points: boundary })
-    reset()
-    studio.message = '바닥 페인트를 적용했습니다.'
-  }
-
-  /** 표식 경로에 점 추가 */
+  /**
+   * 마지막 점을 지정하면 도형을 하나의 편집 이력으로 저장
+   * @param point 스냅을 반영한 바닥 좌표
+   * @returns 저장된 도형 종류 또는 추가 입력 대기 시 undefined 반환
+   */
   const addPoint = (point: FloorPoint) => {
     const last = points.value.at(-1)
     if (last?.x === point.x && last.y === point.y) return
-    if (points.value.length >= MAX_MARKING_POINTS) throw new Error('현재 라인을 먼저 적용하세요.')
+
     const boundary = [...points.value, point]
     const { shape } = style.value
-    if (shape !== 'line' && boundary.length === floorMarkingPointCount[shape]) finish(boundary)
-    else points.value = boundary
+
+    if (boundary.length < floorMarkingPointCount[shape]) {
+      points.value = boundary
+      return
+    }
+
+    // 검증 실패 시 시작점을 유지하여 끝점 재지정 허용
+    selectedId.value = saveFloorMarking(studio, reference(), { ...draft.value, points: boundary })
+    reset()
+    studio.message = '도형을 추가했습니다.'
+    return shape
   }
 
   /** 마지막 입력 좌표 취소 */
@@ -70,7 +72,7 @@ export const useFloorMarkings = (
     points.value = points.value.slice(0, -1)
   }
 
-  /** 바닥 표식 외형 속성 반영 */
+  /** 도형 외형 속성 반영 */
   const applyAppearance = (appearance: FloorMarkingStyle) => {
     if (!selected.value) return
     saveFloorMarking(
@@ -83,7 +85,7 @@ export const useFloorMarkings = (
       },
       selectedId.value,
     )
-    studio.message = '바닥 페인트 설정을 적용했습니다.'
+    studio.message = '도형 설정을 적용했습니다.'
   }
 
   /** 선택 항목과 연관 자원 해제 */
@@ -91,8 +93,10 @@ export const useFloorMarkings = (
     if (!selected.value) return
     deleteFloorMarking(studio, selectedId.value)
     selectedId.value = ''
-    studio.message = '바닥 페인트를 삭제했습니다.'
+    studio.message = '도형을 삭제했습니다.'
   }
+
+  watch(() => style.value.shape, reset)
 
   return {
     style,
@@ -101,9 +105,7 @@ export const useFloorMarkings = (
     markings,
     selected,
     draft,
-    canFinish,
     addPoint,
-    finish,
     removeLastPoint,
     reset,
     applyAppearance,

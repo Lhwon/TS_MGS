@@ -1,6 +1,6 @@
 <!--
   파일명: FloorMarkingEditor.vue
-  설명: 바닥 표식 속성 편집
+  설명: 도형 속성 편집
   작성자: hwlee
   작성일자: 2026-12-02
 -->
@@ -11,14 +11,12 @@ import { floorMarkingLabels, type FloorMarking, type FloorMarkingStyle } from '@
 const props = defineProps<{
   drawing: boolean
   pointCount: number
-  canFinish: boolean
   markings: readonly FloorMarking[]
   busy: boolean
 }>()
 const settings = defineModel<FloorMarkingStyle>('settings', { required: true })
 const selectedId = defineModel<string>('selectedId', { required: true })
 const emit = defineEmits<{
-  finish: []
   removeLast: []
   cancel: []
   applyAppearance: [style: FloorMarkingStyle]
@@ -39,7 +37,9 @@ const guide = computed(() => {
     case 'triangle':
       return '삼각형의 꼭짓점 3개를 차례로 클릭하세요.'
     case 'line':
-      return '선이 지나갈 점을 클릭하세요. 두 점 이상 찍은 뒤 Enter로 적용하세요.'
+      return pointCount
+        ? '끝점을 클릭하면 라인이 적용되고 그리기가 종료됩니다.'
+        : '라인의 시작점을 클릭하세요.'
   }
 })
 
@@ -60,13 +60,13 @@ watch(
 <template>
   <section
     class="paint-controls d-flex flex-column ga-2 mb-3"
-    aria-label="바닥 페인트"
+    aria-label="도형"
     data-testid="floor-marking-editor"
   >
-    <h3 class="text-subtitle-2">바닥 페인트</h3>
+    <h3 class="text-subtitle-2">도형</h3>
     <template v-if="!drawing && markings.length">
       <label class="app-form-field">
-        <span class="app-form-field-label">적용된 표식</span>
+        <span class="app-form-field-label">도형 목록</span>
         <select
           v-model="selectedId"
           data-testid="floor-marking-select"
@@ -83,7 +83,7 @@ watch(
         </select>
       </label>
       <v-btn
-        text="선택 표식 삭제"
+        text="선택한 도형 삭제"
         data-testid="floor-marking-remove"
         :disabled="busy || !markings.some(({ id }) => id === selectedId)"
         @click="emit('remove')"
@@ -94,7 +94,7 @@ watch(
         v-if="drawing"
         class="app-form-field"
       >
-        <span class="app-form-field-label">도형</span>
+        <span class="app-form-field-label">도형 종류</span>
         <select
           v-model="style.shape"
           data-testid="floor-marking-shape"
@@ -114,7 +114,7 @@ watch(
         <input
           v-model="style.color"
           type="color"
-          aria-label="페인트 색상"
+          aria-label="도형 색상"
           data-testid="floor-marking-color"
           :disabled="busy"
         />
@@ -137,14 +137,14 @@ watch(
         v-if="style.shape === 'line' || !style.filled"
         class="app-form-field"
       >
-        <span class="app-form-field-label">폭 (mm)</span>
+        <span class="app-form-field-label">선 폭 (mm)</span>
         <v-text-field
           v-model.number="style.widthMm"
           type="number"
           min="1"
           max="10000"
           step="any"
-          aria-label="페인트 폭 (mm)"
+          aria-label="도형 선 폭 (mm)"
           data-testid="floor-marking-width"
           :disabled="busy"
         />
@@ -157,13 +157,6 @@ watch(
           {{ guide }}
         </p>
         <v-btn
-          v-if="style.shape === 'line'"
-          text="라인 적용"
-          data-testid="floor-marking-finish"
-          :disabled="busy || !canFinish"
-          @click="emit('finish')"
-        />
-        <v-btn
           text="마지막 점 취소"
           :disabled="busy || !pointCount"
           @click="emit('removeLast')"
@@ -175,7 +168,7 @@ watch(
       </template>
       <v-btn
         v-else
-        text="표식 설정 적용"
+        text="도형 설정 적용"
         data-testid="floor-marking-apply"
         :disabled="busy"
         @click="emit('applyAppearance', style)"

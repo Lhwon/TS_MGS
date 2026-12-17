@@ -178,7 +178,7 @@
 | Building                       | scene.interior-wall           | 벽 그리기          | 메뉴 › Building · 왼쪽 Building 도구 |
 | Building                       | scene.floor-rectangle         | 사각 바닥          | 메뉴 › Building · 왼쪽 Building 도구 |
 | Building                       | scene.floor-polygon           | 다각형 바닥        | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.floor-marking           | 바닥 페인트        | 메뉴 › Building · 왼쪽 Building 도구 |
+| Building                       | scene.floor-marking           | 도형               | 메뉴 › Building · 왼쪽 Building 도구 |
 | Building                       | scene.place-ceiling           | 천장 그리기        | 메뉴 › Building · 왼쪽 Building 도구 |
 | Building                       | scene.interior-layout         | 도면 불러오기      | 메뉴 › Building · 왼쪽 Building 도구 |
 | Building                       | scene.interior-door           | 문 붙이기          | 메뉴 › Building · 왼쪽 Building 도구 |

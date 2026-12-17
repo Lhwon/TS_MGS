@@ -30,10 +30,8 @@ const {
   paintStyle,
   paintSelection,
   paintPoints,
-  canFinishPaint,
   markings,
   studio,
-  finishPaint,
   paint,
   attempt,
   buildingView,
@@ -69,10 +67,8 @@ const {
         v-model:selected-id="paintSelection"
         :drawing="tool === 'paint'"
         :point-count="paintPoints.length"
-        :can-finish="canFinishPaint"
         :markings="markings"
         :busy="studio.busy"
-        @finish="finishPaint"
         @remove-last="paint.removeLastPoint"
         @cancel="tool = 'select'"
         @apply-appearance="(style) => attempt(() => paint.applyAppearance(style))"

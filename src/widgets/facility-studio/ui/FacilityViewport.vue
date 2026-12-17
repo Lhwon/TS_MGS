@@ -16,7 +16,6 @@ const {
   showScene,
   bindHost,
   catalogDropTarget,
-  finishDrawingOnEnter,
   allowCatalogDrop,
   leaveCatalogDrop,
   dropCatalogModel,
@@ -60,7 +59,6 @@ const {
       class="facility-canvas position-relative overflow-hidden"
       :class="{ 'facility-drop-target': catalogDropTarget }"
       data-testid="facility-canvas"
-      @keydown.enter="finishDrawingOnEnter"
       @dragover="allowCatalogDrop"
       @dragleave="leaveCatalogDrop"
       @drop="dropCatalogModel"

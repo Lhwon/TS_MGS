@@ -13,7 +13,7 @@ import {
   mdiWindowClosedVariant,
   mdiFloorPlan,
   mdiVectorRectangle,
-  mdiFormatPaint,
+  mdiShapeOutline,
   mdiCubeScan,
   mdiViewDashboardOutline,
   mdiCeilingLightOutline,
@@ -37,7 +37,7 @@ const symbols: Partial<Record<RibbonCommandId, string>> = {
   'scene.interior-door': mdiDoor,
   'scene.interior-window': mdiWindowClosedVariant,
   'scene.floor-rectangle': mdiVectorRectangle,
-  'scene.floor-marking': mdiFormatPaint,
+  'scene.floor-marking': mdiShapeOutline,
   'scene.building-view.structure': mdiCubeScan,
   'scene.building-view.wall': mdiViewDashboardOutline,
   'scene.building-view.ceiling': mdiFloorPlan,
@@ -122,7 +122,7 @@ const run = (id: RibbonCommandId, event: MouseEvent) => {
         :aria-pressed="button.active"
         :disabled="button.disabled"
         @click="run(button.id, $event)"
-        :prepend-icon="'mgs:' + button.icon"
+        :prepend-icon="symbols[button.id] ?? 'mgs:' + button.icon"
         :text="button.label"
       />
       <span

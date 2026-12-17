@@ -1,6 +1,6 @@
 /**
  * 파일명: floorMarkingEditing.ts
- * 설명: 바닥 표식 편집 규칙
+ * 설명: 도형 편집 규칙
  * 작성자: hwlee
  * 작성일자: 2026-12-02
  */
@@ -9,7 +9,7 @@ import type { useFacilityEditor } from '@/features/facility-editor/model/studio.
 
 type Editor = ReturnType<typeof useFacilityEditor>
 
-/** 지정한 색과 경로를 사용자 표식으로 한 번에 저장하거나 변경 */
+/** 지정한 색과 경로를 도형으로 한 번에 저장하거나 변경 */
 export const saveFloorMarking = (
   editor: Editor,
   reference: FacilityDocument['mapRef'],
@@ -32,7 +32,7 @@ export const saveFloorMarking = (
   return marking.id
 }
 
-/** 선택 표식 삭제를 하나의 편집 이력에 기록 */
+/** 선택한 도형 삭제를 하나의 편집 이력에 기록 */
 export const deleteFloorMarking = (editor: Editor, id: string) => {
   const markings = editor.document.floorMarkings ?? []
   editor.setFloorMarkings(markings.filter((marking) => marking.id !== id))

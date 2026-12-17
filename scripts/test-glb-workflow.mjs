@@ -1208,6 +1208,37 @@ try {
   await page.keyboard.press('Control+z')
   assert.equal(await page.getByTestId('instance-count').textContent(), '1')
 
+  // 라인 끝점에서 도형 하나만 확정하고 다음 포인터 이동 전에 그리기 종료
+  const shapeTool = page.getByTestId('floor-marking-tool')
+  assert.equal(await shapeTool.getAttribute('aria-label'), '도형')
+  await shapeTool.click()
+  const shapeEditor = page.getByTestId('floor-marking-editor')
+  await shapeEditor.getByRole('heading', { name: '도형', exact: true }).waitFor()
+  await page.getByTestId('floor-marking-shape').selectOption('line')
+  await page.mouse.click(...(await screenPoint([3000, 2000, 0])))
+  await page.mouse.move(...(await screenPoint([8000, 2000, 0])))
+  await page.waitForFunction(() =>
+    Boolean(window.__facilityView.scene.getObjectByName('facility-floor-marking-preview')),
+  )
+  await page.mouse.click(...(await screenPoint([8000, 2000, 0])))
+  await page.mouse.move(...(await screenPoint([8000, 5000, 0])))
+  await page.getByTestId('floor-marking-select').waitFor()
+  await page.waitForFunction(
+    () => !window.__facilityView.scene.getObjectByName('facility-floor-marking-preview'),
+  )
+  const paintedLines = await page.evaluate(async () => {
+    const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+    return useFacilityEditor().document.floorMarkings
+  })
+  assert.equal(paintedLines.length, 1)
+  assert.equal(paintedLines[0].shape, 'line')
+  assert.deepEqual(paintedLines[0].points, [
+    { x: 3000, y: 2000 },
+    { x: 8000, y: 2000 },
+  ])
+  await page.getByTestId('scene-undo').click()
+  await page.getByTestId('floor-marking-editor').waitFor({ state: 'hidden' })
+
   await page.getByTestId('floor-rectangle').click()
   await page.mouse.move(...(await screenPoint([3000, 2000, 0])))
   await page.mouse.down()

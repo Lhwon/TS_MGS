@@ -358,7 +358,7 @@ export const createFloorSurfaces = (
     )
   }
 
-  /** 바닥의 텍스처와 메시를 유지하면서 페인트 표식만 갱신 */
+  /** 바닥의 텍스처와 메시를 유지하면서 도형만 갱신 */
   const setMarkings = (markings?: FloorMarking[]) => {
     if (markings === currentMarkings) return
     currentMarkings = markings

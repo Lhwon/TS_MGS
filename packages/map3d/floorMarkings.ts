@@ -1,6 +1,6 @@
 /**
  * 파일명: floorMarkings.ts
- * 설명: 바닥 표식 모델과 좌표 처리
+ * 설명: 도형 모델과 좌표 처리
  * 작성자: hwlee
  * 작성일자: 2026-12-02
  */
@@ -34,7 +34,7 @@ export const MAX_MARKING_POINTS = 64
 const maxMarkings = 256
 export const floorMarkingPointCount = { rectangle: 2, circle: 2, triangle: 3, line: 2 } as const
 
-/** 점, 치수 및 꼭짓점의 배치가 실제로 그릴 수 있는 표식인지 판정 */
+/** 점의 개수와 선 폭 및 꼭짓점 배치에 따른 도형 생성 가능 여부 판정 */
 export const canDrawFloorMarking = ({ shape, points, widthMm }: FloorMarkingDraft) => {
   const required = floorMarkingPointCount[shape]
   if (!Number.isFinite(widthMm) || widthMm < 1 || widthMm > 10000) return false
@@ -48,11 +48,11 @@ export const canDrawFloorMarking = ({ shape, points, widthMm }: FloorMarkingDraf
   return points.every((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y)
 }
 
-/** 도료 표식을 기존 설계 버전에서 선택적으로 읽고 좌표와 외관 검증 */
+/** 기존 설계 파일의 선택 항목인 도형 목록을 읽고 좌표와 외관 검증 */
 export const parseFloorMarkings = (value: unknown): FloorMarking[] | undefined => {
   if (value === undefined) return
   if (!Array.isArray(value) || value.length > maxMarkings)
-    throw new Error('바닥 페인트 표식은 최대 ' + maxMarkings + '개까지 만들 수 있습니다.')
+    throw new Error('도형은 최대 ' + maxMarkings + '개까지 만들 수 있습니다.')
   const ids = new Set<string>()
   return value.map((mark: FloorMarking) => {
     if (
@@ -72,7 +72,7 @@ export const parseFloorMarkings = (value: unknown): FloorMarking[] | undefined =
       !Array.isArray(mark.points) ||
       mark.points.length > MAX_MARKING_POINTS
     )
-      throw new Error('바닥 페인트 표식의 도형과 색상을 확인하세요.')
+      throw new Error('도형과 색상 설정을 확인하세요.')
     const points = mark.points.map((point) => {
       if (
         !point ||
@@ -81,11 +81,11 @@ export const parseFloorMarkings = (value: unknown): FloorMarking[] | undefined =
         Math.abs(point.x) > 1e9 ||
         Math.abs(point.y) > 1e9
       )
-        throw new Error('바닥 페인트의 좌표를 확인하세요.')
+        throw new Error('도형의 좌표를 확인하세요.')
       return { x: point.x, y: point.y }
     })
     if (!canDrawFloorMarking({ ...mark, points }))
-      throw new Error('바닥 페인트의 폭과 꼭짓점 위치를 확인하세요.')
+      throw new Error('도형의 선 폭과 꼭짓점 위치를 확인하세요.')
     ids.add(mark.id)
     return {
       id: mark.id,

@@ -122,7 +122,7 @@ export const facilityRibbon = {
         },
         {
           id: 'scene.floor-marking',
-          label: '바닥 페인트',
+          label: '도형',
           icon: 'target',
           testId: 'floor-marking-tool',
         },

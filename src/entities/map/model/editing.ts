@@ -138,6 +138,13 @@ const editableFields: Record<string, string[]> = {
   ],
 }
 
+/** 현재 문서에서 새로 사용할 표시 번호 반환 */
+export const nextNodeId = (map: MapDocument) => Math.max(0, ...map.nodes.map((node) => node.id)) + 1
+
+/** 곡선 분할점과 일반 가상 노드가 함께 사용하는 다음 Real ID 반환 */
+export const nextVirtualRealId = (map: MapDocument) =>
+  Math.max(100000, ...map.nodes.map((node) => node.realId ?? node.id)) + 1
+
 /**
  * 지도와 원본 헤더를 기준으로 새 직선 노드의 표시 번호와 UID 및 실제 번호 구성
  * @param map 번호가 이미 사용된 기준 지도
@@ -149,7 +156,7 @@ const editableFields: Record<string, string[]> = {
 export const createMapNode = (
   map: MapDocument,
   attributes: Pick<MapNode, 'x' | 'y'> & Partial<Omit<MapNode, 'id'>>,
-  id = Math.max(0, ...map.nodes.map((node) => node.id)) + 1,
+  id = nextNodeId(map),
   sourceMaxUid = 0,
 ): MapNode => ({
   id,

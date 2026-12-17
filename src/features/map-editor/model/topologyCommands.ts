@@ -8,11 +8,12 @@
 import { MAX_NODES, type MapNode } from '@/entities/map/model/map.ts'
 import {
   createMapNode,
+  nextVirtualRealId,
   createMapEdge,
   patchMapNode,
   removeMapNode,
 } from '@/entities/map/model/editing.ts'
-import { calculateCurve, appendCurve } from '@/entities/map/model/curve.ts'
+import { calculateCurve, appendCurve, type CurveOptions } from '@/entities/map/model/curve.ts'
 import {
   snapMapPoint,
   insertNodesOnPath,
@@ -46,6 +47,17 @@ type NodeProperties = Partial<
     | 'addressType'
   >
 >
+
+interface NodeAddOptions {
+  exact?: boolean
+  direction?: number
+  unitsPerPixel?: number
+  drivingType?: number
+  curve?: CurveOptions
+  virtual?: boolean
+  property?: number
+  addressType?: number
+}
 
 interface NodeConnectionEdit {
   id: string
@@ -245,6 +257,7 @@ export const useTopologyCommands = (
    * @param anchor 실제 연결 여부와 독립적인 직각 보정 기준 노드
    * @param exact 직접 입력한 직선 좌표 보존 여부
    * @param unitsPerPixel 포인터 작도 시 화면 한 픽셀의 지도 거리
+   * @param options 추가 창에서 지정한 곡선 또는 현재 작도 설정
    * @returns 보정된 입력점과 곡선 계산 결과
    * @throws 좌표나 연결 대상이 유효하지 않은 경우
    */
@@ -255,16 +268,17 @@ export const useTopologyCommands = (
     anchor = connection,
     exact = false,
     unitsPerPixel = 0,
+    options = curveOptions,
   ) => {
     const map = document.value
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('노드 좌표를 확인하세요.')
     if (connection !== null && !map.nodes.some((node) => node.id === connection))
       throw new Error('연결할 노드가 없습니다.')
     // 곡선은 포인터의 방향과 반경을 사용하고 직선 배치에만 축 정렬 적용
-    if (!exact && map.units === 'px' && curveOptions.force)
+    if (!exact && map.units === 'px' && options.force)
       throw new Error('도면 축척을 mm로 확정한 뒤 커브를 추가하세요.')
     const curve =
-      exact || map.units === 'px' ? null : calculateCurve(map, connection, { x, y }, curveOptions)
+      exact || map.units === 'px' ? null : calculateCurve(map, connection, { x, y }, options)
     const placement =
       curve || exact
         ? { point: { x, y }, guides: {} }
@@ -302,7 +316,7 @@ export const useTopologyCommands = (
     y: number,
     connection: number | null = null,
     anchor = connection,
-    input?: { exact?: boolean; direction?: number; unitsPerPixel?: number },
+    input?: NodeAddOptions,
   ) => {
     requireEditable()
     const { point, curve } = previewNode(
@@ -312,9 +326,24 @@ export const useTopologyCommands = (
       anchor,
       input?.exact,
       input?.unitsPerPixel,
+      input?.curve,
     )
     const direction = input?.direction ?? (curve ? curveOptions.direction : 0)
     if (direction !== 0 && direction !== 1) throw new Error('경로 방향을 확인하세요.')
+    const drivingType = input?.drivingType ?? curve?.drivingType ?? 1
+    if (!Number.isInteger(drivingType) || drivingType < 0 || drivingType > 9)
+      throw new Error('Driving Type 값을 확인하세요.')
+    if (curve ? curve.drivingType !== drivingType : [2, 3].includes(drivingType))
+      throw new Error('주행 유형과 커브 설정이 일치하지 않습니다.')
+    const attributes: Pick<MapNode, 'property' | 'addressType' | 'virtual'> = {}
+    for (const key of ['property', 'addressType'] as const) {
+      const value = input?.[key]
+      if (value === undefined) continue
+      if (!Number.isInteger(value) || value < 0 || value > 255)
+        throw new Error('노드 속성과 주소 유형은 8비트 값이어야 합니다.')
+      if (value) attributes[key] = value
+    }
+    if (input?.virtual) attributes.virtual = true
     x = point.x
     y = point.y
     if (curve && connection !== null) {
@@ -322,6 +351,11 @@ export const useTopologyCommands = (
       const sourceMaxUid = getLegacyMaxNodeUid()
       applyDocumentChange((map) => {
         endpoint = appendCurve(map, connection, curve, direction, sourceMaxUid)
+        // 자동 생성된 분할점은 유지하고 사용자가 지정한 끝점에만 속성 적용
+        const end = map.nodes.at(-1)
+        if (!end || end.id !== endpoint) throw new Error('커브 끝점을 찾을 수 없습니다.')
+        if (attributes.virtual) end.realId = nextVirtualRealId(map)
+        Object.assign(end, attributes)
       })
       curveOptions.force = false
       selectedId.value = drawingOptions.autoPrevious ? endpoint : null
@@ -331,7 +365,13 @@ export const useTopologyCommands = (
     if (document.value.nodes.length >= MAX_NODES) throw new Error('최대 노드 수는 15,000개입니다.')
     const node = createMapNode(
       document.value,
-      { x, y, direction },
+      {
+        x,
+        y,
+        direction,
+        ...attributes,
+        ...(attributes.virtual ? { realId: nextVirtualRealId(document.value) } : {}),
+      },
       undefined,
       getLegacyMaxNodeUid(),
     )
@@ -340,7 +380,12 @@ export const useTopologyCommands = (
       map.nodes.push(node)
       if (connection !== null)
         map.edges.push(
-          createMapEdge(`E${id}-${connection}`, { from: id, to: connection, direction }),
+          createMapEdge(`E${id}-${connection}`, {
+            from: id,
+            to: connection,
+            direction,
+            drivingType,
+          }),
         )
     })
     selectedId.value = drawingOptions.autoPrevious ? id : null

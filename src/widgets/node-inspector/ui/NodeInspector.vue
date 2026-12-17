@@ -11,6 +11,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { NODE_FLAGS } from '@/entities/map/model/controls.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import { userMessage } from '@/shared/lib/feedback.ts'
+import { directions, drivingTypes, masks } from '@/features/map-editor/config/nodeFields.ts'
 import FormField from '@/shared/ui/FormField.vue'
 
 type Axis = 'x' | 'y'
@@ -20,45 +21,6 @@ type EditableFlag = Exclude<NodeFlag, { key: 'removable' | 'changeable' }>
 const emit = defineEmits<{ focus: [id: number] }>()
 const editor = useEditor()
 
-// 기존 MGS의 저장 비트와 활성 주소 속성 순서
-const masks = [
-  {
-    key: 'property',
-    label: 'Property',
-    flags: [
-      { mask: 1, label: 'Overlap' },
-      { mask: 2, label: 'Separator' },
-      { mask: 4, label: 'DA Enable' },
-      { mask: 32, label: 'BLK Separ' },
-    ],
-  },
-  {
-    key: 'addressType',
-    label: 'Address Type',
-    flags: [
-      { mask: 1, label: 'Barcode' },
-      { mask: 2, label: 'Magnet' },
-    ],
-  },
-] as const
-
-// 원본 주행 타입 인덱스와 같은 순서의 표시값
-const drivingTypes = [
-  '미지정',
-  'Straight',
-  'Left Curve',
-  'Right Curve',
-  'Left Diagonal',
-  'Right Diagonal',
-  'Left Orthogonal',
-  'Right Orthogonal',
-  'Left Crab',
-  'Right Crab',
-].map((title, value) => ({ title, value }))
-const directions = [
-  { title: 'ONE-WAY', value: 0 },
-  { title: 'BOTH-WAY', value: 1 },
-]
 const flags = [
   { key: 'curveStart', label: 'Curve Start Node' },
   { key: 'virtual', label: 'Virtual Node' },

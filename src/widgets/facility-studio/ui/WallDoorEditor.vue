@@ -16,11 +16,12 @@ const id = ref(props.doors.some((door) => door.id === props.focus) ? props.focus
 const draft = reactive({ offset: 0, width: 1040, height: 2160, sill: 0, open: false })
 const active = computed(() => props.doors.find((door) => door.id === id.value))
 const isWindow = computed(() => active.value?.kind === 'window' || id.value === 'new-window')
-const canLift = computed(() => isWindow.value || !!active.value?.modelId)
+const isOpening = computed(() => active.value?.kind === 'opening' || id.value === 'new-opening')
+const canLift = computed(() => isOpening.value || isWindow.value || !!active.value?.modelId)
 
 // 자체 문짝을 렌더링하는 내장 여닫이문에만 열림 상태 편집 제공
-const canSwing = computed(() => !isWindow.value && !active.value?.modelId)
-const label = computed(() => (isWindow.value ? '창문' : '문'))
+const canSwing = computed(() => !isOpening.value && !isWindow.value && !active.value?.modelId)
+const label = computed(() => (isOpening.value ? '개구부' : isWindow.value ? '창문' : '문'))
 const gaps = computed(() => {
   let left = -props.width / 2
   const ranges = []
@@ -39,6 +40,7 @@ const apply = () => {
     offset: draft.offset,
     width: draft.width,
     height: draft.height,
+    ...(isOpening.value ? { kind: 'opening' } : {}),
     ...(isWindow.value ? { kind: 'window' } : {}),
     ...(active.value?.kind === 'door' ? { kind: 'door' } : {}),
     ...(canLift.value ? { sill: draft.sill } : {}),
@@ -104,9 +106,9 @@ watch(
     data-testid="wall-door-editor"
     @submit.prevent="apply"
   >
-    <h2 class="ma-0">벽의 문·창문</h2>
+    <h2 class="ma-0">벽의 문·창문·개구부</h2>
     <FormField
-      label="편집할 문·창문"
+      label="편집할 문·창문·개구부"
       v-slot="{ id: fieldId }"
     >
       <v-select
@@ -115,8 +117,11 @@ watch(
         :items="[
           { title: '새 문 추가', value: '' },
           { title: '새 창문 추가', value: 'new-window' },
+          { title: '빈 개구부 추가', value: 'new-opening' },
           ...doors.map((door, index) => ({
-            title: (door.kind === 'window' ? '창문 ' : '문 ') + (index + 1),
+            title:
+              (door.kind === 'opening' ? '개구부 ' : door.kind === 'window' ? '창문 ' : '문 ') +
+              (index + 1),
             value: door.id,
           })),
         ]"
@@ -202,7 +207,7 @@ watch(
       <v-btn
         type="submit"
         color="primary"
-        :text="active ? '변경 적용' : `${label} 붙이기`"
+        :text="active ? '변경 적용' : `${label} 추가`"
         data-testid="wall-door-apply"
       />
       <v-btn

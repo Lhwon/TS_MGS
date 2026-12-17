@@ -1886,7 +1886,6 @@ try {
     )
     await page.getByTestId('facility-building-mode').click()
     await page.getByTestId('facility-snap-step').selectOption('100')
-    await page.getByTestId('wall-mount-tool').click()
     /** 벽면 기준 좌표 계산 */
     const wallPoint = (x, z) =>
       page.evaluate(
@@ -1912,6 +1911,27 @@ try {
         },
         [x, z],
       )
+    // 회전된 벽에서 드래그 시작 평면과 실측 치수 및 실행 취소 검증
+    await page.getByTestId('interior-opening').click()
+    await page.mouse.move(...(await wallPoint(-1000, 500)))
+    await page.mouse.down()
+    await page.mouse.move(...(await wallPoint(1000, 2000)), { steps: 5 })
+    await page.getByTestId('placement-dimensions').waitFor()
+    await page.mouse.up()
+    const cut = (await placed()).wallDoors[0]
+    assert.equal(cut.kind, 'opening')
+    assert.deepEqual([cut.width, cut.height, cut.sill, cut.offset], [2000, 1500, 500, 0])
+    await page.getByTestId('scene-undo').click()
+    await page.getByTestId('scene-redo').click()
+    await page.evaluate(async () => {
+      const studio = (
+        await import('/src/features/facility-editor/model/studio.ts')
+      ).useFacilityEditor()
+      const wall = studio.document.instances.find((item) => item.id === 'wall-host')
+      if (wall.wallDoors[0].kind !== 'opening') throw new Error('빈 개구부 복원 실패')
+    })
+    await page.getByTestId('scene-undo').click()
+    await page.getByTestId('wall-mount-tool').click()
     await page.mouse.move(...(await wallPoint(-1337, 1585)))
     await page.waitForFunction(() => {
       const { scene } = window.__facilityView

@@ -12,6 +12,8 @@ import {
 } from '@/entities/facility/model/buildingPlacement.ts'
 import {
   resolveFacilityInstance,
+  wallWorldPoint,
+  parseWallDoors,
   wallLocalPoint,
   wallMountFrame,
   type FacilityAsset,
@@ -40,6 +42,7 @@ import {
   projectCeilingFixtures,
   centerWallOpening,
   wallOpeningAtPoint,
+  wallOpeningRectangle,
   ceilingAttachmentPosition,
   ceilingFixturePose,
   shiftWallObject,
@@ -151,33 +154,83 @@ export const useFacilityBuilding = ({
     if (attempt(() => studio.updateInstance(id, { wallDoors }))) focusWallOpening(focus)
   }
 
-  /** 클릭한 벽에 개구부를 추가하고 자세히 보기 전환 없이 선택 반영 */
-  const attachOpening = (id: string | undefined, point: Point3, free: boolean) => {
-    const kind = tool.value === 'window' ? 'window' : 'door'
-    const instance = studio.document.instances.find((item) => item.id === id)
-    const applied = attempt(() => {
-      const frame =
-        instance &&
-        wallMountFrame(
-          resolveFacilityInstance(instance, map.document.ports),
-          assetById.value.get(instance.assetId),
-        )
-      if (!frame) throw new Error('문이나 창문을 붙일 단일 직선 벽을 클릭하세요.')
-      /** 현재 간격 기준 좌표 정렬 */
-      const snap = (value: number) => (free ? value : snapToStep(value, snapStep.value))
-      const opening = wallOpeningAtPoint(
-        frame,
-        point,
-        kind,
-        crypto.randomUUID(),
-        snap,
-        openDoorOnPlacement.value,
-      )
-      addWallOpening(studio, frame.instance.id, opening)
-      selectWallOpening(frame.instance.id, opening.id)
-      studio.message = kind === 'window' ? '창문을 붙였습니다.' : '문을 붙였습니다.'
+  /**
+   * 동일한 투영과 검증으로 벽면 개구부 미리보기 및 확정 처리
+   * @param id 선택한 벽 식별자
+   * @param point 벽면에 투영한 현재 위치
+   * @param free 격자 무시 여부
+   * @param commit 실제 문서 반영 여부
+   * @param start 드래그로 치수를 지정한 경우의 첫 모서리
+   * @returns 실측 윤곽과 배치 가능 여부
+   */
+  const attachOpening = (
+    id: string,
+    point: Point3,
+    free: boolean,
+    commit: boolean,
+    start?: Point3,
+  ) => {
+    if (buildingLocked.value || sitePreview.value) return
+    const kind = tool.value
+    if (kind !== 'window' && kind !== 'door' && kind !== 'opening') return
+    const target = wallTargets.value.find((item) => item.instance.id === id)
+    const frame =
+      target &&
+      wallMountFrame(resolveFacilityInstance(target.instance, map.document.ports), target.asset)
+    if (!frame || frame.width < 100 || frame.height < 200) {
+      if (commit)
+        attempt(() => {
+          throw new Error(
+            '직선 벽의 넓은 면을 선택하세요. GLB 직선 벽은 더블클릭해 편집용으로 변환하세요.',
+          )
+        })
+      return
+    }
+    const snap = (value: number) => (free ? value : snapToStep(value, snapStep.value))
+    const opening = wallOpeningAtPoint(
+      frame,
+      point,
+      kind,
+      commit ? crypto.randomUUID() : 'preview',
+      snap,
+      openDoorOnPlacement.value,
+    )
+    if (start) Object.assign(opening, wallOpeningRectangle(frame, start, point, kind, snap))
+    const { width, height, offset, sill = 0 } = opening
+    let reason = ''
+    try {
+      parseWallDoors([...(frame.instance.wallDoors ?? []), opening], frame.instance, target.asset)
+    } catch (cause) {
+      reason = cause instanceof Error ? cause.message : '개구부 치수 오류'
+    }
+    if (
+      commit &&
+      attempt(() => {
+        if (reason) throw new Error(reason)
+        addWallOpening(studio, id, opening)
+        selectWallOpening(id, opening.id)
+        studio.message =
+          kind === 'opening'
+            ? '벽에 개구부를 만들었습니다.'
+            : kind === 'window'
+              ? '창문을 붙였습니다.'
+              : '문을 붙였습니다.'
+      })
+    )
+      tool.value = 'select'
+    const position = wallWorldPoint(frame.instance, {
+      ...frame.center,
+      x: frame.center.x + offset,
+      z: frame.center.z + sill + height / 2,
     })
-    if (applied) tool.value = 'select'
+    return {
+      position,
+      rotation: frame.instance.rotation,
+      size: { x: width, y: frame.depth, z: height },
+      sill,
+      left: (frame.width - width) / 2 + offset,
+      reason,
+    }
   }
 
   /** 기준점을 직선 벽 배치 명령에 전달 */
@@ -311,7 +364,7 @@ export const useFacilityBuilding = ({
   }
 
   /** 벽 정면에서 남은 공간을 기준으로 내장 문 또는 창 배치 */
-  const addOpeningToWall = (kind: 'door' | 'window') => {
+  const addOpeningToWall = (kind: 'door' | 'window' | 'opening') => {
     const frame = wallFrame.value
     if (!frame || buildingLocked.value) return
     attempt(() => {
@@ -355,7 +408,14 @@ export const useFacilityBuilding = ({
   const toggleSelectedDoor = () => {
     const wall = studio.selected
     const opening = selectedOpening.value
-    if (!wall || !opening || opening.kind === 'window' || opening.modelId || buildingLocked.value)
+    if (
+      !wall ||
+      !opening ||
+      opening.kind === 'opening' ||
+      opening.kind === 'window' ||
+      opening.modelId ||
+      buildingLocked.value
+    )
       return
 
     attempt(() =>
@@ -393,11 +453,12 @@ export const useFacilityBuilding = ({
     rear: boolean,
     free: boolean,
     commit: boolean,
+    automatic = false,
   ): WallMountPreview | undefined => {
     const bounds = asset === mountAsset.value ? mountBounds.value : facilityModelBounds(asset)
     const placement = wallMountPlacement(asset, bounds, frame, point, {
       rear,
-      kind: mountKind.value,
+      kind: automatic ? defaultWallMountKind(asset) : mountKind.value,
       snap: (value) => (free ? value : snapToStep(value, snapStep.value)),
       openingId: commit ? crypto.randomUUID() : '',
     })
@@ -406,16 +467,23 @@ export const useFacilityBuilding = ({
       assertCatalogPlacement(asset, map.document.units)
       commitWallMount(studio, asset, frame.instance.id, reference.value, placement)
       cancelWallMount()
+      if (automatic) tool.value = 'select'
       studio.message = `${asset.name} · ${frame.instance.name}에 부착했습니다.`
     }
     return placement.preview
   }
 
   /** 삼차원 포인터에 닿은 벽의 면을 판별하고 부착 작업 실행 */
-  const mountWallAtPointer = (id: string, point: Point3, free: boolean, commit: boolean) => {
-    const asset = mountAsset.value
+  const mountWallAtPointer = (
+    id: string,
+    point: Point3,
+    free: boolean,
+    commit: boolean,
+    automaticAsset?: FacilityAsset,
+  ) => {
+    const asset = automaticAsset ?? mountAsset.value
     const target = wallTargets.value.find(({ instance }) => instance.id === id)
-    if (!asset || !target || buildingLocked.value) return
+    if (!asset || !target || buildingLocked.value || sitePreview.value) return
     const frame = wallMountFrame(
       resolveFacilityInstance(target.instance, map.document.ports),
       target.asset,
@@ -424,9 +492,9 @@ export const useFacilityBuilding = ({
     const local = wallLocalPoint(frame.instance, point)
     const wallPoint = { x: local.x - frame.center.x, y: local.z - frame.center.z }
     const rear = local.y > frame.center.y
-    if (!commit) return getWallMount(asset, frame, wallPoint, rear, free, false)
+    if (!commit) return getWallMount(asset, frame, wallPoint, rear, free, false, !!automaticAsset)
     attempt(() => {
-      if (!getWallMount(asset, frame, wallPoint, rear, free, true))
+      if (!getWallMount(asset, frame, wallPoint, rear, free, true, !!automaticAsset))
         throw new Error('모델의 폭과 높이 및 기존 개구부와의 간격을 확인하세요.')
     })
   }
@@ -469,7 +537,7 @@ export const useFacilityBuilding = ({
   }
 
   /** 벽에서 떨어진 거리를 유지하며 벽면 좌표를 따라 연결 객체 이동 */
-  const moveWallObject = (id: string, delta: FloorPoint) => {
+  const moveWallObject = (id: string, delta: FloorPoint, copy = false) => {
     const frame = wallFrame.value
     const instance = studio.document.instances.find((item) => item.id === id)
     if (!frame || !instance || instance.attachedTo !== frame.instance.id || buildingLocked.value)
@@ -481,6 +549,10 @@ export const useFacilityBuilding = ({
       resolveFacilityInstance(instance, ports).position,
       delta,
     )
+    if (copy) {
+      if (studio.selectedId === id) attempt(() => studio.duplicate(position))
+      return
+    }
     attempt(() => studio.applyPlacementPose(id, { position }, ports))
   }
 

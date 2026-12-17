@@ -42,6 +42,9 @@ import {
   type FloorPoint,
 } from '@bem/map3d'
 import { facilityModelBounds } from '@/entities/facility/facilityDimensions.ts'
+import { prepareWallSplit, type WallSplit } from './editableWall.ts'
+import { projectWallMounts, shiftWallObject } from '@/entities/facility/model/buildingProjection.ts'
+import { surfaceHit, surfacePose } from './surfacePlacement.ts'
 import { wallEndPoints } from '@/entities/facility/model/buildingPlacement.ts'
 import { createMapTopology } from '@/entities/map/lib/createMapTopology.ts'
 import { cropLayoutImage } from '@/entities/map/lib/cropLayoutImage.ts'
@@ -79,6 +82,7 @@ type FacilitySceneTool =
 export type WallMountPreview = {
   position: Point3
   rotation: number
+  dimensions?: { left: number; sill: number; width: number; height: number }
   wall: { position: Point3; size: Point3; rotation: number }
 }
 /**
@@ -99,12 +103,39 @@ export const createFacilityScene = (
     place(x: number, y: number): void
     applyFloor(points: FloorPoint[], area?: FloorArea): void
     placeAtPort(id: string): void
-    attachOpening(id: string | undefined, point: Point3, free: boolean): void
+    attachOpening(
+      id: string,
+      point: Point3,
+      free: boolean,
+      commit: boolean,
+      start?: Point3,
+    ):
+      | {
+          position: Point3
+          rotation: number
+          size: Point3
+          sill: number
+          left: number
+          reason: string
+        }
+      | undefined
+    allowSurfaceMount(): boolean
+    preferPort(): boolean
+    editWall(id: string, split?: WallSplit): void
+    copyAt(id: string, position: Point3): boolean
+    buildingMode(): boolean
+    placeSurface(
+      asset: FacilityAsset,
+      hostId: string | undefined,
+      position: Point3,
+      rotation: number,
+    ): void
     mountWall(
       id: string,
       point: Point3,
       free: boolean,
       commit: boolean,
+      automaticAsset?: FacilityAsset,
     ): WallMountPreview | undefined
     moveSelection(x: number, y: number): boolean
     resizeSelection(anchor: Point3, factor: number): boolean
@@ -373,6 +404,17 @@ export const createFacilityScene = (
   type MountPointer = Pick<PointerEvent, 'clientX' | 'clientY' | 'altKey'>
   let mountPointer: MountPointer | undefined
   let mountAsset: FacilityAsset | undefined
+  let mountBounds: THREE.Box3 | undefined
+  // 광선이 다른 물체를 지나더라도 시작한 벽면에서만 드래그 치수 계산
+  let openingDrag: { id: string; start: Point3; plane: THREE.Plane; pointerId: number } | undefined
+  const openingPreview = new THREE.Mesh(box, mountMaterial.clone())
+  openingPreview.name = 'facility-opening-preview'
+  openingPreview.visible = false
+  openingPreview.renderOrder = 10
+  const placementLabel = document.createElement('output')
+  placementLabel.className = 'facility-measure-label'
+  placementLabel.dataset.testid = 'placement-dimensions'
+  placementLabel.hidden = true
   const attachments = new Map<string, FacilityInstance[]>()
   const openingModels = new Set<string>()
 
@@ -424,7 +466,9 @@ export const createFacilityScene = (
         instances: FacilityInstance[]
         reference: FacilityInstance
         start: THREE.Vector3
-        offset?: FloorPoint
+        offset?: FloorPoint & { z?: number }
+        wallDrag?: ReturnType<typeof createWallDrag>
+        copy: boolean
         snapped?: boolean
         pointer?: PointerEvent
       }
@@ -505,7 +549,17 @@ export const createFacilityScene = (
     if (toolMode === 'measure' && !siteView) updateMeasurement()
     updateWallPreview()
     updatePaintPreview()
-    if (toolMode === 'mount') updateMountPreview()
+    placementLabel.hidden = true
+    openingPreview.visible = false
+    if (toolMode === 'attach' && !mountAsset && !siteView && mountPointer && !spacePan.active())
+      projectOpening(mountPointer, false)
+    if (mountAsset) updateMountPreview()
+    if (moveDrag?.wallDrag && moveDrag.pointer) {
+      const event = moveDrag.pointer
+      setPointerRay(event)
+      const result = moveDrag.wallDrag(event.altKey, event.shiftKey)
+      if (result) showPlacement(event, dimensionText(result.dimensions))
+    }
     if (selectionGeometryDirty) updateSelectionBounds()
     floorFootprints.visible =
       models.visible &&
@@ -703,6 +757,8 @@ export const createFacilityScene = (
   const cancelInteraction = () => {
     pointerId = undefined
     selectionDrag = undefined
+    openingDrag = undefined
+    mountPointer = undefined
     marquee.hidden = true
     cancelDirectMove()
     directTransform.cancel()
@@ -1410,6 +1466,22 @@ export const createFacilityScene = (
     if (siteView) return
     downWasSpace = spacePan.active()
     down = { x: e.clientX, y: e.clientY }
+    if (toolMode === 'attach' && !downWasSpace) {
+      setPointerRay(e)
+      const hit = firstModelHit()
+      const surface = surfaceHit(hit, ray.ray.direction)
+      if (hit && surface && Math.abs(surface.normal.z) < 0.001) {
+        openingDrag = {
+          pointerId: e.pointerId,
+          id: surface.id,
+          start: surface.point,
+          plane: new THREE.Plane().setFromNormalAndCoplanarPoint(surface.normal, hit.point),
+        }
+        renderer.domElement.setPointerCapture(e.pointerId)
+        e.stopImmediatePropagation()
+      }
+      return
+    }
     if (toolMode === 'floor' && !downWasSpace) {
       floorInteraction.begin(e)
       return
@@ -1446,6 +1518,8 @@ export const createFacilityScene = (
           instances,
           reference,
           start: hit.point,
+          copy: e.ctrlKey,
+          wallDrag: instances.length === 1 ? createWallDrag(reference, hit.point) : undefined,
         }
         renderer.domElement.setPointerCapture(e.pointerId)
         e.stopImmediatePropagation()
@@ -1455,6 +1529,68 @@ export const createFacilityScene = (
     selectionDrag = { id: e.pointerId, additive: e.shiftKey }
     renderer.domElement.setPointerCapture(e.pointerId)
     e.stopImmediatePropagation()
+  }
+
+  /**
+   * 선택 부착물의 길이 방향과 높이만 이동할 수 있도록 최초 클릭 평면 고정
+   * @param instance 현재 선택한 단일 배치
+   * @param start 마우스로 잡은 월드 좌표
+   * @returns 벽 경계 안의 실제 이동량과 치수
+   */
+  const createWallDrag = (instance: FacilityInstance, start: THREE.Vector3) => {
+    if (!instance.attachedTo || !facilityDocument) return
+    const host = facilityDocument.instances.find((item) => item.id === instance.attachedTo)
+    const assets = new Map(facilityDocument.assets.map((item) => [item.id, item]))
+    const frame =
+      host &&
+      wallMountFrame(
+        resolveFacilityInstance(host, mapDocument?.ports ?? []),
+        assets.get(host.assetId),
+      )
+    if (!frame) return
+    const [item] = projectWallMounts(frame, [instance], assets, mapDocument?.ports ?? [])
+    if (!item) return
+    const angle = THREE.MathUtils.degToRad(frame.instance.rotation)
+    const normal = new THREE.Vector3(-Math.sin(angle), Math.cos(angle), 0)
+    const movementPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, start)
+    const half = (frame.width - item.width) / 2
+    const halfHeight = item.height / 2
+    if (half < 0 || frame.height < item.height) return
+    return (free: boolean, lock: boolean) => {
+      const point = ray.ray.intersectPlane(movementPlane, new THREE.Vector3())
+      if (!point) return
+      const delta = point.sub(start).multiplyScalar(1000)
+      const dx = delta.x * normal.y - delta.y * normal.x
+      const dz = delta.z
+      const axis = lock ? (Math.abs(dx) > Math.abs(dz) ? 'x' : 'z') : undefined
+      const snap = (value: number) => (free ? value : snapToStep(value, snapStep))
+      const x = axis === 'z' ? item.x : THREE.MathUtils.clamp(snap(item.x + dx), -half, half)
+      const y =
+        axis === 'x'
+          ? item.y
+          : THREE.MathUtils.clamp(
+              snap(item.y + dz - halfHeight) + halfHeight,
+              halfHeight,
+              frame.height - halfHeight,
+            )
+      const position = shiftWallObject(frame.instance, instance.position, {
+        x: x - item.x,
+        y: y - item.y,
+      })
+      return {
+        offset: {
+          x: position.x - instance.position.x,
+          y: position.y - instance.position.y,
+          z: position.z - instance.position.z,
+        },
+        dimensions: {
+          width: item.width,
+          height: item.height,
+          left: x + half,
+          sill: y - halfHeight,
+        },
+      }
+    }
   }
 
   /** 드래그 완료 및 캡처 해제에서 화면의 선택 박스를 정리 */
@@ -1469,6 +1605,22 @@ export const createFacilityScene = (
     if (!drag || (!drag.offset && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4))
       return
     setPointerRay(event)
+    if (drag.wallDrag) {
+      const result = drag.wallDrag(free, event.shiftKey)
+      if (!result) return
+      drag.pointer = event
+      drag.offset = result.offset
+      drag.snapped = true
+      if (preview) {
+        previewPose(drag.reference, {
+          ...drag.reference,
+          position: offsetPosition(drag.reference, result.offset, true),
+          portOffset: undefined,
+        })
+        requestRender()
+      }
+      return
+    }
     const hit = ray.ray.intersectPlane(
       new THREE.Plane(plane.normal, -drag.start.z),
       new THREE.Vector3(),
@@ -1483,7 +1635,11 @@ export const createFacilityScene = (
       y: snapToStep(y, free ? 1 : snapStep) - position.y,
     }
     drag.snapped = false
-    if (!free && drag.instances.length === 1) {
+    if (event.shiftKey) {
+      if (Math.abs(drag.offset.x) > Math.abs(drag.offset.y)) drag.offset.y = 0
+      else drag.offset.x = 0
+    }
+    if (!event.shiftKey && !free && drag.instances.length === 1) {
       const asset = facilityDocument?.assets.find(({ id }) => id === drag.reference.assetId)
       const wall = wallMountFrame({ ...drag.reference, position: { ...position, x, y } }, asset)
       const match =
@@ -1517,13 +1673,13 @@ export const createFacilityScene = (
   /** 기준 위치에서 이동량 반영 */
   const offsetPosition = (
     instance: FacilityInstance,
-    offset: FloorPoint,
+    offset: FloorPoint & { z?: number },
     exact = false,
   ): Point3 => {
     const position = {
       x: instance.position.x + offset.x,
       y: instance.position.y + offset.y,
-      z: instance.position.z,
+      z: instance.position.z + (offset.z ?? 0),
     }
     return exact ? position : roundPosition(position)
   }
@@ -1549,8 +1705,8 @@ export const createFacilityScene = (
       paintPreviewDirty = true
       requestRender()
     }
-    if (toolMode === 'mount' && !siteView) {
-      mountPointer = e.buttons ? undefined : e
+    if ((mountAsset || toolMode === 'attach') && !siteView) {
+      mountPointer = e.buttons && !openingDrag ? undefined : e
       requestRender()
     }
     if (
@@ -1571,6 +1727,7 @@ export const createFacilityScene = (
     if (asset === mountAsset) return
     const generation = ++mountGeneration
     mountAsset = asset
+    mountBounds = asset && facilityModelBounds(asset)
     mountGhost.clear()
     mountGhost.visible = mountOutline.visible = false
     retainModels()
@@ -1578,8 +1735,8 @@ export const createFacilityScene = (
       requestRender()
       return
     }
-    const bounds = facilityModelBounds(asset)
-    if (bounds.isEmpty()) return
+    const bounds = mountBounds
+    if (!bounds || bounds.isEmpty()) return
     const center = bounds.getCenter(new THREE.Vector3()).multiplyScalar(0.001)
     const size = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.001)
     const marker = new THREE.Mesh(box, mountMaterial)
@@ -1610,39 +1767,171 @@ export const createFacilityScene = (
     requestRender()
   }
 
-  /** 실제로 보이는 벽에 닿은 점에서 부착 후보를 조회 */
-  const pickWallMount = (event: MountPointer, commit: boolean) => {
+  /** 포인터 위치에 실측 치수와 배치 가능 여부 표시 */
+  const showPlacement = (event: MountPointer, text: string) => {
+    const rect = viewportHost.getBoundingClientRect()
+    placementLabel.hidden = false
+    placementLabel.textContent = text
+    const half = placementLabel.offsetWidth / 2 + 4
+    placementLabel.style.left =
+      THREE.MathUtils.clamp(event.clientX - rect.left, half, rect.width - half) + 'px'
+    placementLabel.style.top =
+      Math.max(placementLabel.offsetHeight + 8, event.clientY - rect.top - 8) + 'px'
+  }
+
+  /** 개구부 및 부착물의 공통 실측 표시 */
+  const dimensionText = ({
+    width,
+    height,
+    left,
+    sill,
+  }: {
+    width: number
+    height: number
+    left: number
+    sill: number
+  }) =>
+    `${measureFormat.format(width)} × ${measureFormat.format(height)} mm · 왼쪽 ${measureFormat.format(left)} · 하단 ${measureFormat.format(sill)} mm`
+
+  /** 드래그 중에는 시작 평면을 유지하고 클릭에는 기본 치수 사용 */
+  const projectOpening = (event: MountPointer, commit: boolean) => {
+    setPointerRay(event)
+    const drag = openingDrag
+    const surface = drag ? undefined : surfaceHit(firstModelHit(), ray.ray.direction)
+    const id = drag?.id ?? surface?.id
+    const end = drag && ray.ray.intersectPlane(drag.plane, new THREE.Vector3())
+    const point = end ? { x: end.x * 1000, y: end.y * 1000, z: end.z * 1000 } : surface?.point
+    if (!point || !id) {
+      if (commit) events.error('개구부를 만들 벽의 수직면을 선택하세요.')
+      return
+    }
+    const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4
+    const preview = events.attachOpening(
+      id,
+      point,
+      event.altKey,
+      commit,
+      moved ? drag?.start : undefined,
+    )
+    if (!preview || commit) return
+    const { position, rotation, size, sill, left, reason } = preview
+    openingPreview.visible = true
+    openingPreview.position.set(position.x, position.y, position.z).multiplyScalar(0.001)
+    openingPreview.rotation.z = THREE.MathUtils.degToRad(rotation)
+    openingPreview.scale.set(size.x, size.y, size.z).multiplyScalar(0.001)
+    openingPreview.material.color.set(reason ? 0xef5350 : mountMaterial.color)
+    showPlacement(event, reason || dimensionText({ width: size.x, height: size.z, sill, left }))
+  }
+
+  /** 벽을 더블클릭하면 해당 벽의 정면 편집으로 전환 */
+  const editHitWall = (event: MouseEvent) => {
+    if (siteView || toolMode !== 'select' || spacePan.active() || event.button !== 0) return
     setPointerRay(event)
     const hit = firstModelHit()
-    if (hit?.instanceId === undefined) return
-    const id: string | undefined = hit.object.userData.ids[hit.instanceId]
-    if (id)
-      return events.mountWall(
-        id,
-        { x: hit.point.x * 1000, y: hit.point.y * 1000, z: hit.point.z * 1000 },
-        event.altKey,
-        commit,
+    const surface = surfaceHit(hit, ray.ray.direction)
+    if (!hit || !surface || !facilityDocument) return
+    const source = facilityDocument.instances.find((item) => item.id === surface.id)
+    const asset = facilityDocument.assets.find((item) => item.id === source?.assetId)
+    if (!source || !asset) return
+    if (wallBody(asset)) return events.editWall(source.id)
+    if (!events.buildingMode() || (!asset.glb && asset.parts.length < 2) || asset.light) return
+    const split = prepareWallSplit(source, instanceBindings.get(source.id) ?? [], hit)
+    if (split) events.editWall(source.id, split)
+    else
+      events.error(
+        '단색 직육면체로 구성된 독립 모델만 직선 벽으로 분리할 수 있습니다. 일반 표면 배치는 계속 사용할 수 있습니다.',
       )
   }
 
-  /** 기존 렌더 요청에서 벽 윤곽과 반투명 배치 형상의 변환만 갱신 */
+  /** 카탈로그 클릭과 드롭의 공통 표면 판정 및 배치 처리 */
+  const projectSurface = (
+    event: MountPointer,
+    asset: FacilityAsset,
+    commit: boolean,
+    ignorePorts = true,
+  ) => {
+    const explicit = toolMode === 'mount'
+    if (siteView || requestedDocument !== facilityDocument) return
+    setPointerRay(event)
+    if (!explicit && (event.altKey || (!ignorePorts && pickPortId()))) return
+    const surface = surfaceHit(firstModelHit(), ray.ray.direction)
+    if (!surface) {
+      if (explicit && commit) events.error('부착할 벽면을 선택하세요.')
+      return
+    }
+    const { id, point, normal } = surface
+    const role = buildingRoles.get(id)
+    if (role === 'wall' && Math.abs(normal.z) < 0.001) {
+      const placement = events.mountWall(
+        id,
+        point,
+        event.altKey,
+        false,
+        explicit ? undefined : asset,
+      )
+      if (placement) {
+        if (commit) events.mountWall(id, point, event.altKey, true, explicit ? undefined : asset)
+        return placement
+      }
+      const host = facilityDocument?.instances.find((item) => item.id === id)
+      if (wallBody(facilityDocument?.assets.find((item) => item.id === host?.assetId))) {
+        if (commit) events.error('벽의 크기와 기존 개구부 간격을 확인하세요.')
+        else showPlacement(event, '벽의 크기 또는 개구부 간격 확인')
+        return false
+      }
+    }
+    if (explicit && (!events.allowSurfaceMount() || Math.abs(normal.z) > 0.001)) {
+      if (commit) events.error('개구부는 편집 가능한 직선 벽에만 배치할 수 있습니다.')
+      return false
+    }
+    const bounds = asset === mountAsset ? mountBounds : facilityModelBounds(asset)
+    const pose =
+      bounds &&
+      surfacePose(surface, bounds, (value) => (event.altKey ? value : snapToStep(value, snapStep)))
+    if (!pose) {
+      if (commit)
+        events.error('수직 또는 수평 면을 선택하세요. Alt로 바닥에 자유 배치할 수 있습니다.')
+      return false
+    }
+    if (commit) events.placeSurface(asset, role ? id : undefined, pose.position, pose.rotation)
+    return { ...pose, wall: undefined, dimensions: undefined }
+  }
+
+  /** 일반 배치에서 표면이 없을 때만 기존 포트와 바닥 처리로 전달 */
+  const placeOnSurface = (event: MountPointer, asset: FacilityAsset, ignorePorts: boolean) =>
+    projectSurface(event, asset, true, ignorePorts) !== undefined
+
+  /** 기존 렌더 요청에서 부착 위치와 바닥 미리보기 갱신 */
   const updateMountPreview = () => {
-    const result =
-      !siteView && !spacePan.active() && mountPointer && mountAsset
-        ? pickWallMount(mountPointer, false)
-        : undefined
-    mountGhost.visible = mountOutline.visible = !!result
-    if (!result) return
-    const { position, rotation, wall } = result
-    mountGhost.position.set(position.x / 1000, position.y / 1000, position.z / 1000)
-    mountGhost.rotation.z = (rotation * Math.PI) / 180
-    mountOutline.position.set(
-      wall.position.x / 1000,
-      wall.position.y / 1000,
-      wall.position.z / 1000,
+    mountGhost.visible = mountOutline.visible = false
+    if (siteView || spacePan.active() || !mountPointer || !mountAsset) return
+    const result = projectSurface(mountPointer, mountAsset, false, !events.preferPort())
+    if (result === false || (!result && toolMode === 'mount')) return
+    const port = !result && !mountPointer.altKey && events.preferPort() ? pickPortId() : undefined
+    const floor =
+      !result &&
+      (mapDocument?.ports.find((item) => item.id === port) ??
+        pickFloorPlacement(mountPointer.altKey))
+    const position = result ? result.position : floor ? { ...floor, z: 0 } : undefined
+    if (!position) return
+    mountGhost.visible = true
+    mountGhost.position.set(position.x, position.y, position.z).multiplyScalar(0.001)
+    mountGhost.rotation.z = THREE.MathUtils.degToRad(result?.rotation ?? 0)
+    const wall = result?.wall
+    if (wall) {
+      mountOutline.visible = true
+      mountOutline.position
+        .set(wall.position.x, wall.position.y, wall.position.z)
+        .multiplyScalar(0.001)
+      mountOutline.rotation.z = THREE.MathUtils.degToRad(wall.rotation)
+      mountOutline.scale.set(wall.size.x, wall.size.y, wall.size.z).multiplyScalar(0.001)
+    }
+    showPlacement(
+      mountPointer,
+      result?.dimensions
+        ? dimensionText(result.dimensions)
+        : `${result ? '표면' : port ? '포트 ' + port : '바닥'} · X ${measureFormat.format(position.x)} Y ${measureFormat.format(position.y)} Z ${measureFormat.format(position.z)} mm`,
     )
-    mountOutline.rotation.z = (wall.rotation * Math.PI) / 180
-    mountOutline.scale.set(wall.size.x / 1000, wall.size.y / 1000, wall.size.z / 1000)
   }
 
   /** 현재 광선이 닿은 포트 메시에서 원본 지도 포트 식별자 조회 */
@@ -1905,6 +2194,17 @@ export const createFacilityScene = (
   const pointerUp = (e: PointerEvent) => {
     if (e.pointerId !== pointerId) return
     pointerId = undefined
+    if (toolMode === 'attach' && !downWasSpace && e.button === 0 && !siteView) {
+      if (
+        openingDrag?.pointerId === e.pointerId ||
+        Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 4
+      )
+        projectOpening(e, true)
+      openingDrag = undefined
+      mountPointer = undefined
+      requestRender()
+      return
+    }
     if (floorInteraction.finish(e) || (toolMode === 'floor' && !downWasSpace)) return
     if (e.pointerId === moveDrag?.id) {
       const drag = moveDrag
@@ -1915,8 +2215,17 @@ export const createFacilityScene = (
         if (instances.length > 1) events.select([reference.id], 'replace')
         return
       }
+      const moved = offset.x !== 0 || offset.y !== 0 || !!offset.z
+      if (moved && (drag.copy || e.ctrlKey)) {
+        for (const instance of instances) previewPose(instance, instance)
+        if (instances.length === 1)
+          events.copyAt(reference.id, offsetPosition(reference, offset, drag.snapped))
+        else events.error('여러 객체 복사는 Ctrl+C와 Ctrl+V를 사용하세요.')
+        requestRender()
+        return
+      }
       const changed =
-        (offset.x !== 0 || offset.y !== 0) &&
+        moved &&
         (instances.length > 1
           ? events.moveSelection(offset.x, offset.y)
           : events.move(
@@ -1944,9 +2253,8 @@ export const createFacilityScene = (
       if (picked) events.measurePoint(picked.point)
       return
     }
-    if (toolMode === 'mount') {
-      pickWallMount(e, true)
-      return
+    if (mountAsset && (toolMode === 'mount' || toolMode === 'place')) {
+      if (placeOnSurface(e, mountAsset, true) || toolMode === 'mount') return
     }
     setPointerRay(e)
     if (toolMode === 'port') {
@@ -1961,13 +2269,6 @@ export const createFacilityScene = (
     }
     const hit = firstModelHit()
     const id = hit?.instanceId === undefined ? undefined : hit.object.userData.ids[hit.instanceId]
-    if (toolMode === 'attach') {
-      const point = hit?.point ?? ray.ray.intersectPlane(plane, new THREE.Vector3())
-      if (!point) return
-      const position = { x: point.x * 1000, y: point.y * 1000, z: point.z * 1000 }
-      events.attachOpening(id, position, e.altKey)
-      return
-    }
     if (!id && !drag?.additive) {
       const floor = ray
         .intersectObjects(floorSurfaces.group.children)
@@ -2008,6 +2309,8 @@ export const createFacilityScene = (
     window.removeEventListener('keydown', refreshSnapModifier)
     window.removeEventListener('keyup', refreshSnapModifier)
 
+    renderer.domElement.removeEventListener('dblclick', editHitWall)
+    renderer.domElement.removeEventListener('pointercancel', cancelInteraction)
     renderer.domElement.removeEventListener('pointerdown', pointerDown, true)
     renderer.domElement.removeEventListener('pointermove', pointerMove, true)
     renderer.domElement.removeEventListener('pointerleave', clearDrawingHover)
@@ -2044,6 +2347,8 @@ export const createFacilityScene = (
     snapPoint.geometry.dispose()
     snapPoint.material.dispose()
     measurementLabel.remove()
+    placementLabel.remove()
+    openingPreview.material.dispose()
 
     floorPlanGeneration++
     floorPlan.geometry.dispose()
@@ -2053,7 +2358,8 @@ export const createFacilityScene = (
   }
 
   host.append(marquee)
-  host.append(measurementLabel)
+  host.append(measurementLabel, placementLabel)
+  scene.add(openingPreview)
 
   const spacePan = createSpacePan((pressed) => {
     controls.mouseButtons.LEFT = pressed ? THREE.MOUSE.PAN : null
@@ -2094,6 +2400,8 @@ export const createFacilityScene = (
     light,
     light.target,
   )
+  renderer.domElement.addEventListener('dblclick', editHitWall)
+  renderer.domElement.addEventListener('pointercancel', cancelInteraction)
   renderer.domElement.addEventListener('pointerdown', pointerDown, true)
   renderer.domElement.addEventListener('pointermove', pointerMove, true)
   renderer.domElement.addEventListener('pointerleave', clearDrawingHover)
@@ -2117,7 +2425,8 @@ export const createFacilityScene = (
       mountPointer = event
       requestRender()
     },
-    commitWallMount: (event: MountPointer) => pickWallMount(event, true),
+    placeOnSurface,
+    commitWallMount: (event: MountPointer) => mountAsset && projectSurface(event, mountAsset, true),
     setPaintDraft: (draft?: FloorMarkingDraft) => {
       paintDraft = draft
       paintPreviewDirty = true

@@ -133,6 +133,12 @@ export const facilityRibbon = {
           icon: 'layers',
           testId: 'interior-layout',
         },
+        {
+          id: 'scene.interior-opening',
+          label: '개구부 그리기',
+          icon: 'grid',
+          testId: 'interior-opening',
+        },
         { id: 'scene.interior-door', label: '문 붙이기', icon: 'port', testId: 'interior-door' },
         {
           id: 'scene.interior-window',

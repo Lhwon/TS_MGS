@@ -100,11 +100,19 @@ const {
       <FacilityCeilingSettings :model="model" />
 
       <p
+        v-if="tool === 'opening'"
+        class="text-caption mb-3"
+        role="status"
+      >
+        벽면에서 두 모서리를 드래그하세요. Alt 자유 치수 · Esc 취소
+      </p>
+      <p
         v-if="tool === 'door' || tool === 'window'"
         class="text-caption mb-3"
         role="status"
       >
-        벽에서 {{ tool === 'door' ? '문' : '창문' }}이 들어갈 위치를 클릭하세요. Esc 취소
+        벽에서 {{ tool === 'door' ? '문' : '창문' }}이 들어갈 위치를 클릭하거나 드래그해 크기를
+        정하세요. Esc 취소
       </p>
       <FormField
         v-if="tool === 'door'"

@@ -49,7 +49,7 @@ type RibbonContext = Pick<
     showScene: Ref<boolean>
     showGrid: Ref<boolean>
     setLayer: (key: keyof Layers, visible: boolean) => void
-    startSiteTool: (mode: 'door' | 'window' | 'measure') => void
+    startSiteTool: (mode: 'door' | 'window' | 'opening' | 'measure') => void
     tutorialRestoring: Ref<boolean>
     tutorialChooser: Ref<boolean>
     hasSceneContent: Ref<boolean>
@@ -335,6 +335,13 @@ export const useFacilityRibbon = ({
           runBuildingTool(() => {
             layoutOpen.value = !layoutOpen.value
           }),
+      },
+      'scene.interior-opening': {
+        label: wall ? '개구부 추가' : undefined,
+        visible: canMount,
+        disabled: locked || (wall && !wallFrame.value),
+        active: tool.value === 'opening',
+        run: () => runBuildingTool(() => startSiteTool('opening')),
       },
       'scene.interior-door': {
         visible: canMount,

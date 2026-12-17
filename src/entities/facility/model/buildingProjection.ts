@@ -164,7 +164,7 @@ export const projectCeilingFixtures = (
 /** 겹치지 않는 가장 넓은 벽 구간에 개구부 치수와 중심점 계산 */
 export const centerWallOpening = (
   frame: WallFrame,
-  kind: 'door' | 'window',
+  kind: 'door' | 'window' | 'opening',
   id: string,
   snap: (value: number) => number,
   open: boolean,
@@ -193,11 +193,13 @@ export const centerWallOpening = (
     offset,
     width: openingWidth,
     height: openingHeight,
-    ...(kind === 'window'
-      ? { kind, sill: Math.min(900, height - openingHeight) }
-      : open
-        ? { open: true }
-        : {}),
+    ...(kind === 'opening'
+      ? { kind, sill: 0 }
+      : kind === 'window'
+        ? { kind, sill: Math.min(900, height - openingHeight) }
+        : open
+          ? { open: true }
+          : {}),
   }
 }
 
@@ -205,7 +207,7 @@ export const centerWallOpening = (
 export const wallOpeningAtPoint = (
   frame: WallFrame,
   point: Point3,
-  kind: 'door' | 'window',
+  kind: 'door' | 'window' | 'opening',
   id: string,
   snap: (value: number) => number,
   open: boolean,
@@ -223,11 +225,46 @@ export const wallOpeningAtPoint = (
     offset: Math.max(-limit, Math.min(limit, offset)),
     width: openingWidth,
     height: openingHeight,
-    ...(kind === 'window'
-      ? { kind, sill: Math.max(0, Math.min(height - openingHeight, snap(sill))) }
-      : open
-        ? { open: true }
-        : {}),
+    ...(kind === 'opening'
+      ? { kind, sill: 0 }
+      : kind === 'window'
+        ? { kind, sill: Math.max(0, Math.min(height - openingHeight, snap(sill))) }
+        : open
+          ? { open: true }
+          : {}),
+  }
+}
+
+/**
+ * 벽에 투영한 두 모서리로 실제 개구부 범위 계산
+ * @param frame 배율을 적용한 벽 기준
+ * @param start 드래그 시작 지도 좌표
+ * @param end 같은 면에 투영한 끝 지도 좌표
+ * @param kind 문과 창문 및 빈 개구부 구분
+ * @param snap 현재 조작의 치수 정렬 규칙
+ * @returns 벽 범위를 넘지 않는 상대 위치와 실측 치수
+ */
+export const wallOpeningRectangle = (
+  frame: WallFrame,
+  start: Point3,
+  end: Point3,
+  kind: NonNullable<WallDoor['kind']>,
+  snap: (value: number) => number,
+) => {
+  const { center, width, height, instance } = frame
+  const [a, b] = [start, end].map((point) => {
+    const local = wallLocalPoint(instance, point)
+    return {
+      x: Math.max(-width / 2, Math.min(width / 2, snap(local.x - center.x))),
+      z: Math.max(0, Math.min(height, snap(local.z - center.z))),
+    }
+  })
+  const sill = kind === 'door' ? 0 : Math.min(a.z, b.z)
+  return {
+    offset: (a.x + b.x) / 2,
+    width: Math.abs(a.x - b.x),
+    height: Math.max(a.z, b.z) - sill,
+    sill,
   }
 }
 

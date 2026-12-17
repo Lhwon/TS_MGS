@@ -16,7 +16,7 @@ export interface WallDoor {
   offset: number
   width: number
   height: number
-  kind?: 'door' | 'window'
+  kind?: 'door' | 'window' | 'opening'
   sill?: number
   /** 내장 여닫이문의 문짝을 90도 열린 위치에 표시할지 여부 */
   open?: boolean

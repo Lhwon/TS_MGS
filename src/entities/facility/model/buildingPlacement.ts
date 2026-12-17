@@ -144,6 +144,7 @@ export const wallMountPlacement = (
   const preview = {
     position: pose.position,
     rotation: pose.rotation,
+    dimensions: { left: offset + half, sill, width, height },
     wall: {
       position: wallWorldPoint(frame.instance, {
         ...frame.center,

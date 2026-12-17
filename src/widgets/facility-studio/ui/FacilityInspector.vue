@@ -88,7 +88,11 @@ const sceneSummary = computed(() => {
       class="d-flex flex-wrap ga-2 mb-3"
     >
       <v-btn
-        v-if="selectedOpening.kind !== 'window' && !selectedOpening.modelId"
+        v-if="
+          selectedOpening.kind !== 'opening' &&
+          selectedOpening.kind !== 'window' &&
+          !selectedOpening.modelId
+        "
         :text="selectedOpening.open ? '문 닫기' : '문 열기'"
         :disabled="buildingLocked"
         data-testid="toggle-door-open"

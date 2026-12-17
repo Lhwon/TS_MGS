@@ -5,7 +5,7 @@
   작성일자: 2026-11-25
 -->
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, nextTick, onMounted } from 'vue'
 import type { WallDoor } from '@bem/map3d'
 import { snapToStep } from '../lib/transformSnap'
 
@@ -30,12 +30,15 @@ const emit = defineEmits<{
   focus: [id: string]
   apply: [doors: WallDoor[], focus: string]
   select: [id: string]
-  'move-object': [id: string, delta: Point]
+  'move-object': [id: string, delta: Point, copy: boolean]
   place: [point: { x: number; y: number }, free: boolean]
   'cancel-mount': []
   'drag-over': [event: DragEvent]
   'drop-fixture': [event: DragEvent, point: { x: number; y: number }]
 }>()
+// 정면 편집 시 실측 좌표와 독립적으로 관리하는 화면 배율
+const viewport = ref<HTMLElement>()
+const zoom = ref(1)
 const board = ref<HTMLElement>()
 const handles = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'] as const
 type Handle = (typeof handles)[number]
@@ -85,6 +88,46 @@ const begin = (event: PointerEvent, original: WallDoor | MountedObject, handle?:
 /** 벽면 경계에 맞춰 값 제한 */
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
+/**
+ * 선택 부품 또는 마우스 위치를 기준으로 정면 편집 영역 확대
+ * @param factor 전체 맞춤을 기준으로 한 배율
+ * @param event 휠 조작 시 유지할 화면 위치
+ */
+const zoomBoard = async (factor: number, event?: WheelEvent) => {
+  const host = viewport.value
+  const wall = board.value
+  if (!host || !wall || gesture) return
+  const rect = host.getBoundingClientRect()
+  const before = wall.getBoundingClientRect()
+  const x = event ? event.clientX : rect.left + host.clientWidth / 2
+  const y = event ? event.clientY : rect.top + host.clientHeight / 2
+  const u = (x - before.left) / before.width
+  const v = (y - before.top) / before.height
+  zoom.value = clamp(factor, 1, 16)
+  await nextTick()
+  const after = wall.getBoundingClientRect()
+  host.scrollBy(after.left + u * after.width - x, after.top + v * after.height - y)
+}
+
+/** 긴 벽의 부착물이 한 지점에 모이면 해당 범위에 맞게 정면 확대 */
+const fitDetails = async () => {
+  const host = viewport.value
+  const wall = board.value
+  if (!host || !wall || gesture) return
+  const items = [
+    ...props.mountedObjects,
+    ...props.doors.map((door) => ({ x: door.offset, width: door.width })),
+  ]
+  if (!items.length) return
+  const left = Math.min(...items.map((item) => item.x - item.width / 2))
+  const right = Math.max(...items.map((item) => item.x + item.width / 2))
+  const ratio = props.width / (right - left)
+  const fitHeight = (host.clientHeight * 0.9 * zoom.value) / wall.clientHeight
+  await zoomBoard(Math.min(ratio * 0.85, fitHeight))
+  host.scrollLeft =
+    (0.5 + (left + right) / (2 * props.width)) * wall.clientWidth - host.clientWidth / 2
+}
+
 /** 드래그에 따른 임시 위치 갱신 */
 const move = (event: PointerEvent) => {
   const drag = gesture
@@ -96,11 +139,15 @@ const move = (event: PointerEvent) => {
   )
     return
   const rect = board.value.getBoundingClientRect()
-  const dx = ((event.clientX - drag.startX) * props.width) / rect.width
-  const dz = ((drag.startY - event.clientY) * props.height) / rect.height
+  let dx = ((event.clientX - drag.startX) * props.width) / rect.width
+  let dz = ((drag.startY - event.clientY) * props.height) / rect.height
   /** 현재 간격 기준 좌표 정렬 */
   const snap = (value: number) => snapToStep(value, event.altKey ? 1 : props.snap)
   const { original, handle } = drag
+  if (event.shiftKey && !handle) {
+    if (Math.abs(dx) > Math.abs(dz)) dz = 0
+    else dx = 0
+  }
   if ('x' in original) {
     const limit = Math.max(0, (props.width - original.width) / 2)
     const halfHeight = Math.min(original.height, props.height) / 2
@@ -112,7 +159,7 @@ const move = (event: PointerEvent) => {
     }
     return
   }
-  const window = original.kind === 'window'
+  const window = original.kind === 'window' || original.kind === 'opening'
   const canLift = window || !!original.modelId
   const sill = original.sill ?? 0
   const half = props.width / 2
@@ -158,7 +205,7 @@ const end = (event: PointerEvent) => {
     const { original } = drag
     if ('x' in original && objectPreview.value) {
       const delta = { x: objectPreview.value.x - original.x, y: objectPreview.value.y - original.y }
-      if (delta.x || delta.y) emit('move-object', original.id, delta)
+      if (delta.x || delta.y) emit('move-object', original.id, delta, event.ctrlKey)
     } else if (!('x' in original) && preview.value && !invalid.value) {
       const door = preview.value
       if (
@@ -262,6 +309,8 @@ const objectPosition = (object: MountedObject) => {
   return {
     left: `${(item.x / props.width + 0.5) * 100}%`,
     bottom: `${(item.y * 100) / props.height}%`,
+    width: `${(item.width * 100) / props.width}%`,
+    height: `${(item.height * 100) / props.height}%`,
   }
 }
 
@@ -274,6 +323,7 @@ watch(
     board.value?.focus()
   },
 )
+onMounted(fitDetails)
 </script>
 
 <template>
@@ -285,13 +335,52 @@ watch(
     <header>
       <strong>{{ name }} · 정면</strong>
       <span>{{ dimensions(width) }} × {{ dimensions(height) }} mm</span>
+      <div class="d-flex align-center ga-1">
+        <v-btn
+          size="small"
+          variant="text"
+          :disabled="zoom <= 1"
+          aria-label="정면 축소"
+          @click="zoomBoard(zoom / 1.5)"
+        >
+          −
+        </v-btn>
+        <v-btn
+          size="small"
+          variant="text"
+          @click="zoomBoard(1)"
+        >
+          전체 보기
+        </v-btn>
+        <v-btn
+          size="small"
+          variant="text"
+          :disabled="zoom >= 16"
+          aria-label="정면 확대"
+          @click="zoomBoard(zoom * 1.5)"
+        >
+          +
+        </v-btn>
+        <v-btn
+          v-if="doors.length || mountedObjects.length"
+          size="small"
+          variant="text"
+          @click="fitDetails"
+        >
+          부착물 맞춤
+        </v-btn>
+      </div>
     </header>
-    <div class="board-space">
+    <div
+      ref="viewport"
+      class="board-space"
+      @wheel.prevent="zoomBoard(zoom * ($event.deltaY < 0 ? 1.2 : 1 / 1.2), $event)"
+    >
       <div
         ref="board"
         class="wall-board"
         data-testid="wall-elevation-board"
-        :style="{ '--ratio': width / height }"
+        :style="{ '--ratio': width / height, '--zoom': zoom }"
         :class="{ pending }"
         tabindex="0"
         @click.self="!disabled && pending && emit('place', mountPoint($event), $event.altKey)"
@@ -318,6 +407,7 @@ watch(
           :class="{
             selected: focus === door.id,
             window: door.kind === 'window',
+            empty: door.kind === 'opening',
             invalid: preview?.id === door.id && invalid,
           }"
           :style="rectangle(door)"
@@ -326,18 +416,27 @@ watch(
             type="button"
             class="opening-body"
             data-testid="wall-opening-move"
-            :aria-label="door.kind === 'window' ? '창문 선택 또는 이동' : '문 선택 또는 이동'"
+            :aria-label="
+              door.kind === 'opening'
+                ? '개구부 선택 또는 이동'
+                : door.kind === 'window'
+                  ? '창문 선택 또는 이동'
+                  : '문 선택 또는 이동'
+            "
             :aria-pressed="focus === door.id"
             :disabled="disabled"
             @click="emit('focus', door.id)"
             @pointerdown="begin($event, door)"
           >
-            {{ door.kind === 'window' ? '창문' : '문' }}{{ door.modelId ? ' · GLB' : '' }}
+            {{ door.kind === 'opening' ? '개구부' : door.kind === 'window' ? '창문' : '문'
+            }}{{ door.modelId ? ' · GLB' : '' }}
             <span v-if="door.open">· 열림</span>
           </button>
           <template v-if="focus === door.id && !disabled">
             <span
-              v-for="handle in door.kind === 'window' ? handles : handles.slice(0, 5)"
+              v-for="handle in door.kind === 'window' || door.kind === 'opening'
+                ? handles
+                : handles.slice(0, 5)"
               :key="handle"
               class="handle"
               :class="handle"
@@ -354,7 +453,7 @@ watch(
           class="mounted-object"
           data-testid="wall-mounted-object"
           :style="objectPosition(item)"
-          :title="item.name"
+          v-tooltip="item.name"
           :aria-label="item.name"
           :aria-pressed="selectedObject === item.id"
           :disabled="disabled"
@@ -378,12 +477,12 @@ watch(
       </template>
       <template v-else-if="selected">
         {{ dimensions(selected.width) }} × {{ dimensions(selected.height) }} mm
-        <span v-if="selected.kind === 'window' || selected.modelId">
+        <span v-if="selected.kind === 'opening' || selected.kind === 'window' || selected.modelId">
           · 하단 {{ dimensions(selected.sill ?? 0) }} mm
         </span>
       </template>
       <template v-else-if="mountedObjects.length">
-        부착 객체를 끌어 위치를 옮기세요. Alt를 누르면 스냅 없이 이동합니다.
+        휠 확대·축소 · 드래그 이동 · Ctrl 드래그 복사 · Shift 축 고정 · Alt 자유 조절
       </template>
       <template v-else>
         문이나 창문을 추가한 뒤 본체를 끌어 이동하고 손잡이를 끌어 크기를 조절하세요.
@@ -428,13 +527,15 @@ footer {
 .board-space {
   flex: 1;
   min-height: 160px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  overflow: auto;
   container-type: size;
 }
 .wall-board {
   position: relative;
-  width: min(96cqw, calc(94cqh * var(--ratio)));
+  flex: none;
+  margin: auto;
+  width: calc(min(96cqw, 94cqh * var(--ratio)) * var(--zoom));
   aspect-ratio: var(--ratio);
   background: var(--surface-muted);
   box-shadow:
@@ -450,7 +551,13 @@ footer {
   position: absolute;
   transform: translate(-50%, 50%);
   border-radius: 4px;
-  padding: 2px 5px;
+  padding: 0;
+  min-width: 8px;
+  min-height: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--text-secondary);
   font-size: 11px;
   background: var(--surface);
   color: var(--text);
@@ -463,6 +570,10 @@ footer {
 .opening {
   position: absolute;
   border: 1px solid var(--text-secondary);
+  background: var(--surface);
+}
+.opening.empty {
+  border-style: dashed;
   background: var(--surface);
 }
 .opening.window {
@@ -481,6 +592,7 @@ footer {
   border: 0;
   cursor: move;
   overflow: hidden;
+  white-space: nowrap;
   color: var(--text);
   font-size: 12px;
 }

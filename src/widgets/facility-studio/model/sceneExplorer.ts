@@ -74,7 +74,7 @@ export const createSceneGroups = (
         children.push({
           id: opening.id,
           parentId: instance.id,
-          name: opening.kind === 'window' ? '창문' : '문',
+          name: opening.kind === 'opening' ? '개구부' : opening.kind === 'window' ? '창문' : '문',
           kind: 'opening',
           detail: `${displaySize(opening.width)} × ${displaySize(opening.height)} mm`,
           selected:

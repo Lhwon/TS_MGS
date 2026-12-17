@@ -79,6 +79,7 @@ export const useFacilityCatalog = ({
   const catalogDragType = 'application/x-ts-mgs-catalog-model'
 
   const draggingModelId = ref('')
+  const draggedAsset = shallowRef<FacilityAsset>()
 
   const catalogDropTarget = ref(false)
 
@@ -225,13 +226,15 @@ export const useFacilityCatalog = ({
       wallStart.value = undefined
       floorId.value = ''
       tool.value = 'place'
-      studio.message = `${asset.name} · 배치할 바닥 위치를 클릭하세요.`
+      studio.message = `${asset.name} · 벽이나 바닥을 클릭하세요. Alt를 누르면 바닥에 자유 배치합니다.`
     })
   }
 
   /** 카탈로그 드래그 상태와 캔버스 강조를 함께 정리 */
   const endCatalogDrag = () => {
     draggingModelId.value = ''
+    draggedAsset.value = undefined
+    scene.value?.moveMountPointer()
     catalogDropTarget.value = false
   }
 
@@ -239,6 +242,7 @@ export const useFacilityCatalog = ({
   const startCatalogDrag = (event: DragEvent, asset: FacilityAsset) => {
     if (!event.dataTransfer) return
     draggingModelId.value = asset.id
+    draggedAsset.value = asset
     if (tool.value === 'mount' || (mounting.value && buildingView.value === 'wall'))
       selectWallMountAsset(asset)
     event.dataTransfer.effectAllowed = 'copy'
@@ -257,14 +261,14 @@ export const useFacilityCatalog = ({
     event.preventDefault()
     event.dataTransfer.dropEffect = 'copy'
     catalogDropTarget.value = true
-    if (tool.value === 'mount' && showScene.value) scene.value?.moveMountPointer(event)
+    if (showScene.value) scene.value?.moveMountPointer(event)
   }
 
   /** Three.js 캔버스 내부 요소를 지나갈 때 강조를 유지하고 영역을 벗어날 때 해제 */
   const leaveCatalogDrop = (event: DragEvent) => {
     if (!(event.relatedTarget instanceof Node) || !host.value?.contains(event.relatedTarget)) {
       catalogDropTarget.value = false
-      if (tool.value === 'mount') scene.value?.moveMountPointer()
+      scene.value?.moveMountPointer()
     }
   }
 
@@ -280,6 +284,7 @@ export const useFacilityCatalog = ({
     }
     attempt(() => {
       assertCatalogPlacement(asset, map.document.units)
+      if (scene.value?.placeOnSurface(event, asset, workspace.value === 'building')) return
       const target = scene.value?.pickCatalogPlacement(event, workspace.value === 'building')
       if (!target) throw new Error('설비를 놓을 바닥이나 포트를 찾을 수 없습니다.')
       const portId = 'portId' in target ? target.portId : undefined
@@ -338,6 +343,7 @@ export const useFacilityCatalog = ({
 
   return {
     placementPort,
+    draggedAsset,
     catalogDropTarget,
     catalogOpen,
     catalogCategory,

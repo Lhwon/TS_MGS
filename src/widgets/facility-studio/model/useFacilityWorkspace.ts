@@ -4,7 +4,8 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
-import { userMessage } from '@/shared/lib/feedback.ts'
+import { applyWallSplit, type WallSplit } from '../lib/editableWall.ts'
+import { userMessage, confirmAction } from '@/shared/lib/feedback.ts'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { registerFacilityCommands } from '@/widgets/facility-studio/model/registerFacilityCommands.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
@@ -273,6 +274,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
 
   const {
     placementPort,
+    draggedAsset,
     catalogDropTarget,
     catalogOpen,
     catalogCategory,
@@ -322,7 +324,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
   })
 
   /** 실측 스케일을 사용하는 지도에서 부착이나 측정을 시작 */
-  const startSiteTool = (mode: 'door' | 'window' | 'measure') => {
+  const startSiteTool = (mode: 'door' | 'window' | 'opening' | 'measure') => {
     if (mode !== 'measure' && buildingView.value === 'wall') {
       addOpeningToWall(mode)
       return
@@ -419,6 +421,38 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     menu.value = 'Building'
     if (buildingView.value !== 'wall') switchBuildingView('wall')
     openWall(wallId)
+  }
+
+  /**
+   * 확인한 원본이 그대로 있을 때만 벽체 분리 후 정면 편집 진입
+   * @param id 더블클릭한 배치 식별자
+   * @param split 외부 모델에 필요한 선택 부품 분리안
+   */
+  const editWall = async (id: string, split?: WallSplit) => {
+    if (studio.busy || sitePreview.value) return
+    if (!split) {
+      if (wallTargets.value.some((item) => item.instance.id === id)) showWallEditor(id)
+      return
+    }
+    const before = studio.document
+    const { x, y, z } = split.asset.parts[0].size
+    const accepted = await confirmAction({
+      title: '편집 가능한 벽으로 분리',
+      message: `${split.wall.name} (폭 ${x} × 두께 ${y} × 높이 ${z} mm)으로 분리하고 나머지를 편집용 부품으로 변환할까요?`,
+      detail:
+        '원본 모델은 카탈로그에 유지합니다. 형상과 기본 색상은 유지되며 반사와 광택은 달라질 수 있습니다. 실행 취소로 되돌릴 수 있습니다.',
+      action: '벽으로 분리',
+    })
+    if (
+      !accepted ||
+      studio.busy ||
+      sitePreview.value ||
+      studio.document !== before ||
+      workspace.value !== 'building'
+    )
+      return
+    if (attempt(() => studio.commit((doc) => applyWallSplit(doc, id, split))))
+      showWallEditor(split.wall.id)
   }
 
   /**
@@ -535,9 +569,17 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     () =>
       sitePreview.value ||
       ['Facility', 'Building', 'Lighting', 'View'].includes(menu.value) ||
-      ['wall', 'floor', 'paint', 'ceiling', 'door', 'window', 'measure', 'mount'].includes(
-        tool.value,
-      ),
+      [
+        'wall',
+        'floor',
+        'paint',
+        'ceiling',
+        'door',
+        'window',
+        'opening',
+        'measure',
+        'mount',
+      ].includes(tool.value),
   )
   const contextTitle = computed(() => {
     if (sitePreview.value) return '현장 미리보기'
@@ -682,7 +724,13 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         !studio.busy && tool.value === 'select' ? selectedFloor.value : undefined,
       ],
       floorPlanVisible,
-      mountAsset: () => (tool.value === 'mount' ? mountAsset.value : undefined),
+      mountAsset: () =>
+        draggedAsset.value ??
+        (tool.value === 'mount'
+          ? mountAsset.value
+          : tool.value === 'place'
+            ? (studio.asset ?? undefined)
+            : undefined),
       mountKind,
       callbacks: {
         error: (message) => {
@@ -702,6 +750,39 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         placeAtPort,
         attachOpening,
         mountWall: mountWallAtPointer,
+        allowSurfaceMount: () => mountKind.value === 'surface',
+        preferPort: () => !!draggedAsset.value && workspace.value !== 'building',
+        buildingMode: () => workspace.value === 'building',
+        editWall,
+        copyAt: (id, position) =>
+          commitTransform(() => {
+            if (
+              studio.selected?.id !== id ||
+              studio.selected.wallDoors?.length ||
+              studio.document.instances.some((item) => item.attachedTo === id)
+            )
+              throw new Error('연결된 구조물은 Ctrl+C와 Ctrl+V로 함께 복사하세요.')
+            studio.duplicate(position)
+          }),
+        placeSurface: (asset, hostId, position, rotation) => {
+          if (studio.busy || sitePreview.value) return
+          attempt(() => {
+            studio.place(
+              position.x,
+              position.y,
+              undefined,
+              {
+                z: position.z,
+                rotation,
+                ...(hostId ? { attachedTo: hostId, cutawayRole: 'independent' } : {}),
+              },
+              { asset, mapRef: reference.value },
+            )
+            floorId.value = ''
+            tool.value = 'select'
+            studio.message = hostId ? '구조물에 연결했습니다.' : '표면에 맞춰 독립 배치했습니다.'
+          })
+        },
         measurePoint: addMeasurePoint,
         moveSelection: (x, y) =>
           commitTransform(() => studio.moveSelectionXY(x, y, map.document.ports)),

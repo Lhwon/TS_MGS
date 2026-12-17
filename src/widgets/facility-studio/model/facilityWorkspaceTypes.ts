@@ -17,6 +17,7 @@ export type FacilityTool =
   | 'floor'
   | 'ceiling'
   | 'port'
+  | 'opening'
   | 'door'
   | 'window'
   | 'measure'

@@ -64,7 +64,8 @@ export const useFacilityTools = (map: FacilityMapEditor, layers: () => Layers | 
   const tool = ref<FacilityTool>('select')
   const sceneTool = computed(() => {
     if (tool.value === 'ceiling') return 'place'
-    if (tool.value === 'door' || tool.value === 'window') return 'attach'
+    if (tool.value === 'opening' || tool.value === 'door' || tool.value === 'window')
+      return 'attach'
     return tool.value
   })
 

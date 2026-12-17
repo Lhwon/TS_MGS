@@ -112,13 +112,18 @@ export const parseWallDoors = (
   if (input === undefined) return
   const body = wallBody(asset)
   if (!body || !Array.isArray(input) || input.length > 24)
-    throw new Error('단일 직선 벽체에 문과 창문을 합계 24개까지 붙일 수 있습니다.')
+    throw new Error('직선 벽 하나에 문, 창문, 개구부를 합쳐 24개까지 배치할 수 있습니다.')
   const width = body.size.x * (instance.scale?.x ?? 1)
   const height = body.size.z * (instance.scale?.z ?? 1)
   const ids = new Set<string>()
   const doors = input
     .map((item: WallDoor) => {
-      const sill = item?.kind === 'window' ? item.sill : item?.modelId ? (item.sill ?? 0) : 0
+      const sill =
+        item?.kind === 'window' || item?.kind === 'opening'
+          ? item.sill
+          : item?.modelId
+            ? (item.sill ?? 0)
+            : 0
       if (
         !item ||
         typeof item.id !== 'string' ||
@@ -130,7 +135,11 @@ export const parseWallDoors = (
         !Number.isFinite(item.offset) ||
         !Number.isFinite(item.width) ||
         !Number.isFinite(item.height) ||
-        (item.kind !== undefined && item.kind !== 'door' && item.kind !== 'window') ||
+        (item.kind !== undefined &&
+          item.kind !== 'door' &&
+          item.kind !== 'window' &&
+          item.kind !== 'opening') ||
+        (item.kind === 'opening' && (item.modelId !== undefined || item.open !== undefined)) ||
         (item.open !== undefined && typeof item.open !== 'boolean') ||
         typeof sill !== 'number' ||
         !Number.isFinite(sill) ||
@@ -140,7 +149,9 @@ export const parseWallDoors = (
         sill + item.height > height + 0.000001 ||
         Math.abs(item.offset) + item.width / 2 > width / 2 + 0.000001
       )
-        throw new Error('문 또는 창문의 폭, 높이와 위치가 벽 범위 안에 있어야 합니다.')
+        throw new Error(
+          '문, 창문 또는 개구부의 크기와 위치를 확인하세요. 벽 범위를 벗어날 수 없습니다.',
+        )
       ids.add(item.id)
       return {
         id: item.id,
@@ -148,7 +159,7 @@ export const parseWallDoors = (
         width: item.width,
         height: item.height,
         ...(item.kind ? { kind: item.kind } : {}),
-        ...(item.kind === 'window' || sill > 0 ? { sill } : {}),
+        ...(item.kind === 'window' || item.kind === 'opening' || sill > 0 ? { sill } : {}),
         ...(item.modelId ? { modelId: item.modelId } : {}),
         ...(item.open && item.kind !== 'window' && !item.modelId ? { open: true } : {}),
       }
@@ -158,7 +169,7 @@ export const parseWallDoors = (
     const a = doors[i - 1]
     const b = doors[i]
     if (a.offset + a.width / 2 > b.offset - b.width / 2)
-      throw new Error('같은 벽에서 문과 창문의 가로 위치가 겹칩니다.')
+      throw new Error('같은 벽에서 문, 창문 또는 개구부의 가로 위치가 겹칩니다.')
   }
   return doors
 }
@@ -229,7 +240,7 @@ export const instanceParts = (asset: FacilityAsset, instance: FacilityInstance):
       box('하부 창틀', x1 + jamb, x2 - jamb, base, base + header, trim, false, body.size.y, {
         surface: 'paintedSteel',
       })
-    if (door.modelId) {
+    if (door.modelId || door.kind === 'opening') {
       previous = x2
       continue
     }

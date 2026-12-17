@@ -111,14 +111,14 @@ const checkLighting = (root, utilities, unit) => {
   const { createFacilityLights } = load(
     path.join(
       root,
-      utilities ? 'src/widgets/digital-twin/engine/glbLights.ts' : 'packages/map3d/glbLights.ts',
+      utilities ? 'src/widgets/map/models/lighting/glbLights.ts' : 'packages/map3d/glbLights.ts',
     ),
   )
   const { bakeFacilityFloorLightMap } = load(
     path.join(
       root,
       utilities
-        ? 'src/widgets/digital-twin/engine/facilityFloorLightMap.ts'
+        ? 'src/widgets/map/models/lighting/facilityFloorLightMap.ts'
         : 'packages/map3d/facilityFloorLightMap.ts',
     ),
   )
@@ -198,7 +198,7 @@ global.document = {}
 const mgsLighting = checkLighting(mgs, false, 0.001)
 if (fs.existsSync(path.join(ui, 'package.json'))) {
   assert.deepEqual(
-    checkContract(load(path.join(ui, 'src/widgets/digital-twin/interior/facilityDocument.ts'))),
+    checkContract(load(path.join(ui, 'src/widgets/map/models/facilities/facilityDocument.ts'))),
     mgsDocument,
   )
   const uiLighting = checkLighting(ui, true, 1)

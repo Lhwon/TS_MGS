@@ -318,6 +318,15 @@ const windowOpening = {
   height: 1000,
   sill: 900,
 }
+// 문틀과 유리 없이 상하좌우 벽체만 남기는 독립 개구부의 저장 및 검증
+const emptyOpening = { ...windowOpening, kind: 'opening' }
+const cutWall = { ...withDoor, wallDoors: [emptyOpening] }
+assert.deepEqual(contract.parseWallDoors(cutWall.wallDoors, cutWall, doorWall), cutWall.wallDoors)
+const cutParts = contract.instanceParts(doorWall, cutWall)
+assert.equal(cutParts.length, 4)
+assert.ok(cutParts.every((part) => part.wall))
+assert.throws(() => contract.parseWallDoors([{ ...emptyOpening, open: true }], cutWall, doorWall))
+assert.throws(() => contract.parseWallDoors([{ ...emptyOpening, width: 0 }], cutWall, doorWall))
 const mixed = { ...withDoor, wallDoors: [...withDoor.wallDoors, windowOpening] }
 const mixedParts = contract.instanceParts(doorWall, {
   ...mixed,

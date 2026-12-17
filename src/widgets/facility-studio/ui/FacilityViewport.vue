@@ -146,11 +146,17 @@ const {
       class="facility-hint position-absolute text-center"
     >
       {{
-        studio.selected
-          ? selectedStructureRole === 'wall' && selectedWall
-            ? '벽 드래그로 이동 · X 핸들로 길이 조절 · 가까운 끝 자동 맞춤 · Alt 자유 조절'
-            : '객체 드래그: 이동 · 모서리와 X·Y·Z: 크기 · ↻: 회전'
-          : '빈 곳 드래그: 영역 선택 · Shift + 클릭: 추가 또는 해제 · Space + 왼쪽 드래그 또는 휠 버튼 드래그: 화면 이동'
+        tool === 'opening'
+          ? '벽면 드래그로 개구부 그리기 · Alt 자유 치수 · Esc 취소'
+          : tool === 'door' || tool === 'window'
+            ? '클릭 기본 크기 · 드래그 직접 지정 · Alt 자유 치수 · Esc 취소'
+            : tool === 'place'
+              ? '벽·바닥·천장에 배치 · Alt 바닥 자유 배치 · Esc 취소'
+              : studio.selected
+                ? selectedStructureRole === 'wall' && selectedWall
+                  ? '벽 더블클릭 정면 편집 · 드래그 이동 · X 핸들 길이 조절 · Alt 자유 조절'
+                  : '드래그 이동 · Ctrl 드래그 복사 · 이동 중 Shift 축 고정 · 모서리 크기 조절'
+                : '빈 곳 드래그: 영역 선택 · Shift + 클릭: 추가 또는 해제 · Space + 왼쪽 드래그 또는 휠 버튼 드래그: 화면 이동'
       }}
     </div>
   </div>

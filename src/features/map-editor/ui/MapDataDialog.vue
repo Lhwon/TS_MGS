@@ -33,7 +33,7 @@ import ScheduleTools from './ScheduleTools.vue'
 import TrafficAreaEditor from './TrafficAreaEditor.vue'
 
 export type DataTool = TrafficKind | CommandKind | 'schedule' | ContourKind
-const props = defineProps<{ kind: DataTool }>()
+const props = defineProps<{ kind: DataTool; portId?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const editor = useEditor()
 
@@ -48,7 +48,7 @@ const title = {
   pof: '선점 경로 설정',
   repeat: '반복 명령 목록',
   scmd: 'SCMD 항목 설정',
-  schedule: '포트 SCMD 그룹',
+  schedule: 'SCMD Group Setting',
   carrier: 'Carrier 외곽선',
   contour: '차량 외곽선 및 LU 설정',
   ods: 'ODS 필드 영역',
@@ -99,6 +99,24 @@ const ports = computed(() => {
   }
   return [...options].map(([value, title]) => ({ value, title }))
 })
+/** 선택 포트의 네 가지 운행 스케줄을 한 단위로 제거 */
+const clearPortSchedules = async () => {
+  const id = uid.value
+  const source = groups.value
+  if (
+    id === undefined ||
+    blocked.value ||
+    !(await confirmAction({
+      title: '포트 SCMD 삭제',
+      message: 'UID ' + id + '의 모든 명령을 편집 목록에서 삭제하시겠습니까?',
+      action: '삭제',
+    }))
+  )
+    return
+  if (!current() || blocked.value || source !== groups.value) return
+  for (const group of source) group.delete(id)
+}
+
 const commands = computed(() =>
   uid.value === undefined ? undefined : groups.value[section.value].get(uid.value),
 )
@@ -116,7 +134,12 @@ const load = (content: string) => {
   if (kind === 'vla' || kind === 'pof') areas.value = readTrafficAreas(content, kind)
   else if (kind === 'schedule') {
     groups.value = readScheduleGroups(content || undefined)
-    uid.value = ports.value[0]?.value
+    uid.value =
+      props.portId === undefined
+        ? ports.value[0]?.value
+        : editor.document.ports.find((port) => port.id === props.portId)?.uid
+    if (props.portId !== undefined && uid.value === undefined)
+      throw new Error('원본 포트 UID가 필요합니다.')
   } else if (kind === 'scmd' || kind === 'repeat') rows.value = readCommandRows(content, kind)
   else outlines.value = readOutlines(content, kind)
   revision.value++
@@ -176,7 +199,7 @@ const save = async () => {
       version.value = await desktop.writeMapData(project, name, kind, content, version.value)
     } else downloadJson(content, filename)
     if (current()) editor.message = filename + (project ? ' 저장 완료' : ' 내보내기 요청')
-    emit('close')
+    if (!props.portId || project) emit('close')
   } catch (cause) {
     error.value = userMessage(cause, '부가 자료를 저장할 수 없습니다.')
   } finally {
@@ -190,9 +213,26 @@ watch(
     if (!current() || name !== editor.sourceName) emit('close')
   },
 )
+// 지도에서 같은 작업창의 포트를 바꾸더라도 아직 저장하지 않은 다른 명령 보존
+watch(
+  () => props.portId,
+  (id) => {
+    if (!id || kind !== 'schedule') return
+    const next = editor.document.ports.find((port) => port.id === id)?.uid
+    if (next === undefined) {
+      error.value = '포트 UID가 없습니다.'
+      return
+    }
+    uid.value = next
+  },
+)
 onMounted(async () => {
   if (!project || kind === 'repeat' || !desktop?.readMapData) {
-    load('')
+    try {
+      load('')
+    } catch (cause) {
+      error.value = userMessage(cause, '부가 자료를 열 수 없습니다.')
+    }
     return
   }
   busy.value = true
@@ -217,7 +257,7 @@ onMounted(async () => {
     :model-value="true"
     :title="title"
     card-test-id="map-data-dialog"
-    max-width="810"
+    :max-width="kind === 'schedule' ? 1080 : 810"
     :apply-label="project ? '저장' : '파일 내보내기'"
     apply-test-id="map-data-save"
     :apply-disabled="blocked"
@@ -240,6 +280,19 @@ onMounted(async () => {
           :accept="filename.slice(filename.lastIndexOf('.'))"
           @change="open"
         />
+        <v-btn
+          v-if="
+            props.portId &&
+            !project &&
+            !commands &&
+            uid !== undefined &&
+            !groups.some((group) => group.size)
+          "
+          :disabled="blocked"
+          @click="toggleGroup"
+        >
+          빈 파일로 시작
+        </v-btn>
         <span>{{ filename }} · {{ project ? '현재 프로젝트' : '다운로드' }}</span>
       </div>
       <v-alert
@@ -280,46 +333,91 @@ onMounted(async () => {
           :kind="kind"
         />
         <template v-else>
-          <FormField
-            label="SCMD 종류"
-            v-slot="{ id }"
-          >
-            <v-select
-              :id="id"
-              v-model="section"
-              :items="scheduleTypes.map((title, value) => ({ title, value }))"
-              hide-details
-            />
-          </FormField>
-          <FormField
-            label="포트"
-            v-slot="{ id }"
-          >
-            <v-autocomplete
-              :id="id"
-              v-model="uid"
-              :items="ports"
-              hide-details
-            />
-          </FormField>
-          <v-btn
-            :disabled="blocked || uid === undefined"
-            @click="toggleGroup"
-          >
-            {{ commands ? '그룹 삭제' : '그룹 추가' }}
-          </v-btn>
+          <v-row density="compact">
+            <v-col
+              cols="12"
+              md="3"
+            >
+              <strong>Port List</strong>
+              <FormField
+                label="포트"
+                v-slot="{ id }"
+              >
+                <v-autocomplete
+                  :id="id"
+                  v-model="uid"
+                  :items="ports"
+                  hide-details
+                />
+              </FormField>
+              <v-virtual-scroll
+                :items="ports"
+                height="260"
+                :item-height="36"
+              >
+                <template #default="{ item }">
+                  <v-list-item
+                    :title="item.title"
+                    density="compact"
+                    color="primary"
+                    :active="uid === item.value"
+                    @click="uid = item.value"
+                  />
+                </template>
+              </v-virtual-scroll>
+              <v-btn
+                block
+                color="error"
+                :disabled="
+                  uid === undefined ||
+                  blocked ||
+                  !groups.some((group) => uid !== undefined && group.has(uid))
+                "
+                @click="clearPortSchedules"
+              >
+                선택 포트 전체 명령 삭제
+              </v-btn>
+            </v-col>
+            <v-col
+              cols="12"
+              md="9"
+              class="d-flex flex-column ga-2"
+            >
+              <strong>SCMD Group List</strong>
+              <v-tabs
+                v-model="section"
+                show-arrows
+                density="compact"
+              >
+                <v-tab
+                  v-for="(label, index) in scheduleTypes"
+                  :key="label"
+                  :value="index"
+                >
+                  {{ label }} ({{ uid === undefined ? 0 : (groups[index].get(uid)?.length ?? 0) }})
+                </v-tab>
+              </v-tabs>
+              <v-btn
+                class="align-self-start"
+                :disabled="blocked || uid === undefined"
+                @click="toggleGroup"
+              >
+                {{ commands ? '그룹 삭제' : '그룹 추가' }}
+              </v-btn>
+              <ScheduleCommands
+                v-if="commands"
+                :model-value="commands"
+                :section="groups[section]"
+                :disabled="blocked"
+              />
+            </v-col>
+          </v-row>
           <ScheduleTools
             v-model="groups"
             :map="editor.document"
             :source="uid"
             :disabled="blocked"
             @select="uid = $event"
-          />
-          <ScheduleCommands
-            v-if="commands"
-            :model-value="commands"
-            :section="groups[section]"
-            :disabled="blocked"
           />
         </template>
       </div>

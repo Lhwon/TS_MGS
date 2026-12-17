@@ -7,7 +7,7 @@
  */
 -->
 <script setup lang="ts">
-import ScheduleCommands from './ScheduleCommands.vue'
+import MapDataDialog from './MapDataDialog.vue'
 import { userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
@@ -15,11 +15,8 @@ import { computed, ref, watch } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
   nativeInteger,
-  scheduleTypes,
   patchRouteSetting,
-  patchScheduleGroup,
   readRouteSetting,
-  readScheduleGroups,
   type RouteSettingKey,
 } from '@/features/map-editor/model/contextFiles.ts'
 import { downloadJson } from '@/shared/lib/files/fileDialogs.ts'
@@ -27,29 +24,17 @@ import { downloadJson } from '@/shared/lib/files/fileDialogs.ts'
 const target = defineModel<{ nodeId: number } | { portId: string }>()
 const editor = useEditor()
 const fileInput = ref<HTMLInputElement>()
-const contents = ref<{ route?: string; schedule?: string }>({})
+const content = ref<string>()
 const error = ref('')
 const previous = ref<number>()
 const next = ref<number>()
 const routeType = ref(1)
-const section = ref(0)
 const routeValues = ref<string[]>([])
-const commands = ref<string[][]>([])
-const mode = computed(() => (target.value && 'portId' in target.value ? 'schedule' : 'route'))
-const fileName = computed(() =>
-  mode.value === 'route' ? 'conn_path_setting.data' : 'scmd_group.dat',
-)
-const content = computed(() => contents.value[mode.value])
+const fileName = 'conn_path_setting.data'
 const node = computed(() => {
   const current = target.value
   return current && 'nodeId' in current
     ? editor.document.nodes.find((item) => item.id === current.nodeId)
-    : undefined
-})
-const port = computed(() => {
-  const current = target.value
-  return current && 'portId' in current
-    ? editor.document.ports.find((item) => item.id === current.portId)
     : undefined
 })
 const routeTypes = [
@@ -95,13 +80,11 @@ const routeLabels = computed(() => {
 const importFile = async (event: Event) => {
   const input = event.currentTarget as HTMLInputElement
   const file = input.files?.[0]
-  const kind = mode.value
   input.value = ''
   if (!file) return
   try {
     const text = await file.text()
-    if (kind === 'schedule') readScheduleGroups(text)
-    contents.value[kind] = text
+    content.value = text
     error.value = ''
   } catch (cause) {
     error.value = userMessage(
@@ -112,38 +95,26 @@ const importFile = async (event: Event) => {
 }
 /** 부가 파일이 없는 프로젝트에서 원본 형식의 빈 설정을 준비 */
 const createFile = () => {
-  contents.value[mode.value] = mode.value === 'route' ? '' : '0\t\r\n'.repeat(4)
+  content.value = ''
 }
 
 /** 현재 작업의 대상만 갱신한 원본 부가 파일 사본을 저장 */
 const save = (remove = false) => {
   if (content.value === undefined || editor.readOnly) return
   try {
-    if (mode.value === 'route') {
-      if (!routeKey.value) throw new Error('진입과 진출 경로를 확인하세요.')
-      const values = remove
-        ? []
-        : (routeType.value === 1
-            ? (routeValues.value[0]
-                ?.split(',')
-                .map((value) => value.trim())
-                .filter(Boolean) ?? [])
-            : routeValues.value
-          ).map(nativeInteger)
-      contents.value.route = patchRouteSetting(content.value, routeKey.value, values)
-    } else {
-      if (port.value?.uid === undefined) throw new Error('원본 포트 UID가 필요합니다.')
-      contents.value.schedule = patchScheduleGroup(
-        content.value,
-        section.value,
-        port.value.uid,
-        commands.value,
-      )
-    }
-    const result = contents.value[mode.value]
-    if (result === undefined) return
-    downloadJson(result, fileName.value)
-    editor.message = `${fileName.value} 내보내기 완료`
+    if (!routeKey.value) throw new Error('진입과 진출 경로를 확인하세요.')
+    const values = remove
+      ? []
+      : (routeType.value === 1
+          ? (routeValues.value[0]
+              ?.split(',')
+              .map((value) => value.trim())
+              .filter(Boolean) ?? [])
+          : routeValues.value
+        ).map(nativeInteger)
+    content.value = patchRouteSetting(content.value, routeKey.value, values)
+    downloadJson(content.value, fileName)
+    editor.message = `${fileName} 내보내기 완료`
     error.value = ''
   } catch (cause) {
     error.value = userMessage(
@@ -159,23 +130,16 @@ watch(target, () => {
   error.value = ''
 })
 
-watch([routeKey, content, port, section], () => {
+watch([routeKey, content], () => {
   error.value = ''
   try {
-    if (mode.value === 'route') {
-      const stored = routeKey.value ? readRouteSetting(content.value ?? '', routeKey.value) : []
-      routeValues.value =
-        routeType.value === 1
-          ? [stored.slice(1).join(', ')]
-          : routeLabels.value.map((_, index) =>
-              String(stored[index] ?? (routeType.value === 3 ? 1 : 0)),
-            )
-    } else {
-      commands.value =
-        port.value?.uid === undefined
-          ? []
-          : (readScheduleGroups(content.value)[section.value]?.get(port.value.uid) ?? [])
-    }
+    const stored = routeKey.value ? readRouteSetting(content.value ?? '', routeKey.value) : []
+    routeValues.value =
+      routeType.value === 1
+        ? [stored.slice(1).join(', ')]
+        : routeLabels.value.map((_, index) =>
+            String(stored[index] ?? (routeType.value === 3 ? 1 : 0)),
+          )
   } catch (cause) {
     error.value = userMessage(
       cause,
@@ -186,16 +150,19 @@ watch([routeKey, content, port, section], () => {
 </script>
 
 <template>
+  <MapDataDialog
+    v-if="target && 'portId' in target"
+    kind="schedule"
+    :port-id="target.portId"
+    @close="target = undefined"
+  />
   <AppDialog
+    v-else
     :model-value="!!target"
-    :title="mode === 'route' ? '연결 경로 설정' : '포트 SCMD 그룹'"
+    title="연결 경로 설정"
     max-width="720"
     apply-label="파일 내보내기"
-    :apply-disabled="
-      editor.readOnly ||
-      content === undefined ||
-      (mode === 'route' ? !routeKey : port?.uid === undefined)
-    "
+    :apply-disabled="editor.readOnly || content === undefined || !routeKey"
     @update:model-value="target = undefined"
     @apply="save()"
   >
@@ -217,94 +184,76 @@ watch([routeKey, content, port, section], () => {
         <input
           ref="fileInput"
           type="file"
-          :accept="mode === 'route' ? '.data' : '.dat'"
+          accept=".data"
           class="d-none"
           @change="importFile"
         />
       </div>
-      <template v-if="mode === 'route'">
-        <div class="d-flex flex-wrap ga-2">
-          <FormField
-            label="진입 노드"
-            v-slot="{ id: fieldId }"
-          >
-            <v-select
-              :id="fieldId"
-              v-model="previous"
-              :items="incoming"
-              hide-details
-            />
-          </FormField>
-          <FormField
-            label="현재 노드"
-            v-slot="{ id: fieldId }"
-          >
-            <v-text-field
-              :id="fieldId"
-              :model-value="node ? `N${node.id} · UID ${node.uid ?? node.id}` : ''"
-              readonly
-              hide-details
-            />
-          </FormField>
-          <FormField
-            label="진출 노드"
-            v-slot="{ id: fieldId }"
-          >
-            <v-select
-              :id="fieldId"
-              v-model="next"
-              :items="outgoing"
-              hide-details
-            />
-          </FormField>
-        </div>
+
+      <div class="d-flex flex-wrap ga-2">
         <FormField
-          label="설정 종류"
+          label="진입 노드"
           v-slot="{ id: fieldId }"
         >
           <v-select
             :id="fieldId"
-            v-model="routeType"
-            :items="routeTypes"
+            v-model="previous"
+            :items="incoming"
             hide-details
           />
         </FormField>
-        <div class="context-data-fields">
-          <FormField
-            v-for="(label, index) in routeLabels"
-            :key="label"
-            :label="label"
-            v-slot="{ id: fieldId }"
-          >
-            <v-text-field
-              :id="fieldId"
-              v-model="routeValues[index]"
-              :type="routeType === 1 ? 'text' : 'number'"
-              :placeholder="routeType === 1 ? '쉼표로 구분' : undefined"
-              :readonly="editor.readOnly"
-              hide-details
-            />
-          </FormField>
-        </div>
-      </template>
-      <template v-else>
-        <p>포트 {{ port?.id }} · UID {{ port?.uid ?? '미지정' }}</p>
         <FormField
-          label="SCMD 종류"
+          label="현재 노드"
+          v-slot="{ id: fieldId }"
+        >
+          <v-text-field
+            :id="fieldId"
+            :model-value="node ? `N${node.id} · UID ${node.uid ?? node.id}` : ''"
+            readonly
+            hide-details
+          />
+        </FormField>
+        <FormField
+          label="진출 노드"
           v-slot="{ id: fieldId }"
         >
           <v-select
             :id="fieldId"
-            v-model="section"
-            :items="scheduleTypes.map((title, value) => ({ title, value }))"
+            v-model="next"
+            :items="outgoing"
             hide-details
           />
         </FormField>
-        <ScheduleCommands
-          v-model="commands"
-          :disabled="editor.readOnly || content === undefined"
+      </div>
+      <FormField
+        label="설정 종류"
+        v-slot="{ id: fieldId }"
+      >
+        <v-select
+          :id="fieldId"
+          v-model="routeType"
+          :items="routeTypes"
+          hide-details
         />
-      </template>
+      </FormField>
+      <div class="context-data-fields">
+        <FormField
+          v-for="(label, index) in routeLabels"
+          :key="label"
+          :label="label"
+          v-slot="{ id: fieldId }"
+        >
+          <v-text-field
+            :id="fieldId"
+            v-model="routeValues[index]"
+            :type="routeType === 1 ? 'text' : 'number'"
+            :placeholder="routeType === 1 ? '쉼표로 구분' : undefined"
+            :readonly="editor.readOnly"
+            hide-details
+          />
+        </FormField>
+      </div>
+
       <p
         v-if="error"
         role="alert"
@@ -315,7 +264,6 @@ watch([routeKey, content, port, section], () => {
     </div>
     <template #actions>
       <v-btn
-        v-if="mode === 'route'"
         :disabled="editor.readOnly || content === undefined || !routeKey"
         color="error"
         variant="text"

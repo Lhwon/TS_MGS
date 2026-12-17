@@ -66,6 +66,21 @@ const setMessages = (value: string) => {
     ...messages.flatMap((row) => row.split('\t')),
   )
 }
+/** 선택한 명령의 상위 메시지 순서와 원본 개수 열 동기화 */
+const editMessage = (index: number, action: 'add' | 'remove' | 'up' | 'down') => {
+  const row = selectedCommand.value
+  if (!row || props.disabled) return
+  const count = Number(row[10])
+  if (action === 'add') row.push('', '', '0')
+  else {
+    if (index < 0 || index >= count) return
+    const start = 11 + index * 3
+    const fields = row.splice(start, 3)
+    if (action !== 'remove') row.splice(start + (action === 'up' ? -3 : 3), 0, ...fields)
+  }
+  row[10] = String((row.length - 11) / 3)
+}
+
 /** 동일 명령의 상위 메시지와 함께 실행 순서 변경 */
 const move = (delta: number) => {
   const next = commandIndex.value + delta
@@ -150,6 +165,7 @@ watch(commands, () => {
     >
       같은 명령 ID에 출발 전송 설정 적용
     </v-btn>
+    <strong>Add SCMD Unit</strong>
     <div class="context-data-fields">
       <FormField
         v-for="(label, index) in commandLabels"
@@ -157,7 +173,18 @@ watch(commands, () => {
         :label="label"
         v-slot="{ id: fieldId }"
       >
+        <v-checkbox
+          v-if="index >= 7 && ['0', '1'].includes(selectedCommand[index])"
+          :id="fieldId"
+          v-model="selectedCommand[index]"
+          true-value="1"
+          false-value="0"
+          :readonly="disabled"
+          hide-details
+          density="compact"
+        />
         <v-text-field
+          v-else
           :id="fieldId"
           v-model="selectedCommand[index]"
           type="number"
@@ -165,6 +192,65 @@ watch(commands, () => {
           hide-details
         />
       </FormField>
+    </div>
+    <div class="d-flex align-center">
+      <strong>Upper Message</strong>
+      <v-spacer />
+      <v-btn
+        :disabled="disabled"
+        @click="editMessage(0, 'add')"
+      >
+        상위 메시지 추가
+      </v-btn>
+    </div>
+    <div
+      v-for="n in Number(selectedCommand[10])"
+      :key="n"
+      class="d-flex flex-wrap align-center ga-2"
+    >
+      <v-text-field
+        v-model="selectedCommand[11 + (n - 1) * 3]"
+        label="Func ID"
+        density="compact"
+        hide-details
+        :readonly="disabled"
+      />
+      <v-text-field
+        v-model="selectedCommand[12 + (n - 1) * 3]"
+        label="MSG ID"
+        density="compact"
+        hide-details
+        :readonly="disabled"
+      />
+      <v-checkbox
+        v-model="selectedCommand[13 + (n - 1) * 3]"
+        label="Must Ack"
+        true-value="1"
+        false-value="0"
+        hide-details
+        :readonly="disabled"
+      />
+      <v-btn
+        :disabled="disabled || n === 1"
+        aria-label="상위 메시지 위로"
+        @click="editMessage(n - 1, 'up')"
+      >
+        ▲
+      </v-btn>
+      <v-btn
+        :disabled="disabled || n === Number(selectedCommand[10])"
+        aria-label="상위 메시지 아래로"
+        @click="editMessage(n - 1, 'down')"
+      >
+        ▼
+      </v-btn>
+      <v-btn
+        :disabled="disabled"
+        color="error"
+        @click="editMessage(n - 1, 'remove')"
+      >
+        Delete
+      </v-btn>
     </div>
     <FormField
       label="상위 메시지"

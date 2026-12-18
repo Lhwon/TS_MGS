@@ -12,6 +12,14 @@ import {
   type FacilityInstance,
 } from '@bem/map3d'
 
+// 구조물 분류의 편집기와 탐색기 공통 표시명
+export const buildingRoles = {
+  structure: '구조체',
+  slab: '슬래브',
+  partition: '칸막이',
+  roof: '지붕',
+} as const
+
 /** 설계 문서에서 파생된 탐색 항목의 선택과 계층 정보 정의 */
 export type SceneExplorerEntry = {
   id: string
@@ -37,12 +45,14 @@ export const createSceneGroups = (
   selectedIds: ReadonlySet<string>,
   floor: { id: string; locked: boolean },
   selectedOpening?: { wallId: string; openingId: string },
+  hiddenLevels: readonly string[] = [],
 ) => {
   const facility: SceneExplorerEntry[] = []
   const building: SceneExplorerEntry[] = []
   const lighting: SceneExplorerEntry[] = []
   const walls: SceneExplorerEntry[] = []
   const ceilings: SceneExplorerEntry[] = []
+  const levels = new Map<string, SceneExplorerEntry[]>()
   const mounted = new Map<string, SceneExplorerEntry[]>()
   /** 탐색 트리 항목 구성 */
   const entry = (instance: FacilityInstance): SceneExplorerEntry => ({
@@ -66,7 +76,16 @@ export const createSceneGroups = (
     const asset = assets.get(instance.assetId)
     const role = facilityCutawayRole(instance, asset)
     const row = entry(instance)
-    if (role) {
+    if (instance.solid && !role) {
+      const { level, role: category, features } = instance.solid
+      const group = levels.get(level) ?? []
+      group.push({
+        ...row,
+        disabled: hiddenLevels.includes(level),
+        detail: buildingRoles[category] + ' · ' + features.length + '개 연산',
+      })
+      levels.set(level, group)
+    } else if (role) {
       const children = mounted.get(instance.id) ?? []
 
       for (const opening of instance.wallDoors ?? []) {
@@ -81,7 +100,12 @@ export const createSceneGroups = (
             selectedOpening?.wallId === instance.id && selectedOpening.openingId === opening.id,
         })
       }
-      ;(role === 'wall' ? walls : ceilings).push({ ...row, children })
+      if (instance.wallSource) {
+        const level = instance.wallSource.level
+        const group = levels.get(level) ?? []
+        group.push({ ...row, children, disabled: hiddenLevels.includes(level) })
+        levels.set(level, group)
+      } else (role === 'wall' ? walls : ceilings).push({ ...row, children })
     } else if (asset && (asset.catalogCategory === 'lighting' || facilityLight(asset)))
       lighting.push(row)
     else if (asset?.catalogCategory === 'interior') building.push(row)
@@ -104,8 +128,18 @@ export const createSceneGroups = (
       id: 'building',
       name: 'Building',
       kind: 'group',
-      count: building.length + walls.length + ceilings.length,
+      count:
+        building.length +
+        walls.length +
+        ceilings.length +
+        Array.from(levels.values()).reduce((sum, rows) => sum + rows.length, 0),
       children: [
+        ...Array.from(levels, ([level, children]): SceneExplorerEntry => ({
+          id: 'level-' + level,
+          name: level,
+          kind: 'group',
+          children,
+        })),
         ...building,
         { id: 'walls', name: '벽', kind: 'group', children: walls },
         { id: 'ceilings', name: '천장', kind: 'group', children: ceilings },

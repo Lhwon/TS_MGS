@@ -148,6 +148,7 @@ export const useConversation = () => {
     reply.tasks = []
     return reply
   }
+  
   /** 세션 전환에 따른 대화 및 작성 상태 초기화 */
   const clear = () => {
     messages.value = []
@@ -155,6 +156,7 @@ export const useConversation = () => {
     prompt.value = ''
     error.value = ''
   }
+
   return {
     messages,
     history,

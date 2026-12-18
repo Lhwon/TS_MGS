@@ -44,6 +44,7 @@ export const describeModel = (info: {
       : undefined
   const metadata = info?.model_info ?? {}
   const length = Object.entries(metadata).find(([key]) => key.endsWith('.context_length'))?.[1]
+
   return {
     text: flags?.has('completion'),
     vision: flags?.has('vision'),
@@ -52,8 +53,7 @@ export const describeModel = (info: {
     thinkingLevels: readThinkingLevels(info?.thinking),
     embedding: flags?.has('embedding'),
     architecture: metadata['general.architecture'],
-    context:
-      typeof length === 'number' && Number.isSafeInteger(length) && length > 0 ? length : undefined,
+    context: typeof length === 'number' && Number.isSafeInteger(length) && length > 0 ? length : undefined,
     structured: flags?.has('structured_output') ? true : undefined,
     streaming: flags?.has('streaming') ? true : undefined,
   }
@@ -71,8 +71,10 @@ export const resolveAssistantThink = (
   requested: unknown,
 ): OllamaThink | undefined => {
   const levels = model.thinkingLevels
+
   if (requested === undefined) {
     const supported = levels.medium ?? levels.low ?? levels.high
+    
     return (
       supported ?? (model.thinking ? (model.architecture === 'gptoss' ? 'low' : false) : undefined)
     )
@@ -80,6 +82,7 @@ export const resolveAssistantThink = (
 
   if (requested === 'low' || requested === 'medium' || requested === 'high') {
     const supported = levels[requested]
+    
     if (supported !== undefined) return supported
   }
 

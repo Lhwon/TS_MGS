@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
+import { listenToBackend, logFor } from './diagnostics.ts'
 import type { IpcRequests, RouteMeasurement } from '@/shared/desktop/bridge.d.ts'
 import type {
   AssistantModelFeatures,
@@ -25,15 +26,17 @@ const webRequest = async (
   options?: RequestInit,
   onText?: (text: string) => void,
 ): Promise<unknown> => {
+  const log = options?.signal ? logFor(options.signal) : undefined
+  const stream = Boolean(log || onText)
   const response = await fetch(`/api/assistant/${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(onText ? { Accept: 'application/x-ndjson' } : {}),
+      ...(stream ? { Accept: 'application/x-ndjson' } : {}),
     },
   })
 
-  if (onText && response.headers.get('content-type')?.includes('ndjson')) {
+  if (stream && response.headers.get('content-type')?.includes('ndjson')) {
     if (!response.body) throw Error('응답을 읽을 수 없습니다.')
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let buffer = ''
@@ -49,9 +52,13 @@ const webRequest = async (
           if (!line.trim()) continue
           const event = JSON.parse(line)
           if (typeof event?.error === 'string') throw Error(event.error)
+          if (typeof event?.diagnostic === 'string') {
+            log?.('서버', event.diagnostic)
+            continue
+          }
           if (event?.result) return event.result
           if (typeof event?.text !== 'string') throw Error('잘못된 스트리밍 응답입니다.')
-          onText(event.text)
+          onText?.(event.text)
         }
         if (done) throw Error('AI 응답이 중단되었습니다.')
       }
@@ -198,6 +205,7 @@ export const requestProposal = async (
   /** 진행 중인 요청 취소 */
   const cancel = () => window.desktop?.cancelAi?.(payload.id)
 
+  const stopLog = listenToBackend(signal, payload.id)
   signal.addEventListener('abort', cancel, { once: true })
 
   try {
@@ -208,6 +216,7 @@ export const requestProposal = async (
     throw new Error(message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''))
   } finally {
     unsubscribe?.()
+    stopLog?.()
     signal.removeEventListener('abort', cancel)
   }
 }
@@ -231,6 +240,7 @@ export const analyzeDrawing = async (
   instruction?: string,
   think?: AssistantThink,
 ): Promise<DrawingVision> => {
+  logFor(signal)?.('비전', '도면 분석 요청', { task, model, measurements: measurements?.length })
   const payload = { id: crypto.randomUUID(), image, task, model, measurements, instruction, think }
   if (!window.desktop)
     return (await webRequest('drawing', {
@@ -243,10 +253,12 @@ export const analyzeDrawing = async (
   if (signal.aborted) throw new Error('도면 분석을 취소했습니다.')
   /** 진행 중인 요청 취소 */
   const cancel = () => window.desktop?.cancelAi?.(payload.id)
+  const stopLog = listenToBackend(signal, payload.id)
   signal.addEventListener('abort', cancel, { once: true })
   try {
     return await window.desktop.aiAnalyzeDrawing(payload)
   } finally {
+    stopLog?.()
     signal.removeEventListener('abort', cancel)
   }
 }

@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { listenToBackend } from '../model/diagnostics.ts'
 import { userMessage } from '@/shared/lib/userMessage.ts'
 import type { GlbStep, GlbTurn } from '@/features/ai-assistant/model/glbTypes.ts'
 
@@ -22,6 +23,7 @@ export const requestGlbTurn = async (
   /** 진행 중인 요청 취소 */
   const cancel = () => desktop.cancelAi?.(id)
 
+  const stopLog = listenToBackend(signal, id)
   const unsubscribe = desktop.onGlbProgress?.((event) => {
     if (event.id === id && !signal.aborted) progress(event.state)
   })
@@ -54,6 +56,7 @@ export const requestGlbTurn = async (
     signal.throwIfAborted()
     throw new Error(glbError(cause))
   } finally {
+    stopLog?.()
     unsubscribe?.()
     signal.removeEventListener('abort', cancel)
   }

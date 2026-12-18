@@ -19,6 +19,7 @@ import { requestGlbTurn } from '@/features/ai-assistant/api/glbApi.ts'
 import type { GlbStep } from '@/features/ai-assistant/model/glbTypes.ts'
 import type { useAssistantConnection } from './useAssistantConnection.ts'
 import type { useAssistantDrawing } from './useAssistantDrawing.ts'
+import { useAssistantLog } from './useAssistantLog.ts'
 import { useAssistantQuestions } from './useAssistantQuestions.ts'
 import { createWallDraft } from './drawingWalls.ts'
 import type { AgentQuestion } from '@/features/ai-assistant/model/questions.ts'
@@ -68,7 +69,10 @@ export const useAssistantTurn = (
     beginReply,
     toolLabel,
   } = conversation
+
+  // 현재 선택 모델과 연결 상태, GLB 생성 가능 여부를 참조
   const { selectedModel, connected, glbAvailable } = connection
+
   const {
     applyDrawingAttachment,
     consumeAttachments,
@@ -77,14 +81,19 @@ export const useAssistantTurn = (
     drawingSettings,
     findings,
   } = drawing
+
   const { waitForAnswer, answerQuestion } = useAssistantQuestions(conversation, drawing)
+  const diagnostics = useAssistantLog(phase, () => [editor.message, facility.message])
+
   let activeReplyId: string | undefined
   let controller: AbortController | undefined
   let sequence = 0
   let contextStart = 0
   let applied = 0
+
   // 도면 첨부와 분리하여 직전 모델에 사용한 단일 원본만 보관
   let reference: { id: string; image: DrawingAttachment } | undefined
+
   /**
    * 현재 진행 중인 대화의 응답 메시지와 작업 기록을 취소 상태로 변경
    * AbortController를 통해 추론 및 질문 대기를 중단하고 컨트롤러 참조와 실행 상태 초기화
@@ -95,17 +104,26 @@ export const useAssistantTurn = (
     // 응답이 실제로 진행 중이고 갱신 대상 메시지가 있을 때만 취소 메시지 반영
     if (sending.value && activeReplyId) {
       const notice = applied ? ' 이미 반영된 작업 ' + applied + '건은 유지됩니다.' : ''
+
       updateMessage(activeReplyId, reason + notice, 'cancelled')
       // 아직 실행 중이거나 사용자 답변을 기다리는 작업만 취소 상태로 변경
-      for (const task of messages.value.find((message) => message.id === activeReplyId)?.tasks ??
-        [])
-        if (task.state === 'running' || task.state === 'waiting') task.state = 'cancelled'
+
+      for (const task of messages.value.find((message) => message.id === activeReplyId)?.tasks ?? []) {
+        if (task.state === 'running' || task.state === 'waiting') {
+          task.state = 'cancelled'
+        }
+      }
     }
+
     // 현재 응답 식별자를 해제하여 이후 진행 상태 갱신 차단
     activeReplyId = undefined
+
     // 중단 신호를 전달하여 연결된 추론과 확인 질문의 비동기 대기 종료
+    if (controller) diagnostics.finish(controller.signal, '취소', reason + ' · 반영 ' + applied + '건')
+    
     controller?.abort()
     drawing.internal(false)
+    
     // 요청 참조와 대화 실행 단계를 해제하여 새 요청 입력 가능 상태 복원
     controller = undefined
     phase.value = 'idle'
@@ -126,16 +144,21 @@ export const useAssistantTurn = (
       selectedModel.value &&
       !connection.models.value.some((item) => item.name === selectedModel.value)
     ) {
+      diagnostics.write('오류', connection.modelError.value)
       error.value = connection.modelError.value
       return
     }
+
     if (controller) cancel('새 메시지를 반영하기 위해 이전 작업을 중단했습니다.')
 
     // 현재 대화에 속한 요청인지 확인하기 위해 시작 시 대화 번호 보관
     const generation = ++sequence
+
     applied = 0
+
     const modelName = selectedModel.value
     const think = connection.requestedThink.value
+
     // 추론과 하위 도구 및 확인 질문에 공유할 새 중단 컨트롤러 생성
     const request = new AbortController()
 
@@ -158,6 +181,7 @@ export const useAssistantTurn = (
       .map((item) => `${item.role}: ${item.content}`)
       .join('\n')
       .slice(-3500)
+
     const project = editor.projectToken
     const revision = editor.mapRevision
     const last = messages.value.at(-1)
@@ -166,8 +190,23 @@ export const useAssistantTurn = (
       !!last?.glb &&
       last.glbProject === project &&
       last.glbRevision === revision
+
     const userId = addMessage('user', question)
     const sentImages = regenerate ? [] : consumeAttachments(userId)
+    
+    diagnostics.begin(
+      request.signal,
+      [
+        modelName || '기본 모델',
+        think ?? '기본 추론',
+        question.length + '자',
+        '이미지 ' + sentImages.length + '개',
+        cadAttachment.value ? 'CAD 첨부' : '',
+        regenerate ? 'GLB 재생성' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    )
 
     /** 확인 질문 후 새 메시지에 작업 내역 연결 */
     const createLoadingReply = () => {
@@ -196,7 +235,10 @@ export const useAssistantTurn = (
      */
     const progress = (message: string) => {
       // 현재 요청이 유효한 경우에만 AI 응답을 로딩 상태의 진행 문구로 갱신
-      if (isCurrentRequest()) updateMessage(reply.id, message, 'loading')
+      if (isCurrentRequest()) {
+        diagnostics.write('진행', message)
+        updateMessage(reply.id, message, 'loading')
+      }
     }
 
     try {
@@ -207,6 +249,7 @@ export const useAssistantTurn = (
         .slice(-8)
       const source = sentImages.length === 1 ? sentImages[0] : undefined
       // 사진을 도면 상태에 바로 반영하지 않고 이번 요청의 분석 문맥으로만 전달
+      if (source) diagnostics.write('첨부', '이미지 준비')
       const incoming = source ? (source.drawing ?? (await prepareDrawing(source.file))) : undefined
       if (!isCurrentRequest()) return
       const priorAttachment = attachment.value
@@ -278,6 +321,12 @@ export const useAssistantTurn = (
           ? attachment.value
           : (incoming ?? (model.previous === reference?.id ? reference?.image : undefined))
         reference = image ? { id: model.id, image } : undefined
+        diagnostics.write('GLB', '모델 검증 결과', {
+          bytes: model.bytes,
+          objects: model.objects,
+          dimensions: model.dimensions,
+          warnings: model.warnings,
+        })
         reply.glb = model
         reply.glbProject = project
         reply.glbRevision = revision
@@ -307,6 +356,10 @@ export const useAssistantTurn = (
       // 동일 요청의 후속 조회에서도 최초 사용자 입력에 근거한 자료 유지
       const topic = question.slice(0, 500)
       const training = /[\p{L}\p{N}]/u.test(topic) ? searchMgsTraining(topic) : []
+      diagnostics.write(
+        '문맥',
+        '관련 업무 자료 ' + training.length + '건 · 이전 모델 ' + drafts.length + '개',
+      )
       /** 모델 판단에 필요한 현재 작업 범위와 이용 가능한 결과 식별자만 전달 */
       const currentContext = () => {
         const current = agentContext(
@@ -371,6 +424,7 @@ export const useAssistantTurn = (
         // 도구 실행 시점의 최신 맵과 첨부 도면 및 CAD 요약 문맥 조회
         context: currentContext,
         planned: (destination, reuse) => {
+          diagnostics.write('계획', destination + (reuse ? ' · 참조 이미지 재사용' : ''))
           target = destination
           if (
             reuse &&
@@ -443,6 +497,10 @@ export const useAssistantTurn = (
             if (mapBefore !== editor.document) changes.add('map')
             if (sceneBefore !== facility.document) changes.add('scene')
             applied++
+            diagnostics.write('반영', call.function.name, {
+              map: mapBefore !== editor.document,
+              scene: sceneBefore !== facility.document,
+            })
           }
           if (call.function.name === 'generate_drawing_map' && isCurrentRequest())
             drawing.rememberTrace()
@@ -466,7 +524,10 @@ export const useAssistantTurn = (
             return { review, placementReview, ...result }
           return result
         },
-        progress,
+        // 스트리밍 본문은 채팅에서만 갱신하고 콘솔에 누적 복제 방지
+        progress: (message) => {
+          if (isCurrentRequest()) updateMessage(reply.id, message, 'loading')
+        },
 
         /**
          * 에이전트 도구의 실행 시작 및 종료 상태를 현재 응답 작업 기록에 반영
@@ -479,6 +540,11 @@ export const useAssistantTurn = (
         step: (name, state, summary) => {
           // 현재 실행이 아닌 요청에서 수신한 작업 상태 변경 무시
           if (!isCurrentRequest()) return
+          if (state !== 'running')
+            diagnostics.write(
+              state === 'error' ? '오류' : '도구',
+              name + ' · ' + state + (summary ? ' · ' + summary : ''),
+            )
           // 도구 실행 시작 시 작업 기록을 추가하고 현재 작업 참조 갱신
           if (state === 'running') {
             reply.tasks ??= []
@@ -518,6 +584,8 @@ export const useAssistantTurn = (
         reply.state === 'error' ? 'error' : undefined,
       )
     } catch (cause) {
+      if (isCurrentRequest())
+        diagnostics.write('오류', cause instanceof Error ? cause.message : String(cause))
       // 현재 요청에 해당하는 오류만 대화 내역에 표시하고 이전 요청의 오류는 무시
       if (isCurrentRequest())
         updateMessage(
@@ -531,6 +599,11 @@ export const useAssistantTurn = (
     } finally {
       // 현재 컨트롤러가 종료되는 요청과 동일할 때만 실행 상태와 응답 참조 초기화
       if (controller === request) {
+        diagnostics.finish(
+          request.signal,
+          reply.state === 'error' ? '오류' : '응답 종료',
+          '문서 반영 ' + applied + '건 · 응답 ' + reply.content.length + '자',
+        )
         controller = undefined
         activeReplyId = undefined
         phase.value = 'idle'
@@ -553,6 +626,7 @@ export const useAssistantTurn = (
     drawing.clear()
     reference = undefined
     contextStart = 0
+    diagnostics.clear()
     conversation.clear()
   }
   watch(() => [editor.document, facility.document, editor.readOnly], invalidate, { flush: 'sync' })
@@ -589,5 +663,5 @@ export const useAssistantTurn = (
     sequence++
     cancel()
   })
-  return { runConversationTurn, answerQuestion, cancel, reset }
+  return { runConversationTurn, answerQuestion, cancel, reset, diagnostics }
 }

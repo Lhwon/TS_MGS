@@ -8,6 +8,7 @@
 import { notify } from '@/shared/lib/feedback.ts'
 import { computed, ref, watch, nextTick, shallowRef, defineAsyncComponent } from 'vue'
 import {
+  mdiConsole,
   mdiCogOutline,
   mdiChatPlusOutline,
   mdiCreation,
@@ -28,6 +29,7 @@ import { useAssistantTurn } from '../model/useAssistantTurn.ts'
 import { useAssistantWindow } from '../model/useAssistantWindow.ts'
 import ChatMessageList from './ChatMessageList.vue'
 import ChatComposer from './ChatComposer.vue'
+import AssistantConsole from './AssistantConsole.vue'
 import DrawingTools from './DrawingTools.vue'
 
 // 외부 편집 작업 진행 상태를 전달받는 컴포넌트 속성 정의
@@ -56,6 +58,7 @@ const { messages, prompt, error, phase, awaiting, sending } = chat
 const assistantWindow = useAssistantWindow(open, error)
 const { available: canDetach, host: popupHost, opening: detaching, visible } = assistantWindow
 const connection = useAssistantConnection(error)
+
 const {
   checking,
   models,
@@ -71,7 +74,9 @@ const {
   connect,
   syncAssistantStatus,
 } = connection
+
 const drawing = useAssistantDrawing(chat, props)
+
 const {
   attachment,
   drawingSettings,
@@ -81,7 +86,11 @@ const {
   patchDrawingObject,
   attaching,
 } = drawing
-const { answerQuestion, cancel, runConversationTurn, reset } = useAssistantTurn(
+
+// 임시 콘솔을 닫아도 진행 중인 요청의 작업 기록 유지
+const showConsole = ref(false)
+
+const { answerQuestion, cancel, runConversationTurn, reset, diagnostics } = useAssistantTurn(
   chat,
   connection,
   drawing,
@@ -377,6 +386,21 @@ watch(
 
           <v-btn
             class="chat-icon-button flex-shrink-0"
+            :variant="showConsole ? 'tonal' : 'text'"
+            :color="showConsole ? 'primary' : undefined"
+            size="small"
+            width="32"
+            height="32"
+            rounded="circle"
+            :icon="[mdiConsole]"
+            title="실행 콘솔"
+            aria-label="에이전트 실행 콘솔"
+            :aria-expanded="showConsole"
+            data-testid="ai-console-toggle"
+            @click="showConsole = !showConsole"
+          />
+          <v-btn
+            class="chat-icon-button flex-shrink-0"
             variant="text"
             size="small"
             width="32"
@@ -433,6 +457,13 @@ watch(
             @click="assistantWindow.close"
           />
         </v-sheet>
+
+        <AssistantConsole
+          v-if="showConsole && visible"
+          :log="diagnostics"
+          :waiting="phase === 'waiting'"
+          @close="showConsole = false"
+        />
 
         <!-- 대화 목록의 스크롤과 화면 낭독용 요소의 위치 기준 관리 -->
         <div

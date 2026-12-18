@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
+import { logFor } from './diagnostics.ts'
 import { requestProposal } from '@/features/ai-assistant/model/transport.ts'
 import {
   parseAgentQuestion,
@@ -166,6 +167,8 @@ export const runAgent = async (options: {
   try {
     for (let round = 0; round < 24; round++) {
       options.signal.throwIfAborted()
+      const log = logFor(options.signal)
+      log?.('추론', round + 1 + '차 요청 · 이력 ' + messages.length + '건')
       let streamed = ''
       // 첫 도구와 후속 작업 모두 실제 모델 응답으로 결정
       const response = (await requestProposal(
@@ -176,6 +179,7 @@ export const runAgent = async (options: {
         options.model,
         (text) => {
           if (!options.signal.aborted && !failure && !questionError && !pendingInputs.size) {
+            if (!streamed) log?.('추론', '첫 답변 조각 수신')
             streamed += text
             options.progress(streamed)
           }
@@ -191,6 +195,16 @@ export const runAgent = async (options: {
           (!Array.isArray(response.tool_calls) || response.tool_calls.length > 8))
       )
         throw new Error('도우미 응답 형식을 확인할 수 없습니다.')
+      log?.(
+        '추론',
+        round +
+          1 +
+          '차 응답 · 본문 ' +
+          response.content.length +
+          '자 · 도구 ' +
+          (response.tool_calls?.length ?? 0) +
+          '건',
+      )
       if (
         response.target === 'scene' ||
         response.target === 'map' ||
@@ -265,6 +279,8 @@ export const runAgent = async (options: {
           commandLookups.clear()
         }
 
+        const started = performance.now()
+        log?.('호출', name, call.function.arguments)
         options.step(name, 'running')
         let observation: Record<string, unknown>
         try {
@@ -404,6 +420,11 @@ export const runAgent = async (options: {
           failure = ''
           failedKey = ''
         }
+        log?.(
+          observation.ok ? '결과' : '오류',
+          name + ' · ' + Math.round(performance.now() - started) + 'ms',
+          observation,
+        )
         const serialized = JSON.stringify(observation)
         messages.push({
           role: 'tool',

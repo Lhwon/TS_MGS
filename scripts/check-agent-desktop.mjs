@@ -654,6 +654,18 @@ app.whenReady().then(()=>{
   await page.getByTestId('ai-send').click()
   await page.getByTestId('ai-cancel').waitFor()
 
+  // 진행 중에 콘솔을 열어도 시작부터 확인하고 민감한 값과 다른 요청은 제외
+  await page.getByTestId('ai-console-toggle').click()
+  const log = page.getByTestId('ai-console-log')
+  await page.evaluate(() => console.warn('수신 확인', { authorization: 'sensitive-test-value' }))
+  await app.evaluate(({ BrowserWindow }) => {
+    const web = BrowserWindow.getAllWindows()[0].webContents
+    web.send('ai:diagnostic', { id: 'other', message: 'foreign-event' })
+    web.send('ai:diagnostic', { id: global.payloads.at(-1).id, message: 'active-event' })
+  })
+  await log.getByText(/active-event/).waitFor()
+  assert.match(await log.innerText(), /수신 확인/)
+  assert.doesNotMatch(await log.innerText(), /sensitive-test-value|foreign-event/)
   const opening = app.waitForEvent('window')
   await detach.click()
   const popup = await opening
@@ -661,6 +673,7 @@ app.whenReady().then(()=>{
   await popup.getByTestId('ai-prompt').waitFor()
   await page.getByTestId('ai-assistant').waitFor({ state: 'hidden' })
   await popup.getByTestId('ai-cancel').waitFor()
+  assert.match(await popup.getByTestId('ai-console-log').innerText(), /active-event/)
   const layout = await popup.getByTestId('ai-assistant').evaluate((panel) => {
     const style = getComputedStyle(panel)
     return {
@@ -686,6 +699,16 @@ app.whenReady().then(()=>{
   await popup.getByTestId('ai-prompt').fill('분리 창에서 노드를 하나 추가해줘.')
   await popup.getByTestId('ai-send').click()
   await popup.getByText('메인 지도에 노드 추가 완료', { exact: true }).waitFor()
+  const detachedLog = popup.getByTestId('ai-console-log')
+  const captured = await detachedLog.innerText()
+  assert.match(captured, /\[호출\]\s+edit_map/)
+  assert.match(captured, /\[반영\]\s+edit_map/)
+  assert.match(captured, /\[응답 종료\]/)
+  await page.evaluate(() => console.warn('after-stop'))
+  assert.doesNotMatch(await detachedLog.innerText(), /after-stop/)
+  await popup.getByTestId('ai-console-clear').click()
+  assert.doesNotMatch(await detachedLog.innerText(), /edit_map/)
+  await popup.getByTestId('ai-console-toggle').click()
   assert.equal(
     await page.evaluate(async () => {
       const { useEditor } = await import('/src/features/map-editor/model/editor.ts')

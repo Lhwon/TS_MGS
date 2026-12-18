@@ -193,6 +193,8 @@ export const createFloorSurfaces = (
             light.position.z,
             light.rotation.z,
             light.userData.temperature,
+            light.userData.strength,
+            light.userData.directional,
             JSON.stringify(light.userData.fixtureAngles),
             JSON.stringify(light.userData.fixtureDirection),
             light instanceof THREE.RectAreaLight ? light.width / fixtures.scale.x : 0,

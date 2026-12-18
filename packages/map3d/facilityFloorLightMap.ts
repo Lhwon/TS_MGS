@@ -52,6 +52,7 @@ const bakeDirectionalLighting = (
         position,
         direction,
         color: light.color,
+        strength: light.userData.strength ?? 1,
         cosOuter: Math.cos(half),
         sinOuter: Math.sin(half),
         narrow: beamAngle < 10,
@@ -75,6 +76,7 @@ const bakeDirectionalLighting = (
   const colors = new Float32Array(count * 3)
   const directions = new Float32Array(count * 3)
   for (const light of lights) {
+    if (!light.strength) continue
     for (let layer = 0; layer < slices; layer++) {
       const z = (layer * height) / (slices - 1)
       const dz = z - light.position.z
@@ -113,7 +115,9 @@ const bakeDirectionalLighting = (
               ? 1
               : THREE.MathUtils.smoothstep(facing, light.cosOuter, light.cosInner)
           const strength =
-            Math.min(0.42, (light.line ? 2700000 : 3300000) / Math.max(250000, distanceSq)) * edge
+            Math.min(0.42, (light.line ? 2700000 : 3300000) / Math.max(250000, distanceSq)) *
+            edge *
+            light.strength
           const at = ((layer * rows + row) * width + column) * 3
           colors[at] += light.color.r * strength
           colors[at + 1] += light.color.g * strength
@@ -189,7 +193,11 @@ export const bakeFacilityFloorLightMap = (
     const reachY = Math.hypot(length * sin, spread * cos)
     bounds.expandByPoint(position.set(x - reachX, y - reachY))
     bounds.expandByPoint(position.set(x + reachX, y + reachY))
-    const strength = Math.min(0.42, (line ? 2700000 : 3300000) / (height * height))
+    const strength = Math.min(
+      1,
+      (light.userData.strength ?? 1) *
+        Math.min(0.42, (line ? 2700000 : 3300000) / (height * height)),
+    )
     return [{ x, y, angle, length, spread, strength, color: light.color }]
   })
   if (!emitters.length) return

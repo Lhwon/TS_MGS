@@ -88,6 +88,7 @@ export const createFacilityLighting = (scene: THREE.Scene, renderer: THREE.WebGL
     renderer.shadowMap.needsUpdate = true
   }
 
+  let shadows = true
   /** 배치 조명의 확산광을 유지하면서 바닥 광택에 필요한 환경 반사 적용 */
   const updateLightingMode = (visible: boolean) => {
     const fixtureLighting = visible && fixtures.group.children.length > 0
@@ -101,8 +102,9 @@ export const createFacilityLighting = (scene: THREE.Scene, renderer: THREE.WebGL
     renderer.toneMapping = THREE.NeutralToneMapping
     renderer.toneMappingExposure = 1.08
     renderer.outputColorSpace = THREE.SRGBColorSpace
-    renderer.shadowMap.enabled = true
-    light.castShadow = !fixtureLighting
+    renderer.shadowMap.enabled = shadows
+    light.castShadow = shadows && !fixtureLighting
+    fixtureShadow.castShadow = shadows
   }
 
   /** 장면 소유의 광원과 반사 버퍼 해제 */
@@ -120,7 +122,14 @@ export const createFacilityLighting = (scene: THREE.Scene, renderer: THREE.WebGL
     siteFloor,
     fixtures,
     fitSiteLighting,
+    // 첫 반사 패스에서 깊이 텍스처가 없는 그림자 광원의 참조 방지
+    shadowReady: () => !shadows || !!(fixtureShadow.visible ? fixtureShadow : light).shadow.map,
     updateLightingMode,
+    setShadows: (value: boolean, visible: boolean) => {
+      shadows = value
+      updateLightingMode(visible)
+      renderer.shadowMap.needsUpdate = true
+    },
     dispose,
   }
 }

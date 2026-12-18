@@ -194,6 +194,30 @@ const checkLighting = (root, utilities, unit) => {
 const mgs = process.cwd()
 const ui = path.resolve(mgs, '../../total_solution/TS_UI')
 const mgsDocument = checkContract(load('packages/map3d/index.ts'))
+// 편집기 확장 필드의 직렬화와 개별 배치 범위 검증
+const extended = structuredClone(mgsDocument)
+const contract = load('packages/map3d/index.ts')
+Object.assign(extended.instances[0].light, { enabled: false, brightness: 65, temperature: 3500 })
+assert.deepEqual(contract.parseFacilityDocument(JSON.stringify(extended)), extended)
+for (const patch of [{ enabled: 0 }, { brightness: 301 }, { brightness: -1 }, { temperature: 0 }]) {
+  const invalid = structuredClone(extended)
+  Object.assign(invalid.instances[0].light, patch)
+  assert.throws(() => contract.parseFacilityDocument(JSON.stringify(invalid)))
+}
+
+// 방향 전환 이후 잔여 거리와 영역 중심 및 과다 배치 차단 검증
+const { pathPoints, gridPoints } = load('src/entities/facility/model/lightLayout.ts')
+const start = { x: 0, y: 0 }
+const corner = { x: 4000, y: 0 }
+const end = { x: 4000, y: 4000 }
+assert.deepEqual(pathPoints([start, corner, end], 3000), [
+  start,
+  { x: 3000, y: 0 },
+  { x: 4000, y: 2000 },
+])
+assert.deepEqual(gridPoints(end, start, { rows: 1, columns: 1, inset: 0 }), [{ x: 2000, y: 2000 }])
+assert.throws(() => gridPoints(start, end, { rows: 200, columns: 200, inset: 0 }))
+assert.throws(() => pathPoints([start, corner], 0))
 global.document = {}
 const mgsLighting = checkLighting(mgs, false, 0.001)
 if (fs.existsSync(path.join(ui, 'package.json'))) {

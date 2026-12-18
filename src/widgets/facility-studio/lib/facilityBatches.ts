@@ -32,6 +32,25 @@ import {
 } from '@/entities/facility/facilityDimensions.ts'
 import type { MapDocument } from '@/entities/map/model/map.ts'
 export { placementTransform }
+
+/**
+ * 불투명 객체의 공용 그림자 재질에서 이전 모델의 색상 텍스처 참조 해제
+ * 알파 테스트로 개구부를 표현하는 전용 깊이 재질은 원본 마스크 유지
+ */
+const prepareShadow: THREE.Object3D['onBeforeShadow'] = (
+  _renderer,
+  _scene,
+  _camera,
+  _shadowCamera,
+  _geometry,
+  depth,
+) => {
+  if (depth instanceof THREE.MeshDepthMaterial && !depth.alphaTest) {
+    depth.map = null
+    depth.alphaMap = null
+  }
+}
+
 /** 형상 재구성이 필요한지 확인하고 벽의 개구부는 실제 치수가 달라질 때만 다시 생성 */
 const sameGeometry = (a: FacilityInstance, b: FacilityInstance) =>
   a.id === b.id &&
@@ -126,6 +145,7 @@ export const createFacilityBatches = ({
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.receiveShadow = true
       mesh.castShadow = !Array.isArray(mesh.material) && !mesh.material.transparent
+      if (mesh.castShadow) mesh.onBeforeShadow = prepareShadow
       mesh.userData.ids = bindings.map(({ instance }) => instance.id)
       bindings.forEach((binding, index) => {
         const { instance } = binding
@@ -166,6 +186,26 @@ export const createFacilityBatches = ({
               : original.clone()
         const mesh = new THREE.InstancedMesh(part.geometry, material, capacity)
         mesh.count = instances.length
+        // 확산판의 발광색만 인스턴스별로 조절하고 본체 재질과 드로우 콜 유지
+        if (part === emitter?.lens && material instanceof THREE.MeshStandardMaterial) {
+          mesh.userData.lens = true
+          material.emissive.set(0xffffff)
+          const compile = material.onBeforeCompile
+          material.customProgramCacheKey = () => 'facility-lens'
+          material.onBeforeCompile = (shader, renderer) => {
+            compile.call(material, shader, renderer)
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <color_fragment>',
+              `
+              #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+                totalEmissiveRadiance *= vColor.rgb;
+              #else
+                #include <color_fragment>
+              #endif
+            `,
+            )
+          }
+        }
 
         register(
           mesh,
@@ -338,6 +378,9 @@ export const createFacilityBatches = ({
           previewed.has(instance.id) ||
           (portsChanged && instance.portOffset) ||
           before.rotation !== instance.rotation ||
+          before.light?.brightness !== instance.light?.brightness ||
+          before.light?.temperature !== instance.light?.temperature ||
+          before.light?.enabled !== instance.light?.enabled ||
           before.light?.direction !== instance.light?.direction ||
           before.light?.tilt !== instance.light?.tilt ||
           before.light?.beamAngle !== instance.light?.beamAngle ||

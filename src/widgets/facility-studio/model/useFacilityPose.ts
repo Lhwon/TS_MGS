@@ -218,7 +218,7 @@ export const useFacilityPose = ({
       ([key, value]) => angles[key as keyof typeof angles] === value,
     )
       ? studio.selected?.light
-      : angles
+      : { ...studio.selected?.light, ...angles }
   }
 
   /** 선택 객체의 편집 초안과 변경된 조명 각도를 기존 배치 저장 경로에 적용 */

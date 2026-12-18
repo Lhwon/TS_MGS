@@ -86,8 +86,60 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   )
   const asset = computed(() => document.value.assets.find((a) => a.id === selectedAssetId.value))
 
+  // 편집 세션 안에서만 관리하고 저장 데이터와 구분하는 층별 표시 및 보호 상태
+  const hiddenLevels = ref<string[]>([])
+  const lockedLevels = ref<string[]>([])
+  /** 직선 벽으로 전환한 배치도 동일한 층 표시 및 보호 규칙 적용 */
+  const levelOf = (item: FacilityInstance) => item.solid?.level ?? item.wallSource?.level
+  const levels = computed(() =>
+    Array.from(new Set(document.value.instances.flatMap((item) => levelOf(item) ?? []))),
+  )
+  const isFrozen = (item: FacilityInstance) => {
+    const level = levelOf(item)
+    return !!level && (lockedLevels.value.includes(level) || hiddenLevels.value.includes(level))
+  }
+  const frozenSelection = computed(
+    () =>
+      selectedIds.value.length > 0 &&
+      document.value.instances.some(
+        (item) => isFrozen(item) && selectedIds.value.includes(item.id),
+      ),
+  )
+
+  /**
+   * 숨김 및 편집 잠금을 문서에 기록하지 않고 대상 선택만 정리
+   * @param level 건물 입체의 층 이름
+   * @param kind 편집기 표시 또는 보호 상태
+   */
+  const toggleLevel = (level: string, kind: 'hidden' | 'locked') => {
+    const list = kind === 'locked' ? lockedLevels : hiddenLevels
+    const removing = list.value.includes(level)
+    list.value = removing ? list.value.filter((value) => value !== level) : [...list.value, level]
+    if (!removing) {
+      const affected = new Set(
+        document.value.instances.filter((item) => levelOf(item) === level).map((item) => item.id),
+      )
+      selectedIds.value = selectedIds.value.filter((id) => !affected.has(id))
+    }
+  }
+
+  /** 잠금 이후의 직접 편집과 일괄 편집을 문서 반영 전에 함께 검사 */
+  const assertLevels = (next: FacilityDocument) => {
+    if (!hiddenLevels.value.length && !lockedLevels.value.length) return
+    const old = new Map(document.value.instances.filter(isFrozen).map((item) => [item.id, item]))
+    for (const item of next.instances) {
+      if (!isFrozen(item)) continue
+      const previous = old.get(item.id)
+      if (previous !== item && JSON.stringify(previous) !== JSON.stringify(item))
+        throw new Error('해당 층을 표시하고 잠금을 해제하세요.')
+      old.delete(item.id)
+    }
+    if (old.size) throw new Error('해당 층을 표시하고 잠금을 해제하세요.')
+  }
+
   /** 검증한 편집 결과와 이전 문서를 같은 실행 취소 이력에 기록 */
   const publish = (checked: FacilityDocument) => {
+    assertLevels(checked)
     past.value = [...past.value.slice(-29), document.value]
     future.value = []
     document.value = checked
@@ -118,6 +170,28 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   /** 라이브러리와 도면 자료를 복사하지 않고 개별 배치 갱신 */
   const commitPlacements = (instances: FacilityInstance[]) =>
     publish(validateFacilityPlacements(document.value, instances))
+
+  /**
+   * 대상 조명의 변경 사항을 모두 검증한 뒤 한 번의 실행 이력에 반영
+   * @param changes 배치 식별자별 광원 설정
+   */
+  const updateLights = (changes: Map<string, NonNullable<FacilityInstance['light']>>) => {
+    if (busy.value || !changes.size) throw Error('편집할 조명을 선택하세요.')
+    let count = 0
+    let changed = false
+    const next = document.value.instances.map((item) => {
+      const patch = changes.get(item.id)
+      if (!patch) return item
+      count++
+      const light = { ...item.light, ...patch }
+      if (JSON.stringify(light) === JSON.stringify(item.light)) return item
+      changed = true
+      return { ...item, light }
+    })
+    if (count !== changes.size) throw Error('선택한 조명을 다시 확인하세요.')
+    if (changed) commitPlacements(next)
+    return changed
+  }
 
   /**
    * 같은 식별자의 설비 모델을 추가하거나 교체하고 기준 맵을 연결하는 라이브러리 편집
@@ -479,6 +553,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     const target = selected.value
     const source = document.value
     if (
+      frozenSelection.value ||
       !target ||
       busy.value ||
       !(await confirmDelete('선택한 설비')) ||
@@ -729,6 +804,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
   const loadDocument = (doc: FacilityDocument, name: string) => {
     doc.assets = doc.assets.map(fillLegacyStainlessPipe)
     copied = undefined
+    hiddenLevels.value = []
+    lockedLevels.value = []
     selectedFloorId.value = ''
     document.value = doc
     saved.value = doc
@@ -826,6 +903,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
 
   /** 현재 설비 문서와 저장 기준 및 편집 이력의 스냅샷 생성 */
   const captureSession = () => ({
+    lockedLevels: [...lockedLevels.value],
+    hiddenLevels: [...hiddenLevels.value],
     copied,
     document: document.value,
     saved: saved.value,
@@ -843,6 +922,8 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
    */
   const restoreSession = (snapshot: ReturnType<typeof captureSession>) => {
     copied = snapshot.copied
+    lockedLevels.value = snapshot.lockedLevels
+    hiddenLevels.value = snapshot.hiddenLevels
     document.value = snapshot.document
     saved.value = snapshot.saved
     selectedIds.value = snapshot.selectedIds
@@ -863,6 +944,13 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     { flush: 'sync' },
   )
   return {
+    lockedLevels,
+    hiddenLevels,
+    levels,
+    levelOf,
+    toggleLevel,
+    frozenSelection,
+    isFrozen,
     commit,
     setFloorMarkings,
     document,
@@ -885,6 +973,7 @@ export const useFacilityEditor = defineStore('facility-editor', () => {
     place,
     placeInstances,
     updateInstance,
+    updateLights,
     attachInstances,
     placeWallOpening,
     createMountedWallOpening,

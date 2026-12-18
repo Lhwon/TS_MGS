@@ -68,14 +68,46 @@ export interface FacilityAsset {
   }
 }
 export type FacilityCutawayRole = 'wall' | 'ceiling' | 'independent'
+// 배치 원점 기준으로 보존하는 건물 단면 및 가공 이력
+export interface BuildingFeature {
+  origin: Point3
+  normal: Point3
+  horizontal: Point3
+  points: { x: number; y: number }[]
+  depth: number
+  inset: number
+  cut: boolean
+  through?: boolean
+  opening?: {
+    center: { x: number; y: number }
+    outward: { x: number; y: number }
+    width: number
+    height: number
+    sill: number
+  }
+  holes?: { x: number; y: number }[][]
+}
+
+export interface BuildingSolid {
+  features: BuildingFeature[]
+  color: string
+  finish: 'matte' | 'metal' | 'glass'
+  level: string
+  role: 'structure' | 'slab' | 'partition' | 'roof'
+}
+
 export interface FacilityInstance {
+  solid?: BuildingSolid
+  // 직선 벽체 편집 이전의 단면과 배치 축 차이 보관
+  wallSource?: BuildingSolid & { turn: number }
   id: string
   assetId: string
   name: string
   position: Point3
   rotation: number
   /** 모델 기본값을 유지하면서 적용하는 배치별 조명 각도 정의 */
-  light?: FacilityLightAngles
+  // 개별 배치의 상대 광량과 색온도 재정의
+  light?: FacilityLightAngles & { brightness?: number; enabled?: boolean; temperature?: number }
   scale?: Point3
   cutawayRole?: FacilityCutawayRole
   attachedTo?: string

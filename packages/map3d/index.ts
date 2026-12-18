@@ -27,6 +27,7 @@ export * from './surfaceMaterials'
 
 import { surfaceMaterials } from './surfaceMaterials'
 import type {
+  BuildingSolid,
   FacilityDocument,
   FacilityInstance,
   FacilityAsset,
@@ -421,9 +422,102 @@ const validateFacilityDocument = (
     }
     const asset = assets.get(instance.assetId)
     if (!asset) throw new Error('배치된 시설의 모델이 없습니다.')
+    if (i.solid !== undefined || i.wallSource !== undefined) {
+      const archived = i.wallSource !== undefined
+      const solid = record(archived ? i.wallSource : i.solid)
+      if (
+        (archived ? i.solid !== undefined || !asset.parts.some((p) => p.wall) : !asset.glb) ||
+        (solid.finish !== 'matte' && solid.finish !== 'metal' && solid.finish !== 'glass') ||
+        (solid.role !== 'structure' &&
+          solid.role !== 'slab' &&
+          solid.role !== 'partition' &&
+          solid.role !== 'roof')
+      )
+        throw new Error('건물 모델의 재질과 분류를 확인하세요.')
+      const features = list(solid.features, 32).map((item, index) => {
+        const feature = record(item)
+        /** 재편집용 외곽과 내곽에 동일한 수치 범위 적용 */
+        const contour = (values: unknown) =>
+          list(values, 256).map((value) => {
+            const p = record(value)
+            return { x: num(p.x, -1e6, 1e6), y: num(p.y, -1e6, 1e6) }
+          })
+        const points = contour(feature.points)
+        const spec = feature.opening === undefined ? undefined : record(feature.opening)
+        const opening = spec && {
+          center: contour([spec.center])[0],
+          outward: contour([spec.outward])[0],
+          width: num(spec.width, 1, 200000),
+          height: num(spec.height, 1, 200000),
+          sill: num(spec.sill, 0, 200000),
+        }
+        if (
+          opening &&
+          (!feature.cut || Math.abs(Math.hypot(opening.outward.x, opening.outward.y) - 1) > 1e-5)
+        )
+          throw new Error('개구부의 방향을 확인하세요.')
+        const holes = feature.holes === undefined ? [] : list(feature.holes, 32).map(contour)
+        if (
+          holes.some((loop) => loop.length < 3) ||
+          (holes.length &&
+            (feature.inset !== 0 || holes.reduce((n, loop) => n + loop.length, 0) > 1024))
+        )
+          throw new Error('단면 내부 경계를 확인하세요.')
+        const normal = point(feature.normal)
+        const horizontal = point(feature.horizontal)
+        const unit = ({ x, y, z }: Point3) => Math.abs(Math.hypot(x, y, z) - 1) < 1e-5
+        if (
+          points.length < 3 ||
+          typeof feature.cut !== 'boolean' ||
+          (feature.through !== undefined &&
+            (!feature.cut || typeof feature.through !== 'boolean')) ||
+          (index === 0 && feature.cut) ||
+          !unit(normal) ||
+          !unit(horizontal) ||
+          Math.abs(normal.x * horizontal.x + normal.y * horizontal.y + normal.z * horizontal.z) >
+            1e-5
+        )
+          throw new Error('건물 작업면 방향과 윤곽을 확인하세요.')
+        return {
+          origin: point(feature.origin),
+          normal,
+          horizontal,
+          points,
+          cut: feature.cut,
+          ...(opening ? { opening } : {}),
+          ...(holes.length ? { holes } : {}),
+          ...(feature.through ? { through: true } : {}),
+          depth: num(feature.depth, 1, 200000),
+          inset: num(feature.inset, 0, 100000),
+        }
+      })
+      if (!features.length) throw new Error('건물의 첫 단면이 필요합니다.')
+      const definition = {
+        features,
+        color: color(solid.color),
+        level: identifier(solid.level),
+        finish: solid.finish,
+        role: solid.role,
+      } satisfies BuildingSolid
+      if (archived) instance.wallSource = { ...definition, turn: num(solid.turn, -360, 360) }
+      else instance.solid = definition
+    }
     if (i.light !== undefined) {
       if (!facilityLight(asset)) throw new Error('조명 모델에만 개별 각도를 설정할 수 있습니다.')
       instance.light = parseFacilityLightAngles(i.light)
+      const settings = record(i.light)
+      if (settings.brightness !== undefined)
+        instance.light.brightness = num(settings.brightness, 0, 300)
+      if (settings.temperature !== undefined)
+        instance.light.temperature = integer(
+          settings.temperature,
+          minLightTemperature,
+          maxLightTemperature,
+        )
+      if (settings.enabled !== undefined) {
+        if (typeof settings.enabled !== 'boolean') throw Error('조명 점등 상태를 확인하세요.')
+        instance.light.enabled = settings.enabled
+      }
     }
     if (i.scale !== undefined) {
       const scale = record(i.scale)

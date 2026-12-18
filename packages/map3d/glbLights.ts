@@ -5,12 +5,13 @@
  * 작성일자: 2026-11-25
  */
 import * as THREE from 'three'
-import { facilityLight, type FacilityAsset, type FacilityLight } from './index'
 import {
-  facilityLightColor,
-  resolveFacilityLightAngles,
-  type FacilityLightAngles,
-} from './facilityLights'
+  facilityLight,
+  type FacilityAsset,
+  type FacilityInstance,
+  type FacilityLight,
+} from './index'
+import { facilityLightColor, resolveFacilityLightAngles } from './facilityLights'
 
 export interface FacilityEmitter {
   fixture: FacilityLight
@@ -78,7 +79,7 @@ export const createFacilityLights = (localUnitsPerMeter = 1) => {
     { fixture, color, bounds }: FacilityEmitter,
     placement: Pick<THREE.Matrix4, 'elements'>,
     parentScale = 1,
-    override?: FacilityLightAngles,
+    override?: FacilityInstance['light'],
   ) => {
     let light = lights.get(id)
     if (light && light instanceof THREE.SpotLight !== (fixture.kind === 'spot')) {
@@ -118,13 +119,22 @@ export const createFacilityLights = (localUnitsPerMeter = 1) => {
     light.userData.fixtureDirection = direction.toArray()
     light.userData.fixtureAngles = angles
     light.userData.directional =
-      !!override ||
+      override?.direction !== undefined ||
+      override?.tilt !== undefined ||
+      override?.beamAngle !== undefined ||
+      override?.penumbra !== undefined ||
       fixture.direction !== undefined ||
       fixture.tilt !== undefined ||
       fixture.beamAngle !== undefined ||
       fixture.penumbra !== undefined
-    light.userData.temperature = fixture.temperature
-    light.color.setHex(color)
+    light.userData.temperature = override?.temperature ?? fixture.temperature
+    const strength = override?.enabled === false ? 0 : (override?.brightness ?? 100) / 100
+    light.userData.strength = strength
+    light.visible = strength > 0
+    light.color.setHex(override?.temperature ? facilityLightColor(override.temperature) : color)
+    light.intensity =
+      strength *
+      (light instanceof THREE.SpotLight ? 48 * (localUnitsPerMeter * parentScale) ** 2 : 145)
     bounds.getCenter(point)
     point.z = bounds.min.z
     light.position.copy(point.applyMatrix4(transform))

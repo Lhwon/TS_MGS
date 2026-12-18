@@ -144,10 +144,15 @@ export const useFacilityCatalog = ({
   /**
    * 자유 편집한 부품 모델을 라이브러리와 기존 배치에 함께 적용하는 모델 저장
    * @param asset 공유 계약 검증을 통과한 사용자 모델
+   * @param place 등록 직후 지도 위 배치 시작 여부
    */
-  const applyModel = (asset: FacilityAsset) => {
+  const applyModel = (asset: FacilityAsset, place = false) => {
     studio.setAsset(asset, reference.value)
     error.value = ''
+    if (place) {
+      chooseCatalogModel(asset)
+      return
+    }
     studio.message = '사용자 모델을 적용했습니다. 같은 모델을 사용한 기존 배치에도 반영됩니다.'
     notify(studio.message)
   }
@@ -226,7 +231,10 @@ export const useFacilityCatalog = ({
       wallStart.value = undefined
       floorId.value = ''
       tool.value = 'place'
-      studio.message = `${asset.name} · 벽이나 바닥을 클릭하세요. Alt를 누르면 바닥에 자유 배치합니다.`
+      studio.message =
+        workspace.value === 'equipment'
+          ? `${asset.name} · 배치할 위치를 클릭하세요. 포트 자동 연결 · Alt 자유 배치 · 우클릭 중앙 배치`
+          : `${asset.name} · 벽이나 바닥을 클릭하세요. Alt를 누르면 바닥에 자유 배치합니다.`
     })
   }
 

@@ -7,6 +7,17 @@
  */
 -->
 <script setup lang="ts">
+import {
+  mdiVectorRectangle,
+  mdiCircleOutline,
+  mdiArrowExpandVertical,
+  mdiMapMarkerPlusOutline,
+  mdiUndo,
+  mdiRedo,
+  mdiCubeOutline,
+  mdiCylinder,
+} from '@mdi/js'
+import type { SketchTool, SketchResult } from '../lib/modelSketch.ts'
 import { confirmAction, userMessage } from '@/shared/lib/feedback.ts'
 import FormField from '@/shared/ui/FormField.vue'
 import AppDialog from '@/shared/ui/AppDialog.vue'
@@ -17,7 +28,10 @@ import { surfaceForPart, surfaceMaterials, type FacilityAsset } from '@bem/map3d
 import { interiorModels } from '@/entities/facility/interiorModels.ts'
 import { createModelPreview } from '@/widgets/facility-studio/lib/ModelPreview.ts'
 
-const props = defineProps<{ asset: FacilityAsset | null; apply: (asset: FacilityAsset) => void }>()
+const props = defineProps<{
+  asset: FacilityAsset | null
+  apply: (asset: FacilityAsset, place: boolean) => void
+}>()
 const emit = defineEmits<{ close: []; dirty: [value: boolean] }>()
 const map = useEditor()
 const host = ref<HTMLElement>()
@@ -63,9 +77,73 @@ const surfaceOptions = [
   ...Object.entries(surfaceMaterials).map(([value, { label }]) => ({ title: label, value })),
 ]
 
+// 편집기에서 직접 그리는 단면과 면 가공 도구
+const sketchTools = [
+  {
+    id: 'rectangle',
+    label: '사각형',
+    icon: mdiVectorRectangle,
+    hint: '바닥이나 평평한 면에서 모서리부터 반대편까지 드래그하세요.',
+  },
+  {
+    id: 'circle',
+    label: '원',
+    icon: mdiCircleOutline,
+    hint: '바닥이나 평평한 면에서 중심부터 바깥으로 드래그하세요.',
+  },
+  {
+    id: 'pull',
+    label: '밀기/당기기',
+    icon: mdiArrowExpandVertical,
+    hint: '움직일 면을 드래그하세요. 반대쪽 면은 고정됩니다.',
+  },
+] as const
+const sketch = ref<SketchTool>()
+const depth = ref(100)
+const guide = ref('')
 const mode = ref<'translate' | 'rotate' | 'scale'>('translate')
 
 let preview: ReturnType<typeof createModelPreview> | undefined
+/**
+ * 기본 부품 추가 시 진행 중인 작도 해제
+ * @param shape 기본 부품 종류
+ */
+const addDefaultPart = (shape: Parameters<typeof addPart>[0]) => {
+  sketch.value = undefined
+  addPart(shape)
+}
+
+/**
+ * 스케치 종료 후 부품 핸들 활성화
+ * @param tool 핸들 조작 방식
+ */
+const selectTransform = (tool: typeof mode.value) => {
+  sketch.value = undefined
+  mode.value = tool
+}
+
+/**
+ * 스케치 완료 시 기존 편집 이력에 부품 추가 또는 선택한 면의 이동만 기록
+ * @param result 평면에 투영한 부품 치수와 중심
+ */
+const commitSketch = ({ target, solid }: SketchResult) => {
+  if (target) {
+    select(target)
+    beginGesture()
+    patchPart(target, { position: solid.position, size: solid.size })
+    endEdit()
+  } else if (!addPart(solid.shape, solid)) return
+  selectTransform('translate')
+}
+
+/** 진행 중인 스케치 도구만 해제하고 모델 편집 창 유지 */
+const cancelSketch = (event: KeyboardEvent) => {
+  if (!sketch.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  sketch.value = undefined
+}
+
 /**  입력 컨트롤의 백분율을 초안 명령으로 전달 */
 const updateTransparency = (event: Event) => {
   if (event.target instanceof HTMLInputElement) setPartTransparency(event.target.valueAsNumber)
@@ -80,10 +158,11 @@ const groundPart = () => {
 /**
  * 공유 파일 계약 검증 후 기존 모델 또는 새 모델로 적용하는 제작 완료
  * @param copy 기존 모델을 교체하지 않고 새 식별자로 저장할지 여부
+ * @param place 저장 후 지도에서 배치를 시작할지 여부
  */
-const apply = (copy = false) => {
+const apply = (copy = false, place = false) => {
   try {
-    props.apply(readAsset(copy))
+    props.apply(readAsset(copy), place)
     emit('dirty', false)
     emit('close')
   } catch (cause) {
@@ -113,6 +192,11 @@ const close = async () => {
  */
 const keyboard = (event: KeyboardEvent) => {
   const mod = event.ctrlKey || event.metaKey
+  // 포인터를 놓기 전에 단축키로 문서나 실행 이력을 변경하는 동작 차단
+  if (preview?.drawing() && (mod || event.key === 'Delete')) {
+    event.preventDefault()
+    return
+  }
   if (mod && event.key.toLowerCase() === 's') {
     event.preventDefault()
     apply()
@@ -137,6 +221,7 @@ const keyboard = (event: KeyboardEvent) => {
     removePart()
   }
 }
+watch(sketch, (tool) => preview?.setSketch(tool))
 watch(dirty, (value) => emit('dirty', value), { immediate: true })
 watch(
   () => draft.parts,
@@ -158,6 +243,11 @@ watch(
       preview = createModelPreview(element, {
         select,
         change: patchPart,
+        height: () => depth.value,
+        commitSketch,
+        guide: (value) => {
+          guide.value = value
+        },
         gesture: (active) => (active ? beginGesture() : endEdit()),
       })
       cleanup(() => {
@@ -183,24 +273,60 @@ onBeforeUnmount(() => {
 <template>
   <AppDialog
     :model-value="true"
-    title="사용자 모델 디자인"
+    :title="asset ? '모델 디자인 편집' : '새 모델 디자인'"
     width="1480"
     height="min(920px, calc(100dvh - 48px))"
     card-test-id="model-designer"
     cancel-test-id="designer-close"
     apply-test-id="model-apply"
+    :apply-disabled="!draft.parts.length"
     :apply-label="asset ? '모델 수정 적용' : '모델 만들기'"
     @update:model-value="close"
     @apply="apply()"
     @keydown.stop="keyboard"
     @focusout="endEdit()"
   >
-    <div class="d-flex flex-column h-100">
+    <div
+      class="d-flex flex-column h-100"
+      @keydown.esc.capture="cancelSketch"
+    >
       <div class="designer-tools d-flex flex-wrap align-center ga-2 pb-3 border-b">
-        <p class="ma-0 mr-auto text-caption text-medium-emphasis">
-          부품을 조합해 원하는 시설과 설비 제작 · 원점은 포트 배치 기준
-        </p>
         <v-btn
+          v-for="item in sketchTools"
+          :key="item.id"
+          :data-testid="`sketch-${item.id}`"
+          :prepend-icon="item.icon"
+          :aria-pressed="sketch === item.id"
+          :variant="sketch === item.id ? 'tonal' : 'text'"
+          :color="sketch === item.id ? 'primary' : undefined"
+          :disabled="item.id === 'pull' && !draft.parts.length"
+          @click="sketch = sketch === item.id ? undefined : item.id"
+        >
+          {{ item.label }}
+        </v-btn>
+        <v-divider
+          vertical
+          inset
+        />
+        <label class="d-flex align-center ga-2 text-caption">
+          돌출 길이
+          <v-text-field
+            v-model.number="depth"
+            type="number"
+            suffix="mm"
+            aria-label="돌출 길이 (mm)"
+            data-testid="sketch-depth"
+            density="compact"
+            hide-details
+            width="126"
+            min="1"
+            max="100000"
+            :disabled="sketch === 'pull'"
+          />
+        </label>
+        <v-spacer />
+        <v-btn
+          :prepend-icon="mdiUndo"
           data-testid="designer-undo"
           :disabled="!past.length"
           @click="undo"
@@ -208,6 +334,7 @@ onBeforeUnmount(() => {
           실행 취소
         </v-btn>
         <v-btn
+          :prepend-icon="mdiRedo"
           data-testid="designer-redo"
           :disabled="!future.length"
           @click="redo"
@@ -226,18 +353,18 @@ onBeforeUnmount(() => {
               @update:model-value="textValue('model', $event)"
             />
           </label>
-          <div class="d-flex ga-2 my-3">
+          <div class="d-flex flex-wrap ga-2 my-3">
             <v-btn
-              variant="outlined"
+              :prepend-icon="mdiCubeOutline"
               data-testid="part-box"
-              @click="addPart('box')"
+              @click="addDefaultPart('box')"
             >
               박스 추가
             </v-btn>
             <v-btn
-              variant="outlined"
+              :prepend-icon="mdiCylinder"
               data-testid="part-cylinder"
-              @click="addPart('cylinder')"
+              @click="addDefaultPart('cylinder')"
             >
               원통 추가
             </v-btn>
@@ -246,7 +373,7 @@ onBeforeUnmount(() => {
             v-if="!draft.parts.length"
             class="designer-starters pa-3 mb-3"
           >
-            <strong class="text-caption">빈 모델에서 시작하거나 시작 도면 사용</strong>
+            <strong class="text-caption">시작 도면</strong>
             <p class="text-caption my-2">시작 도면의 모든 부품도 자유롭게 수정 가능</p>
             <div class="d-flex flex-wrap ga-1">
               <v-btn
@@ -349,9 +476,9 @@ onBeforeUnmount(() => {
               ] as const"
               :key="value"
               :data-testid="`part-tool-${value}`"
-              :color="mode === value ? 'primary' : undefined"
-              :aria-pressed="mode === value"
-              @click="mode = value"
+              :color="!sketch && mode === value ? 'primary' : undefined"
+              :aria-pressed="!sketch && mode === value"
+              @click="selectTransform(value)"
             >
               {{ label }}
             </v-btn>
@@ -368,28 +495,47 @@ onBeforeUnmount(() => {
             class="designer-preview position-relative"
             data-testid="designer-preview"
           >
+            <v-sheet
+              v-if="sketch"
+              rounded="lg"
+              class="sketch-guide pa-2 text-center text-caption"
+              elevation="2"
+              role="status"
+              data-testid="sketch-guide"
+            >
+              {{ guide || sketchTools.find((item) => item.id === sketch)?.hint }}
+            </v-sheet>
             <p
-              v-if="!draft.parts.length"
+              v-if="!draft.parts.length && !sketch"
               class="designer-empty ma-0"
             >
-              박스·원통을 추가하거나 시작 도면을 선택하세요.
+              사각형이나 원을 선택하고 이곳에 드래그하세요.
             </p>
           </div>
-          <p class="text-caption ma-0 px-3 py-2 border-t">
+          <p
+            v-if="sketch"
+            class="text-caption ma-0 px-3 py-2 border-t"
+          >
+            10 mm 간격 · Alt 1 mm 간격 · Esc 취소
+          </p>
+          <p
+            v-else
+            class="text-caption ma-0 px-3 py-2 border-t"
+          >
             클릭: 부품 선택 · 핸들: 이동/회전/크기 · 오른쪽 드래그: 시점 회전 · Space + 왼쪽 드래그:
             이동
           </p>
         </section>
         <aside class="designer-properties app-form-stack pt-3 ps-3 overflow-auto">
-          <section
-            class="batch-position pa-3 mb-4"
+          <details
+            class="batch-position pa-2 mb-3"
             aria-label="좌표 일괄 편집"
           >
-            <h3 class="text-subtitle-2">
+            <summary class="text-caption cursor-pointer">
               좌표 일괄 편집
               <span data-testid="batch-count">{{ batchParts.length }}</span>
               개
-            </h3>
+            </summary>
             <p class="text-caption my-2">부품 목록에서 대상을 체크하고 변경할 축만 선택하세요.</p>
             <v-btn
               class="w-100 mb-2"
@@ -465,7 +611,7 @@ onBeforeUnmount(() => {
             >
               {{ batchResult }}
             </p>
-          </section>
+          </details>
 
           <template v-if="selected">
             <h3 class="text-subtitle-2 mb-3">개별 부품 편집</h3>
@@ -480,8 +626,8 @@ onBeforeUnmount(() => {
             </label>
             <div
               v-for="[group, label] in [
-                ['position', '위치 mm'],
                 ['size', '치수 mm'],
+                ['position', '위치 mm'],
                 ['angles', '회전 °'],
               ] as const"
               :key="group"
@@ -495,7 +641,11 @@ onBeforeUnmount(() => {
                   class="app-form-field text-caption"
                 >
                   <span class="app-form-field-label">
-                    {{ axis.toUpperCase() }}
+                    {{
+                      group === 'size'
+                        ? { x: '너비', y: '깊이', z: '높이' }[axis]
+                        : axis.toUpperCase()
+                    }}
                   </span>
                   <v-text-field
                     :model-value="
@@ -626,7 +776,10 @@ onBeforeUnmount(() => {
             v-else
             class="text-caption"
           >
-            목록이나 3D 화면에서 부품을 선택하면 이름·위치·치수·회전·색상을 편집할 수 있습니다.
+            <strong>빠른 제작</strong>
+            <br />
+            돌출 길이를 입력하고 사각형이나 원을 그리세요. 만든 부품의 면 위에 계속 그릴 수
+            있습니다. 부품을 선택하면 정확한 치수와 재질을 조정할 수 있습니다.
           </p>
         </aside>
       </div>
@@ -644,6 +797,19 @@ onBeforeUnmount(() => {
         }}
       </footer>
     </div>
+    <template #secondary>
+      <v-btn
+        v-if="!asset"
+        :disabled="!draft.parts.length"
+        :prepend-icon="mdiMapMarkerPlusOutline"
+        variant="tonal"
+        color="primary"
+        data-testid="model-apply-place"
+        @click="apply(false, true)"
+      >
+        만들고 배치
+      </v-btn>
+    </template>
     <template #actions>
       <v-btn
         v-if="asset"
@@ -657,7 +823,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-.designer-tools p,
 .designer-layout :is(p, small) {
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -684,6 +849,16 @@ onBeforeUnmount(() => {
   :deep(canvas) {
     display: block;
   }
+}
+.sketch-guide {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92%;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 .designer-empty {
   position: absolute;

@@ -194,8 +194,12 @@ export const useModelDraft = (asset: FacilityAsset | null, fit: () => void) => {
   /**
    * 새 부품을 추가하고 첫 부품인 경우 제작 화면에 맞추는 부품 생성
    * @param shape 추가할 기본 도형 종류
+   * @param geometry 스케치에서 계산한 치수와 배치
    */
-  const addPart = (shape: FacilityPart['shape']) => {
+  const addPart = (
+    shape: FacilityPart['shape'],
+    geometry?: Pick<FacilityPart, 'size' | 'position' | 'rotation' | 'tiltX' | 'tiltY'>,
+  ) => {
     if (draft.parts.length >= 10000) {
       error.value = '모델 부품은 10,000개 이하여야 합니다.'
       return
@@ -216,12 +220,14 @@ export const useModelDraft = (asset: FacilityAsset | null, fit: () => void) => {
       tiltX: 0,
       tiltY: 0,
       color: selected.value?.color ?? '#416e9d',
+      ...geometry,
     }
     change(() => {
       draft.parts.push(part)
       selectedId.value = part.id
     })
     if (first) fit()
+    return part.id
   }
   /**
    * 선택 부품을 제거하며 빈 모델을 다시 구성할 수 있도록 허용하는 부품 삭제

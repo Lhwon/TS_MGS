@@ -25,7 +25,11 @@ const { menu, studio, tool, workspace, placementPort, map, placeAtPort } = props
       {{ studio.asset?.name ?? '카탈로그에서 배치할 모델을 선택하세요.' }}
     </p>
     <p class="text-caption mb-2">
-      도구 · {{ tool === 'place' ? '바닥 배치' : tool === 'port' ? '포트 클릭 배치' : '객체 선택' }}
+      {{
+        tool === 'place'
+          ? '위치를 클릭하세요. 포트 위에서는 자동 연결됩니다. Alt로 자유 배치할 수 있습니다.'
+          : '모델을 끌어 놓거나 선택 후 지도를 클릭하세요.'
+      }}
     </p>
     <div
       v-if="workspace === 'equipment'"

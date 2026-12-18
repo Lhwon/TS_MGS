@@ -49,10 +49,12 @@ import {
 } from '@/entities/facility/model/buildingProjection.ts'
 import {
   addWallOpening,
+  placeDrawingWalls,
   placeWall,
   placeCeiling,
   commitWallMount,
 } from '@/features/facility-editor/model/buildingEditing.ts'
+import { floorRectangle } from '@/entities/facility/model/floorPlacement.ts'
 import { assertCatalogPlacement } from '@/entities/facility/model/catalogPlacement.ts'
 
 type BuildingContext = {
@@ -144,6 +146,9 @@ export const useFacilityBuilding = ({
   const openDoorOnPlacement = ref(false)
 
   const wallStart = shallowRef<FloorPoint>()
+  const wallMode = ref<'chain' | 'single' | 'rectangle'>('chain')
+  // 실행 취소나 문서 교체 후 이전 벽에 이어 그리지 않도록 기준 문서 추적
+  let chainDocument: FacilityEditor['document'] | undefined
 
   const wallSize = reactive({ thickness: 150, height: 2600 })
 
@@ -257,7 +262,13 @@ export const useFacilityBuilding = ({
   const chosenOpeningWall = ref<string>()
 
   const openingWallTargets = computed(() => {
-    if (!selectedModel.value?.glb || selectedStructureRole.value || linkedWallOpening.value) return
+    if (
+      studio.selected?.solid ||
+      !selectedModel.value?.glb ||
+      selectedStructureRole.value ||
+      linkedWallOpening.value
+    )
+      return
     const straightWalls = new Set(wallTargets.value.map(({ instance }) => instance.id))
     return attachmentTargets.value.filter(({ value }) => straightWalls.has(value))
   })
@@ -598,10 +609,48 @@ export const useFacilityBuilding = ({
       wallStart.value = point
       return
     }
+    if (wallMode.value === 'rectangle') {
+      const corners = floorRectangle(start, point)
+      placeDrawingWalls(
+        studio,
+        corners.map((corner, index) => ({
+          start: corner,
+          end: corners[(index + 1) % corners.length],
+        })),
+        wallSize,
+        reference.value,
+      )
+      studio.message = '사각 벽을 만들었습니다.'
+      tool.value = 'select'
+      return
+    }
+    if (
+      wallMode.value === 'chain' &&
+      chainDocument &&
+      Math.hypot(point.x - start.x, point.y - start.y) < 10
+    ) {
+      tool.value = 'select'
+      return
+    }
     placeWallBetweenPoints(start, point)
-    wallStart.value = undefined
-    studio.message = '벽을 생성했습니다.'
+    const chain = wallMode.value === 'chain'
+    wallStart.value = chain ? point : undefined
+    chainDocument = chain ? studio.document : undefined
+    studio.message = chain ? '다음 끝점을 지정하세요. Esc로 마칩니다.' : '벽을 생성했습니다.'
   }
+
+  watch(wallMode, () => {
+    wallStart.value = undefined
+  })
+  watch(wallStart, (point) => {
+    if (!point) chainDocument = undefined
+  })
+  watch(
+    () => studio.document,
+    (document) => {
+      if (chainDocument && document !== chainDocument) wallStart.value = undefined
+    },
+  )
 
   watch(tool, (value, previous) => {
     if (previous === 'mount' && value !== 'mount') mountAsset.value = undefined
@@ -626,6 +675,7 @@ export const useFacilityBuilding = ({
     wallMountDimensions,
     openDoorOnPlacement,
     wallStart,
+    wallMode,
     wallSize,
     applyWallDoors,
     attachOpening,

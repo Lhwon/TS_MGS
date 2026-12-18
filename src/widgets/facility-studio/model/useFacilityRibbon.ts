@@ -9,8 +9,10 @@ import {
   quickSceneCommands,
   type FacilityMenu,
 } from '@/features/facility-editor/model/facilityMenu.ts'
+import type { useBuildingModel, ModelMode } from './useBuildingModel.ts'
+import type { useLightDesign } from './useLightDesign.ts'
 import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
-import { facilityLight, type FacilityAsset } from '@bem/map3d'
+import type { FacilityAsset } from '@bem/map3d'
 import type { Layers } from '@/entities/map/model/view.ts'
 import type { useFacilityPose } from '@/widgets/facility-studio/model/useFacilityPose.ts'
 import type { useFacilityModelImport } from '@/widgets/facility-studio/model/useFacilityModelImport.ts'
@@ -34,10 +36,8 @@ type RibbonContext = Pick<
   'wallStart' | 'ceilingStart' | 'wallFrame' | 'ceilingFrame' | 'startCeiling'
 > &
   Pick<FloorState, 'floorDraft' | 'paintPoints' | 'togglePaintTool'> &
-  Pick<
-    CatalogState,
-    'catalogOpen' | 'catalogCategory' | 'openCatalog' | 'openDesigner' | 'placeCenter'
-  > & {
+  Pick<CatalogState, 'catalogOpen' | 'catalogCategory' | 'openCatalog' | 'openDesigner'> & {
+    modeling: ReturnType<typeof useBuildingModel>
     studio: FacilityEditor
     map: FacilityMapEditor
     scene: Ref<FacilityScene | undefined>
@@ -55,7 +55,7 @@ type RibbonContext = Pick<
     hasSceneContent: Ref<boolean>
     toggleSitePreview: () => void
     mounting: Ref<boolean>
-    placementLight: Ref<ReturnType<typeof facilityLight>>
+    lights: ReturnType<typeof useLightDesign>
     selectedLight: ReturnType<typeof useFacilityPose>['selectedLight']
     selectedModel: Ref<FacilityAsset | undefined>
     openLightSettings: ReturnType<typeof useFacilityModelImport>['openLightSettings']
@@ -72,6 +72,7 @@ type RibbonContext = Pick<
 
 /** 리본과 빠른 실행의 상태 및 타입별 편집 동작 구성 */
 export const useFacilityRibbon = ({
+  modeling,
   studio,
   map,
   menu,
@@ -98,7 +99,7 @@ export const useFacilityRibbon = ({
   ceilingFrame,
   openCatalog,
   openDesigner,
-  placementLight,
+  lights,
   selectedLight,
   selectedModel,
   openLightSettings,
@@ -113,7 +114,6 @@ export const useFacilityRibbon = ({
   togglePaintTool,
   startCeiling,
   layoutOpen,
-  placeCenter,
   scene,
 }: RibbonContext) => {
   // 리본과 빠른 실행 영역에 연결하는 공통 명령 구성
@@ -184,8 +184,34 @@ export const useFacilityRibbon = ({
     const canMount = buildingView.value !== 'ceiling'
     const frame = wall ? wallFrame.value : ceilingFrame.value
     const catalogActive = catalogOpen.value && (!lighting || catalogCategory.value === 'lighting')
+    /** 광원 선택 여부와 작업 화면에 따른 배치 명령 구성 */
+    const lightAction = (mode: Parameters<typeof lights.begin>[0]) => ({
+      visible: showScene.value,
+      disabled:
+        !lights.canDraw.value ||
+        (mode === 'aim' ? !lights.selectedLights.value.length : !lights.active.value),
+      active: tool.value === 'lighting' && lights.mode.value === mode,
+      run: () => lights.begin(mode),
+    })
+    /** 단면 편집과 배치 도구의 공통 활성 조건 */
+    const modelAction = (mode: ModelMode) => ({
+      disabled: locked || modeling.busy.value || (mode !== 'pick' && !modeling.editable.value),
+      active: modeling.active.value && modeling.mode.value === mode,
+      run: () => modeling.begin(mode),
+    })
     return {
       ...quickCommandState.value,
+      'scene.model-pick': modelAction('pick'),
+      'scene.model-line': modelAction('line'),
+      'scene.model-rectangle': modelAction('rectangle'),
+      'scene.model-circle': modelAction('circle'),
+      'scene.model-polygon': modelAction('polygon'),
+      'scene.model-arc': modelAction('arc'),
+      'scene.model-pull': modelAction('pull'),
+      'scene.model-offset': modelAction('offset'),
+      'scene.model-move': modelAction('move'),
+      'scene.model-rotate': modelAction('rotate'),
+      'scene.model-array': modelAction('array'),
       'scene.tutorial': {
         disabled:
           studio.busy ||
@@ -219,16 +245,29 @@ export const useFacilityRibbon = ({
         run: focusSelection,
       },
       'scene.duplicate': { disabled: !studio.selected || inPreview, run: () => studio.duplicate() },
-      'scene.remove': { disabled: !studio.selected || inPreview, run: studio.requestRemoval },
+      'scene.remove': {
+        disabled: !studio.selected || studio.frozenSelection || inPreview,
+        run: studio.requestRemoval,
+      },
       'scene.catalog': {
         visible: !mounting.value || !!frame,
         disabled: locked,
         active: catalogActive,
-        label: lighting ? '조명 모델 선택' : undefined,
+        label: lighting
+          ? '조명 모델 선택'
+          : menu.value === 'Building'
+            ? '건축 요소 라이브러리'
+            : undefined,
         run: () =>
           catalogActive
             ? (catalogOpen.value = false)
-            : openCatalog(lighting ? 'lighting' : undefined),
+            : openCatalog(
+                lighting
+                  ? 'lighting'
+                  : menu.value === 'Building' && structure
+                    ? 'interior'
+                    : undefined,
+              ),
       },
       'scene.designer': { visible: facilityTools, disabled: locked, run: () => openDesigner() },
       'scene.model-edit': {
@@ -236,39 +275,15 @@ export const useFacilityRibbon = ({
         disabled: !studio.asset || !!studio.asset.glb || locked,
         run: () => openDesigner(studio.asset ?? null),
       },
-      'scene.tool-place': {
-        visible: facilityTools,
-        disabled: !studio.asset || inPreview,
-        active: tool.value === 'place',
-        run: () => {
-          tool.value = 'place'
-        },
-      },
-      'scene.tool-port': {
-        visible: facilityTools,
-        disabled: !studio.asset || inPreview,
-        active: tool.value === 'port',
-        run: () => {
-          tool.value = 'port'
-        },
-      },
-      'scene.place-center': {
-        visible: facilityTools,
-        disabled: !studio.asset || inPreview,
-        run: placeCenter,
-      },
-      'scene.light-place': {
-        visible: showScene.value,
-        disabled: !placementLight.value || inPreview,
-        active: !!placementLight.value && tool.value === 'place',
-        run: () => {
-          tool.value = 'place'
-        },
-      },
+      'scene.light-place': lightAction('single'),
+      'scene.light-line': lightAction('line'),
+      'scene.light-grid': lightAction('grid'),
+      'scene.light-path': lightAction('path'),
+      'scene.light-aim': lightAction('aim'),
       'scene.light-edit': {
-        disabled: (!selectedLight.value && !placementLight.value) || inPreview,
+        disabled: (!selectedLight.value && !lights.active.value) || inPreview,
         run: () => {
-          const asset = selectedLight.value ? selectedModel.value : studio.asset
+          const asset = selectedLight.value ? selectedModel.value : lights.active.value
           if (asset) openLightSettings(asset)
         },
       },

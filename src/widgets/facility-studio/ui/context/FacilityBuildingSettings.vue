@@ -53,7 +53,7 @@ const {
       v-if="workspace !== 'building'"
       class="text-caption facility-muted"
     >
-      상단의 건물 편집에서 구조 편집을 시작하세요.
+      스케치 도구를 선택하거나 왼쪽 건축 요소에서 작업을 시작하세요.
     </p>
 
     <label

@@ -7,6 +7,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import FormField from '@/shared/ui/FormField.vue'
+import BuildingProperties from './BuildingProperties.vue'
+import FacilityLightProperties from './FacilityLightProperties.vue'
 import FloorAreaEditor from '@/widgets/facility-studio/ui/FloorAreaEditor.vue'
 import FacilityPlacementForm from '@/widgets/facility-studio/ui/FacilityPlacementForm.vue'
 import WallDoorEditor from '@/widgets/facility-studio/ui/WallDoorEditor.vue'
@@ -16,6 +18,7 @@ const props = defineProps<{ model: FacilityWorkspace['inspector'] }>()
 
 // 화면에 표시할 작업 상태와 편집 동작 연결
 const {
+  lights,
   catalogOpen,
   showScene,
   sitePreview,
@@ -83,6 +86,37 @@ const sceneSummary = computed(() => {
     aria-label="Inspector"
   >
     <h2>Inspector</h2>
+    <BuildingProperties
+      v-if="
+        workspace === 'building' &&
+        buildingView === 'structure' &&
+        !sitePreview &&
+        model.modeling.selected.value
+      "
+      :model="model.modeling"
+      @convert-wall="model.convertSolidWall"
+    />
+    <div
+      v-if="
+        workspace === 'building' &&
+        studio.selected?.wallSource &&
+        !sitePreview &&
+        buildingView === 'structure'
+      "
+      class="mb-3"
+    >
+      <div class="text-caption">{{ studio.selected.wallSource.level }} · 원본 단면 보관 중</div>
+      <v-btn
+        text="원본 스케치 복원"
+        :disabled="!model.modeling.editable.value || model.modeling.busy.value"
+        data-testid="restore-solid"
+        @click="model.modeling.restoreSketch"
+      />
+    </div>
+    <FacilityLightProperties
+      v-if="!sitePreview"
+      :lights="lights"
+    />
     <div
       v-if="showScene && !sitePreview && selectedOpening && studio.selectedId"
       class="d-flex flex-wrap ga-2 mb-3"
@@ -129,7 +163,7 @@ const sceneSummary = computed(() => {
         v-else
         class="text-caption ma-0"
       >
-        Building → 벽 그리기에서 개구부를 만들 직선 벽을 먼저 추가하세요.
+        왼쪽 건축 요소에서 개구부를 만들 직선 벽체를 먼저 추가하세요.
       </p>
       <v-btn
         type="button"
@@ -181,7 +215,7 @@ const sceneSummary = computed(() => {
       @model-file="importFloorModel"
     />
     <div
-      v-if="workspace === 'building' && canAttachSelection"
+      v-if="workspace === 'building' && canAttachSelection && !studio.selected?.solid"
       class="d-flex flex-column ga-2 mb-3"
     >
       <v-btn

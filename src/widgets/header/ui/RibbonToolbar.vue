@@ -8,17 +8,17 @@
 import RibbonStrip from './RibbonStrip.vue'
 import type { ToolGroup } from '@/widgets/header/model/ribbon.types.ts'
 import {
-  mdiWall,
-  mdiDoor,
-  mdiWindowClosedVariant,
-  mdiFloorPlan,
+  mdiCursorDefaultOutline,
+  mdiVectorLine,
   mdiVectorRectangle,
-  mdiShapeOutline,
+  mdiCircleOutline,
+  mdiVectorPolygon,
+  mdiVectorCurve,
   mdiCubeScan,
-  mdiViewDashboardOutline,
-  mdiCeilingLightOutline,
-  mdiAxisArrow,
-  mdiWallSconceFlatOutline,
+  mdiVectorSquare,
+  mdiCursorMove,
+  mdiRotateRight,
+  mdiViewGridOutline,
 } from '@mdi/js'
 import { computed } from 'vue'
 import type { FacilityMenu } from '@/features/facility-editor/model/facilityMenu.ts'
@@ -33,17 +33,17 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 // 형태가 유사한 건물 편집 도구의 식별 아이콘
 const symbols: Partial<Record<RibbonCommandId, string>> = {
-  'scene.interior-wall': mdiWall,
-  'scene.interior-door': mdiDoor,
-  'scene.interior-window': mdiWindowClosedVariant,
-  'scene.floor-rectangle': mdiVectorRectangle,
-  'scene.floor-marking': mdiShapeOutline,
-  'scene.building-view.structure': mdiCubeScan,
-  'scene.building-view.wall': mdiViewDashboardOutline,
-  'scene.building-view.ceiling': mdiFloorPlan,
-  'scene.place-ceiling': mdiCeilingLightOutline,
-  'scene.wall-mount-tool': mdiWallSconceFlatOutline,
-  'scene.place-center': mdiAxisArrow,
+  'scene.model-pick': mdiCursorDefaultOutline,
+  'scene.model-line': mdiVectorLine,
+  'scene.model-rectangle': mdiVectorRectangle,
+  'scene.model-circle': mdiCircleOutline,
+  'scene.model-polygon': mdiVectorPolygon,
+  'scene.model-arc': mdiVectorCurve,
+  'scene.model-pull': mdiCubeScan,
+  'scene.model-offset': mdiVectorSquare,
+  'scene.model-move': mdiCursorMove,
+  'scene.model-rotate': mdiRotateRight,
+  'scene.model-array': mdiViewGridOutline,
 }
 const groups = computed(() => {
   const definitions: readonly RibbonGroup<RibbonCommandId>[] = facilityRibbon[props.menu]
@@ -70,7 +70,7 @@ const groups = computed(() => {
 // 빠른 실행과 중복되는 항목은 해당 보기 또는 편집 그룹에서 한 번만 표시
 const groupLabels: Partial<Record<FacilityMenu, string[]>> = {
   Facility: ['모델', '배치'],
-  Building: ['건물', '작업'],
+  Building: ['스케치', '가공', '변환', '라이브러리'],
   Tools: ['도구'],
   View: ['화면'],
   Lighting: ['조명'],

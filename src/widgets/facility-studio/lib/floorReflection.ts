@@ -128,9 +128,16 @@ export class FloorReflection {
   }
 
   /** 현재 카메라 기준의 바닥 반사 갱신 (호출 전후의 렌더러와 장면 상태 보존) */
-  update = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => {
+  update = (
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    shadowReady: boolean,
+  ) => {
     const floorZ =
-      camera instanceof THREE.PerspectiveCamera ? this.findFloorHeight(scene) : undefined
+      shadowReady && camera instanceof THREE.PerspectiveCamera
+        ? this.findFloorHeight(scene)
+        : undefined
     if (floorZ === undefined || !(camera instanceof THREE.PerspectiveCamera)) {
       floorReflectionUniforms.floorReflectionStrength.value = 0
       return

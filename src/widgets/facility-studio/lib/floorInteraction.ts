@@ -46,9 +46,11 @@ type FloorInteractionOptions = {
   canvas: HTMLCanvasElement
   camera: Camera
   pick: (event: PointerEvent) => FloorPoint | undefined
+  anchor: () => FloorPoint | undefined
   step: () => number
   canResize: () => boolean
   preview: (points?: FloorPoint[]) => void
+  dimensions: (event: PointerEvent, width: number, height: number) => void
   commit: (points: FloorPoint[], area?: FloorArea) => void
 }
 
@@ -71,7 +73,8 @@ export const createFloorInteraction = (options: FloorInteractionOptions) => {
     drag = {
       id: event.pointerId,
       capture,
-      start: point,
+      // 이미 지정한 첫 점을 유지하고 크기 조절은 핸들의 누른 위치를 기준으로 처리
+      start: selection ? point : (options.anchor() ?? point),
       screen: { x: event.clientX, y: event.clientY },
       selection,
     }
@@ -118,6 +121,12 @@ export const createFloorInteraction = (options: FloorInteractionOptions) => {
     if (drag?.id !== event.pointerId) return false
     const points = pointsAt(event, drag)
     previewBounds = points && floorBounds(points)
+    if (previewBounds)
+      options.dimensions(
+        event,
+        Math.round(previewBounds.right - previewBounds.left),
+        Math.round(previewBounds.top - previewBounds.bottom),
+      )
     preview(points)
     return true
   }
@@ -139,6 +148,12 @@ export const createFloorInteraction = (options: FloorInteractionOptions) => {
     const points = pointsAt(event, current)
     const selection = current.selection
     cancel()
+    if (
+      !selection &&
+      !points &&
+      Math.hypot(event.clientX - current.screen.x, event.clientY - current.screen.y) <= 4
+    )
+      return false
     if (points && (!selection || (selection.area === area && canResize())))
       commit(points, selection?.area)
     return true
@@ -209,5 +224,5 @@ export const createFloorInteraction = (options: FloorInteractionOptions) => {
     for (const { button } of buttons) button.remove()
   }
 
-  return { begin, move, finish, cancel, setArea, draw, dispose }
+  return { begin, move, finish, cancel, setArea, draw, dispose, active: () => !!drag }
 }

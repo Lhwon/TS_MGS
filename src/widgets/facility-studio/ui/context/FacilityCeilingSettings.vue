@@ -36,4 +36,10 @@ const { tool, ceilingHeight, ceilingStart } = props.model
   >
     {{ ceilingStart ? '맞은편 모서리를 클릭하세요.' : '천장의 첫 번째 모서리를 클릭하세요.' }}
   </p>
+  <p
+    v-if="tool === 'ceiling'"
+    class="text-caption"
+  >
+    드래그하거나 첫 모서리 클릭 후 가로,세로(mm) 입력 · Enter 확정
+  </p>
 </template>

@@ -63,7 +63,6 @@ export const useFacilityTools = (map: FacilityMapEditor, layers: () => Layers | 
   const snapStep = ref<TransformSnapStep>(defaultTransformSnap)
   const tool = ref<FacilityTool>('select')
   const sceneTool = computed(() => {
-    if (tool.value === 'ceiling') return 'place'
     if (tool.value === 'opening' || tool.value === 'door' || tool.value === 'window')
       return 'attach'
     return tool.value
@@ -75,6 +74,7 @@ export const useFacilityTools = (map: FacilityMapEditor, layers: () => Layers | 
   const toggleSitePreview = () => {
     if (!scene.value) return
     if (
+      tool.value === 'lighting' ||
       tool.value === 'wall' ||
       tool.value === 'ceiling' ||
       tool.value === 'paint' ||

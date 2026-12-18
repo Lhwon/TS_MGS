@@ -4,6 +4,13 @@
  * 작성자: hwlee
  * 작성일자: 2026-12-02
  */
+import { Vector2, Vector3 } from 'three'
+import { workPlane } from '@/entities/facility/lib/buildingSketch.ts'
+import {
+  saveSolid,
+  arraySolid,
+  solidDefaults,
+} from '@/features/facility-editor/model/buildingEdit.ts'
 import { nextTick, type Ref } from 'vue'
 import {
   facilityLight,
@@ -729,6 +736,95 @@ export const registerFacilityCommands = ({
             reference.value,
           )
           return { assetId, light }
+        },
+      }),
+      defineAppCommand({
+        id: 'scene.solid-profile',
+        label: '건물 단면 돌출 및 절삭',
+        category: '3D/Building',
+        description:
+          'XY 수평면에 지도 좌표 [x,y,x,y,…]의 단순 폐합 윤곽을 지정. new는 새 입체, add는 합치기, cut은 지정 고도부터 아래로 절삭. 기존 입체 가공은 targetId 필요',
+        effect: 'edit',
+        available: editable && map.document.units === 'mm',
+        parameters: {
+          coordinates: { type: 'array', items: { ...number, unit: 'mm' }, maxItems: 512 },
+          elevation: { ...number, unit: 'mm' },
+          depth: { ...heightMm, maximum: 100000 },
+          inset: { type: 'number', unit: 'mm', minimum: 0, maximum: 100000 },
+          operation: { type: 'string', enum: ['new', 'add', 'cut'] },
+          targetId: { type: 'string' },
+          level: { type: 'string' },
+          color: { type: 'string' },
+        },
+        required: ['coordinates', 'elevation', 'depth', 'operation'],
+        run: async ({
+          coordinates,
+          elevation,
+          depth,
+          inset,
+          operation,
+          targetId,
+          level,
+          color,
+        }) => {
+          const target = studio.document.instances.find((item) => item.id === targetId)
+          if (operation === 'new' ? targetId !== undefined : !target?.solid)
+            throw new Error('가공 대상 입체의 식별자를 확인하세요.')
+          if (coordinates.length < 6 || coordinates.length % 2)
+            throw new Error('세 점 이상의 XY 쌍이 필요합니다.')
+          const points: Vector2[] = []
+          const origin = new Vector3(coordinates[0], coordinates[1], elevation)
+          for (let i = 0; i < coordinates.length; i += 2)
+            points.push(new Vector2(coordinates[i] - origin.x, coordinates[i + 1] - origin.y))
+          if (points[0].equals(points[points.length - 1])) points.pop()
+          const frame = workPlane(origin, new Vector3(0, 0, 1))
+          const source = studio.document
+          const { makeFeature } = await import('@/entities/facility/lib/buildingSolid.ts')
+          const feature = makeFeature(frame, points, depth, inset ?? 0, operation === 'cut', target)
+          const solid = target?.solid ?? {
+            ...solidDefaults,
+            level: level?.trim() ?? solidDefaults.level,
+            color: color ?? solidDefaults.color,
+            features: [],
+          }
+          const id = await saveSolid(
+            studio,
+            reference.value,
+            { ...solid, features: [...solid.features, feature] },
+            target?.position ?? origin,
+            target,
+            () =>
+              studio.document === source &&
+              !map.readOnly &&
+              !sitePreview.value &&
+              map.document.units === 'mm',
+          )
+          return { id, features: solid.features.length + 1 }
+        },
+      }),
+      defineAppCommand({
+        id: 'scene.solid-array',
+        label: '건물 입체 배열',
+        description: '선택 입체의 대상 ID와 간격 및 원본 포함 수량으로 반복 배치',
+        category: '3D/Building',
+        effect: 'edit',
+        available:
+          editable &&
+          !studio.frozenSelection &&
+          !!studio.selected?.solid &&
+          map.document.units === 'mm',
+        parameters: {
+          id: { type: 'string' },
+          x: { ...number, unit: 'mm' },
+          y: { ...number, unit: 'mm' },
+          z: { ...number, unit: 'mm' },
+          count: { type: 'number', minimum: 2, maximum: 1000 },
+        },
+        required: ['id', 'x', 'y', 'z', 'count'],
+        run: ({ id, x, y, z, count }) => {
+          if (id !== studio.selectedId) throw new Error('배열 대상과 선택이 다릅니다.')
+          arraySolid(studio, { x, y, z }, count)
+          return { added: count - 1 }
         },
       }),
       defineAppCommand({

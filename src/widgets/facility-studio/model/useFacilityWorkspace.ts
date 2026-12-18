@@ -10,8 +10,15 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { registerFacilityCommands } from '@/widgets/facility-studio/model/registerFacilityCommands.ts'
 import { useFacilityEditor } from '@/features/facility-editor/model/studio.ts'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
+import { useLightDesign } from './useLightDesign.ts'
 import { useFacilityTools } from './useFacilityTools.ts'
-import { mapGeometryKey, facilityLight, type FloorPoint } from '@bem/map3d'
+import {
+  mapGeometryKey,
+  resolveFacilityInstance,
+  wallMountFrame,
+  type FloorPoint,
+} from '@bem/map3d'
+import { floorRectangle } from '@/entities/facility/model/floorPlacement.ts'
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
 import type { MapLayout } from '@/entities/map/model/map.ts'
 import { useFacilityPanels } from '@/widgets/facility-studio/model/useFacilityPanels.ts'
@@ -28,6 +35,7 @@ import { useFacilityFloorTools } from './useFacilityFloorTools.ts'
 import { useFacilityCatalog } from './useFacilityCatalog.ts'
 import { useFacilityBuilding } from './useFacilityBuilding.ts'
 import { useFacilityTutorial } from './useFacilityTutorial.ts'
+import { useBuildingModel } from './useBuildingModel.ts'
 import { useFacilityRibbon } from './useFacilityRibbon.ts'
 
 type WorkspaceEvents = {
@@ -190,6 +198,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     wallMountDimensions,
     openDoorOnPlacement,
     wallStart,
+    wallMode,
     wallSize,
     applyWallDoors,
     attachOpening,
@@ -334,10 +343,49 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     })
   }
 
+  const lights = useLightDesign({
+    studio,
+    map,
+    selection,
+    tool,
+    scene,
+    reference,
+    attempt,
+    fitTop,
+    showScene,
+    sitePreview,
+    catalogOpen,
+  })
+  watch(tool, (value) => {
+    if (
+      value === 'place' &&
+      menu.value === 'Lighting' &&
+      lights.active.value === studio.asset &&
+      lights.canDraw.value
+    ) {
+      lights.begin('single')
+      studio.message = '조명을 놓을 위치를 클릭하거나 리본에서 배치 방식을 선택하세요.'
+    }
+  })
+  watch(menu, (value) => {
+    if (value !== 'Building' && tool.value === 'model') tool.value = 'select'
+    if (value !== 'Lighting' && tool.value === 'lighting') tool.value = 'select'
+  })
+  const floorStart = ref<FloorPoint>()
+  watch(tool, () => {
+    floorStart.value = undefined
+  })
+
   /** 활성 도구에 따라 바닥 클릭을 벽, 설비 또는 도형 배치로 전달 */
   const handleFloorClick = (worldX: number, worldY: number) => {
     attempt(() => {
       const point = { x: worldX, y: worldY }
+      if (tool.value === 'lighting') return lights.append(point)
+      if (tool.value === 'floor') {
+        if (!floorStart.value) floorStart.value = point
+        else applyFloorBoundary(floorRectangle(floorStart.value, point))
+        return
+      }
       if (tool.value === 'paint') {
         if (!studio.busy && paint.addPoint(point) === 'line') tool.value = 'select'
         return
@@ -400,6 +448,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       studio.selectedId && selectedOpening.value
         ? { wallId: studio.selectedId, openingId: selectedOpening.value.id }
         : undefined,
+      studio.hiddenLevels,
     ),
   )
 
@@ -407,6 +456,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
   const selectExplorerItem = (item: SceneExplorerEntry, toggle: boolean) => {
     if (tutorial.value && item.kind === 'instance' && item.id === tutorialInstance.value?.id)
       tutorialExplorerSelected.value = true
+    if (item.disabled) return
     if (item.kind === 'floor') selectFloor(item.id)
     else if (item.kind === 'opening' && item.parentId) selectWallOpening(item.parentId, item.id)
     else if (item.kind === 'instance') selectInstances([item.id], toggle ? 'toggle' : 'replace')
@@ -432,24 +482,42 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       return
     }
     const before = studio.document
+    const solid = before.instances.find((item) => item.id === id)?.solid
+    if (solid && (map.readOnly || studio.frozenSelection)) return
     const { x, y, z } = split.asset.parts[0].size
     const accepted = await confirmAction({
-      title: '편집 가능한 벽으로 분리',
-      message: `${split.wall.name} (폭 ${x} × 두께 ${y} × 높이 ${z} mm)으로 분리하고 나머지를 편집용 부품으로 변환할까요?`,
-      detail:
-        '원본 모델은 카탈로그에 유지합니다. 형상과 기본 색상은 유지되며 반사와 광택은 달라질 수 있습니다. 실행 취소로 되돌릴 수 있습니다.',
-      action: '벽으로 분리',
+      title: solid ? '문·창용 벽체로 변환' : '편집 가능한 벽으로 분리',
+      message: solid
+        ? `선택한 입체를 폭 ${x} × 두께 ${y} × 높이 ${z} mm의 직선 벽체로 변환할까요?`
+        : `${split.wall.name} (폭 ${x} × 두께 ${y} × 높이 ${z} mm)으로 분리하고 나머지를 편집용 부품으로 변환할까요?`,
+      detail: solid
+        ? '문과 창을 편집할 수 있는 벽으로 전환합니다. 원본 단면과 층 분류를 보관합니다. 표면 광택은 달라질 수 있습니다.'
+        : '원본 모델은 카탈로그에 유지합니다. 형상과 기본 색상은 유지되며 반사와 광택은 달라질 수 있습니다. 실행 취소로 되돌릴 수 있습니다.',
+      action: solid ? '벽체로 변환' : '벽으로 분리',
     })
     if (
       !accepted ||
       studio.busy ||
       sitePreview.value ||
       studio.document !== before ||
+      (solid && (map.readOnly || studio.frozenSelection || studio.selectedId !== id)) ||
       workspace.value !== 'building'
     )
       return
     if (attempt(() => studio.commit((doc) => applyWallSplit(doc, id, split))))
       showWallEditor(split.wall.id)
+  }
+
+  /** 선택한 건물 입체를 기존 직선 벽 검사와 변환 절차로 전달 */
+  const convertSolidWall = () => {
+    const part = modeling.selected.value
+    if (!part || !modeling.editable.value || modeling.busy.value || sitePreview.value) return
+    const split = scene.value?.solidWall(part)
+    if (!split) {
+      error.value = '폭과 높이가 두께의 두 배 이상인 직육면체 벽체를 선택하세요.'
+      return
+    }
+    void editWall(part.id, split)
   }
 
   /**
@@ -471,8 +539,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     showWallEditor(wall.id)
     selectWallObject(id)
   }
-
-  const placementLight = computed(() => studio.asset && facilityLight(studio.asset))
 
   const buildingLocked = computed(() => studio.busy)
 
@@ -640,6 +706,28 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     reportDirty: events.draftDirty,
   })
 
+  const modeling = useBuildingModel({
+    studio,
+    map,
+    scene,
+    reference,
+    tool,
+    snapStep,
+    error,
+    visible: () =>
+      workspace.value === 'building' && buildingView.value === 'structure' && !sitePreview.value,
+    prepare: () => {
+      if (workspace.value !== 'building') switchWorkspace('building')
+      if (buildingView.value !== 'structure') switchBuildingView('structure')
+      menu.value = 'Building'
+      catalogOpen.value = false
+      panelPreferences.contextOpen = true
+      floorId.value = ''
+      focusedOpening.value = ''
+      mountAsset.value = undefined
+    },
+  })
+
   const {
     quickActions,
     openScene,
@@ -649,6 +737,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     ribbonTitle,
     ribbonActions,
   } = useFacilityRibbon({
+    modeling,
     studio,
     map,
     menu,
@@ -675,7 +764,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     ceilingFrame,
     openCatalog,
     openDesigner,
-    placementLight,
+    lights,
     selectedLight,
     selectedModel,
     openLightSettings,
@@ -690,7 +779,6 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     togglePaintTool,
     startCeiling,
     layoutOpen,
-    placeCenter,
     scene,
   })
 
@@ -700,20 +788,61 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
     const before = studio.document
     return attempt(action) && studio.document !== before
   }
+  // 정면 편집을 열지 않고도 선택한 개구부의 부모 벽과 실제 치수 연결
+  const openingTarget = computed(() => {
+    const wall = studio.selected
+    const opening = selectedOpening.value
+    if (
+      !wall ||
+      !opening ||
+      studio.selectedIds.length !== 1 ||
+      buildingLocked.value ||
+      workspace.value !== 'building' ||
+      !showScene.value
+    )
+      return
+    const frame = wallMountFrame(
+      resolveFacilityInstance(wall, map.document.ports),
+      assetById.value.get(wall.assetId),
+    )
+    if (frame) return { frame, opening }
+  })
+  watch(openingTarget, () => scene.value?.refreshHandles())
+  // 숨긴 층은 화면 투영에서만 제외하고 내보내기와 실행 이력은 원본 유지
+  const sceneDocument = computed(() => {
+    const doc = studio.document
+    if (!studio.hiddenLevels.length || sitePreview.value) return doc
+    const hidden = new Set(
+      doc.instances
+        .filter((i) => studio.hiddenLevels.includes(studio.levelOf(i) ?? ''))
+        .map((i) => i.id),
+    )
+    return {
+      ...doc,
+      instances: doc.instances.filter(
+        (i) => !hidden.has(i.id) && (!i.attachedTo || !hidden.has(i.attachedTo)),
+      ),
+    }
+  })
   const { resetViewport } = useFacilityViewport(
     {
       host,
       map: () => [tutorialMap.value, map.theme, tutorialLayers.value],
       baseMap: () => [map.document, map.theme, layers() ?? DEFAULT_LAYERS],
-      document: () => studio.document,
-      selected: () => studio.selectedIds,
+      document: () => sceneDocument.value,
+      selected: () => (studio.frozenSelection ? [] : studio.selectedIds),
       sceneTool,
       activeTool: tool,
       equipmentGuides,
       ceilingGuides,
       measurement,
       snapStep,
-      wallDraft: () => [wallStart.value, wallSize.thickness],
+      wallDraft: () =>
+        tool.value === 'lighting'
+          ? [lights.start.value, 25, lights.mode.value === 'grid']
+          : tool.value === 'floor' || tool.value === 'ceiling'
+            ? [tool.value === 'floor' ? floorStart.value : ceilingStart.value, 25, true]
+            : [wallStart.value, wallSize.thickness, wallMode.value === 'rectangle'],
       paintDraft: () => (tool.value === 'paint' ? paint.draft.value : undefined),
       floorOutline: () => [
         ceilingStart.value ? [ceilingStart.value] : (selectedFloor.value?.points ?? []),
@@ -739,17 +868,55 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
         },
         selectFloor,
         preview: syncPose,
+        lightMode: () => lights.mode.value,
+        lightPoints: lights.positions,
+        finishLights: lights.finish,
+        openingTarget: () => openingTarget.value,
+        changeOpening: (next) => {
+          const current = openingTarget.value
+          if (!current || current.opening.id !== next.id) return
+          const wall = current.frame.instance
+          const wallDoors = wall.wallDoors?.map((item) => (item.id === next.id ? next : item))
+          if (wallDoors) attempt(() => studio.updateInstance(wall.id, { wallDoors }))
+        },
+        finishPlan: () => {
+          tool.value = 'select'
+        },
         place: handleFloorClick,
         applyFloor: (points, area) => {
+          if (!area && tool.value === 'lighting' && lights.mode.value === 'grid') {
+            lights.fillArea(points[0], points[2])
+            return
+          }
+          if (!area && tool.value === 'ceiling' && !studio.busy) {
+            attempt(() => placeCeilingBetweenPoints(points[0], points[2]))
+            return
+          }
           if (studio.busy || (area ? selectedFloor.value !== area : tool.value !== 'floor')) return
           attempt(() => applyFloorBoundary(points, area?.id))
         },
         placeAtPort,
+        openingGuide: (part, point, normal, free, end) =>
+          tool.value === 'opening'
+            ? modeling.openingGuide(part, point, normal, free, end)
+            : undefined,
+        sketchOpening: (id, point, normal, free, end) => {
+          if (tool.value !== 'opening') {
+            error.value =
+              '이 입체에는 개구부 도구를 사용하세요. 문과 창문 배치는 직선 벽체에서 지원합니다.'
+            return
+          }
+          attempt(() => modeling.startOpening(id, point, normal, free, end))
+        },
         attachOpening,
         mountWall: mountWallAtPointer,
         allowSurfaceMount: () => mountKind.value === 'surface',
-        preferPort: () => !!draggedAsset.value && workspace.value !== 'building',
+        preferPort: () => workspace.value === 'equipment',
         buildingMode: () => workspace.value === 'building',
+        editSolid: (id) => {
+          selectInstances([id], 'replace')
+          if (!studio.frozenSelection && modeling.editable.value) modeling.begin('pull')
+        },
         editWall,
         copyAt: (id, position) =>
           commitTransform(() => {
@@ -950,6 +1117,8 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       catalogOpen,
     },
     context: {
+      modeling,
+      ribbonActions,
       contextTitle,
       sitePreview,
       menu,
@@ -963,7 +1132,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       attempt,
       workspace,
       mountAsset,
-      placementLight,
+      lights,
       mounting,
       buildingView,
       snapStep,
@@ -987,6 +1156,7 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       showFloorPlan,
       floorPlanVisible,
       wallSize,
+      wallMode,
       wallStart,
       ceilingHeight,
       ceilingStart,
@@ -997,6 +1167,9 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       floorSeams,
     },
     viewport: {
+      modeling,
+      workspace,
+      placeCenter,
       showScene,
       bindHost,
       catalogDropTarget,
@@ -1052,8 +1225,11 @@ export const useFacilityWorkspace = (layers: () => Layers | undefined, events: W
       reference,
       registerDefaultModels,
     },
-    explorer: { catalogOpen, studio, sceneGroups, selectExplorerItem },
+    explorer: { catalogOpen, studio, sceneGroups, selectExplorerItem, workspace },
     inspector: {
+      modeling,
+      convertSolidWall,
+      lights,
       catalogOpen,
       showScene,
       sitePreview,

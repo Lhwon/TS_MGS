@@ -12,6 +12,8 @@ import FacilitySnapSettings from '@/widgets/facility-studio/ui/context/FacilityS
 import FacilityEquipmentSettings from '@/widgets/facility-studio/ui/context/FacilityEquipmentSettings.vue'
 import FacilityLightingSettings from '@/widgets/facility-studio/ui/context/FacilityLightingSettings.vue'
 import FacilityBuildingSettings from '@/widgets/facility-studio/ui/context/FacilityBuildingSettings.vue'
+import BuildingModelTools from './context/BuildingModelTools.vue'
+import BuildingElements from './context/BuildingElements.vue'
 import FacilityMountSettings from '@/widgets/facility-studio/ui/context/FacilityMountSettings.vue'
 import FacilityViewSettings from '@/widgets/facility-studio/ui/context/FacilityViewSettings.vue'
 import FacilityWallSettings from '@/widgets/facility-studio/ui/context/FacilityWallSettings.vue'
@@ -57,6 +59,14 @@ const {
     </p>
 
     <template v-else>
+      <BuildingModelTools
+        v-if="model.modeling.active.value"
+        :model="model.modeling"
+      />
+      <BuildingElements
+        v-if="menu === 'Building'"
+        :model="model"
+      />
       <FacilitySnapSettings :model="model" />
       <FloorMarkingEditor
         v-if="
@@ -100,7 +110,7 @@ const {
         class="text-caption mb-3"
         role="status"
       >
-        벽면에서 두 모서리를 드래그하세요. Alt 자유 치수 · Esc 취소
+        벽면을 클릭하거나 두 모서리를 드래그하세요. 곡면 벽은 치수를 확인한 뒤 적용하세요. Esc 취소
       </p>
       <p
         v-if="tool === 'door' || tool === 'window'"
@@ -133,7 +143,7 @@ const {
           class="text-caption"
           role="status"
         >
-          한쪽 모서리에서 맞은편 모서리까지 드래그하세요.
+          드래그하거나 첫 모서리를 클릭하고 가로,세로(mm)를 입력한 뒤 Enter를 누르세요.
         </span>
         <FormField
           label="새 바닥 재질"

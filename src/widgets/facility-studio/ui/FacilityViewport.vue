@@ -5,6 +5,7 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import WallElevation from '@/widgets/facility-studio/ui/WallElevation.vue'
 import CeilingPlan from '@/widgets/facility-studio/ui/CeilingPlan.vue'
 import type { FacilityWorkspace } from '@/widgets/facility-studio/model/useFacilityWorkspace.ts'
@@ -13,6 +14,8 @@ const props = defineProps<{ model: FacilityWorkspace['viewport'] }>()
 
 // 화면에 표시할 작업 상태와 편집 동작 연결
 const {
+  workspace,
+  placeCenter,
   showScene,
   bindHost,
   catalogDropTarget,
@@ -48,6 +51,49 @@ const {
   selectedStructureRole,
   selectedWall,
 } = props.model
+
+// 시점 회전과 짧은 우클릭을 구분하기 위한 시작 좌표
+let rightDown: PointerEvent | undefined
+const placementMenu = ref(false)
+const menuPoint = ref<[number, number]>([0, 0])
+
+/**
+ * 회전 후 시작 위치로 돌아와도 배치 메뉴가 열리지 않도록 클릭 후보 해제
+ * @param event 캔버스의 현재 포인터 위치
+ */
+const trackRotation = (event: PointerEvent) => {
+  if (
+    rightDown?.pointerId === event.pointerId &&
+    Math.hypot(event.clientX - rightDown.clientX, event.clientY - rightDown.clientY) > 4
+  )
+    rightDown = undefined
+}
+
+/**
+ * 설비 편집 화면에서 회전 없이 우클릭한 경우에만 선택 모델 명령 표시
+ * @param event 캔버스에서 끝난 포인터 입력
+ */
+const openPlacementMenu = (event: PointerEvent) => {
+  trackRotation(event)
+  const start = rightDown
+  rightDown = undefined
+  if (
+    event.button !== 2 ||
+    start?.pointerId !== event.pointerId ||
+    workspace.value !== 'equipment' ||
+    sitePreview.value ||
+    !studio.asset ||
+    studio.busy
+  )
+    return
+
+  menuPoint.value = [event.clientX, event.clientY]
+  placementMenu.value = true
+}
+
+watch([workspace, sitePreview, () => studio.asset, () => studio.busy], () => {
+  placementMenu.value = false
+})
 </script>
 
 <template>
@@ -59,10 +105,32 @@ const {
       class="facility-canvas position-relative overflow-hidden"
       :class="{ 'facility-drop-target': catalogDropTarget }"
       data-testid="facility-canvas"
+      @pointerdown.capture="rightDown = $event.button === 2 ? $event : undefined"
+      @pointermove.capture="trackRotation"
+      @pointerup.capture="openPlacementMenu"
+      @pointercancel="rightDown = undefined"
+      @contextmenu.prevent
       @dragover="allowCatalogDrop"
       @dragleave="leaveCatalogDrop"
       @drop="dropCatalogModel"
     ></div>
+    <v-menu
+      v-model="placementMenu"
+      :target="menuPoint"
+    >
+      <v-list
+        density="compact"
+        aria-label="모델 배치"
+      >
+        <v-list-item
+          title="맵 중앙에 배치"
+          :subtitle="studio.asset?.name"
+          :disabled="!studio.asset || studio.busy || sitePreview"
+          data-testid="place-center"
+          @click="placeCenter($event)"
+        />
+      </v-list>
+    </v-menu>
     <template v-if="!showScene">
       <WallElevation
         v-if="buildingView === 'wall' && wallFrame"
@@ -135,7 +203,11 @@ const {
       "
       class="facility-empty position-absolute text-center"
     >
-      모델 만들기 → 포트 클릭 또는 Port ID 선택 → 1개 배치
+      {{
+        workspace === 'building'
+          ? '스케치 도구를 선택하고 작업면에 윤곽을 그리세요.'
+          : '모델 만들기 → 포트 클릭 또는 Port ID 선택 → 1개 배치'
+      }}
       <br />
       <small>기존 MGS 노드·포트는 2D 맵에서 편집합니다.</small>
     </div>
@@ -144,17 +216,27 @@ const {
       class="facility-hint position-absolute text-center"
     >
       {{
-        tool === 'opening'
-          ? '벽면 드래그로 개구부 그리기 · Alt 자유 치수 · Esc 취소'
-          : tool === 'door' || tool === 'window'
-            ? '클릭 기본 크기 · 드래그 직접 지정 · Alt 자유 치수 · Esc 취소'
-            : tool === 'place'
-              ? '벽·바닥·천장에 배치 · Alt 바닥 자유 배치 · Esc 취소'
-              : studio.selected
-                ? selectedStructureRole === 'wall' && selectedWall
-                  ? '벽 더블클릭 정면 편집 · 드래그 이동 · X 핸들 길이 조절 · Alt 자유 조절'
-                  : '드래그 이동 · Ctrl 드래그 복사 · 이동 중 Shift 축 고정 · 모서리 크기 조절'
-                : '빈 곳 드래그: 영역 선택 · Shift + 클릭: 추가 또는 해제 · Space + 왼쪽 드래그 또는 휠 버튼 드래그: 화면 이동'
+        tool === 'model'
+          ? (model.modeling.typed.value ||
+              model.modeling.status.value ||
+              '건물 편집 설정에서 치수와 대상을 확인하세요.') + ' · Esc 종료'
+          : tool === 'lighting'
+            ? '조명 설정에서 배치 조건 확인 · Esc 취소'
+            : tool === 'wall'
+              ? '방향 지정 후 치수 입력 · Alt 자유 각도 · Esc 종료'
+              : tool === 'floor' || tool === 'ceiling'
+                ? '드래그 또는 두 점 클릭 · 가로,세로 입력 후 Enter · Esc 취소'
+                : tool === 'opening'
+                  ? '벽면 드래그로 개구부 그리기 · Alt 자유 치수 · Esc 취소'
+                  : tool === 'door' || tool === 'window'
+                    ? '클릭 기본 크기 · 드래그 직접 지정 · Alt 자유 치수 · Esc 취소'
+                    : tool === 'place'
+                      ? '벽·바닥·천장에 배치 · Alt 바닥 자유 배치 · Esc 취소'
+                      : studio.selected
+                        ? selectedStructureRole === 'wall' && selectedWall
+                          ? '벽 더블클릭 정면 편집 · 드래그 이동 · X 핸들 길이 조절 · Alt 자유 조절'
+                          : '드래그 이동 · Ctrl 드래그 복사 · 이동 중 Shift 축 고정 · 모서리 크기 조절'
+                        : '빈 곳 드래그: 영역 선택 · Shift + 클릭: 추가 또는 해제 · Space + 왼쪽 드래그 또는 휠 버튼 드래그: 화면 이동'
       }}
     </div>
   </div>

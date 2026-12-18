@@ -5,7 +5,9 @@
   작성일자: 2026-12-07
 -->
 <script setup lang="ts">
+import { mdiLockOutline, mdiLockOpenVariantOutline, mdiEyeOutline, mdiEyeOffOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
+import ToolButton from '@/shared/ui/ToolButton.vue'
 import type { SceneExplorerEntry } from '@/widgets/facility-studio/model/sceneExplorer.ts'
 import SceneExplorerBranch from '@/widgets/facility-studio/ui/SceneExplorerBranch.vue'
 import type { FacilityWorkspace } from '@/widgets/facility-studio/model/useFacilityWorkspace.ts'
@@ -66,6 +68,29 @@ watch(
       prepend-inner-icon="mgs:search"
       class="mb-2"
     />
+    <template v-if="model.workspace.value === 'building'">
+      <div
+        v-for="level in studio.levels"
+        :key="level"
+        class="d-flex align-center text-caption"
+      >
+        <span class="text-truncate flex-grow-1">{{ level }}</span>
+        <ToolButton
+          size="small"
+          :icon="studio.hiddenLevels.includes(level) ? mdiEyeOffOutline : mdiEyeOutline"
+          :label="level + ' 표시 전환'"
+          :active="!studio.hiddenLevels.includes(level)"
+          @click="studio.toggleLevel(level, 'hidden')"
+        />
+        <ToolButton
+          size="small"
+          :icon="studio.lockedLevels.includes(level) ? mdiLockOutline : mdiLockOpenVariantOutline"
+          :label="level + ' 편집 잠금'"
+          :active="studio.lockedLevels.includes(level)"
+          @click="studio.toggleLevel(level, 'locked')"
+        />
+      </div>
+    </template>
     <SceneExplorerBranch
       v-for="item in filtered"
       :key="item.id"

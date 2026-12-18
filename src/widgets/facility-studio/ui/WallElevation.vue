@@ -7,6 +7,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, nextTick, onMounted } from 'vue'
 import type { WallDoor } from '@bem/map3d'
+import { adjustOpening } from '../lib/openingHandles.ts'
 import { snapToStep } from '../lib/transformSnap'
 
 type Point = { x: number; y: number }
@@ -159,36 +160,7 @@ const move = (event: PointerEvent) => {
     }
     return
   }
-  const window = original.kind === 'window' || original.kind === 'opening'
-  const canLift = window || !!original.modelId
-  const sill = original.sill ?? 0
-  const half = props.width / 2
-  if (!handle) {
-    const limit = half - original.width / 2
-    preview.value = {
-      ...original,
-      offset: dx === 0 ? original.offset : clamp(snap(original.offset + dx), -limit, limit),
-      ...(canLift && dz !== 0
-        ? { sill: clamp(snap(sill + dz), 0, Math.max(0, props.height - original.height)) }
-        : {}),
-    }
-    return
-  }
-  let left = original.offset - original.width / 2
-  let right = original.offset + original.width / 2
-  let bottom = sill
-  let top = sill + original.height
-  if (handle.includes('w')) left = clamp(snap(left + dx), -half, right - 100)
-  if (handle.includes('e')) right = clamp(snap(right + dx), left + 100, half)
-  if (handle.includes('n')) top = clamp(snap(top + dz), bottom + 200, props.height)
-  if (window && handle.includes('s')) bottom = clamp(snap(bottom + dz), 0, top - 200)
-  preview.value = {
-    ...original,
-    offset: (right + left) / 2,
-    width: right - left,
-    height: top - bottom,
-    ...(window ? { sill: bottom } : {}),
-  }
+  preview.value = adjustOpening(props, original, dx, dz, snap, handle)
 }
 
 /** 포인터 조작 결과 확정 */
@@ -453,7 +425,6 @@ onMounted(fitDetails)
           class="mounted-object"
           data-testid="wall-mounted-object"
           :style="objectPosition(item)"
-          v-tooltip="item.name"
           :aria-label="item.name"
           :aria-pressed="selectedObject === item.id"
           :disabled="disabled"
@@ -461,6 +432,10 @@ onMounted(fitDetails)
           @pointerdown="begin($event, item)"
         >
           {{ item.name }}
+          <v-tooltip
+            activator="parent"
+            :text="item.name"
+          />
         </button>
       </div>
     </div>

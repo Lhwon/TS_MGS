@@ -95,7 +95,7 @@ const readBox = ({ mesh, local }: Binding): FacilityPart | undefined => {
 export const prepareWallSplit = (
   source: FacilityInstance,
   bindings: Binding[],
-  hit: THREE.Intersection,
+  hit: Pick<THREE.Intersection, 'object' | 'instanceId'>,
 ) => {
   if (
     source.portId ||
@@ -150,6 +150,8 @@ export const prepareWallSplit = (
       z: position.z * scale.z - height / 2,
     }),
   }
+  if (source.solid && !rest.length)
+    wall.wallSource = { ...source.solid, turn: wall.rotation - source.rotation }
   // GLB 단정밀도 좌표 변환에서 생기는 밀리미터 미만의 표기 잡음 제거
   for (const vector of [wall.position, asset.parts[0].size]) {
     for (const axis of ['x', 'y', 'z'] as const) vector[axis] = Math.round(vector[axis] * 100) / 100

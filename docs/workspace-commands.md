@@ -152,47 +152,62 @@
 
 ## 3D 리본 명령 42개 위치 · 고유 ID 39개
 
-| 기존 분류                      | 명령 ID                       | 기능               | 현재 위치                            |
-| ------------------------------ | ----------------------------- | ------------------ | ------------------------------------ |
-| File › 설계 프로젝트 파일 작업 | scene.project-open            | 설계 프로젝트 열기 | 메뉴 › File · 왼쪽 File 도구         |
-| File › 설계 프로젝트 파일 작업 | scene.project-open-folder     | 3D 폴더 열기       | 메뉴 › File · 왼쪽 File 도구         |
-| File › 설계 프로젝트 파일 작업 | scene.project-save            | 설계 프로젝트 저장 | 메뉴 › File · 왼쪽 File 도구 · 헤더  |
-| File › 설계 프로젝트 파일 작업 | scene.export                  | 3D 데이터 추출     | 메뉴 › File · 왼쪽 File 도구         |
-| View                           | scene.scene-fit               | 전체 보기          | 메뉴 › View · 왼쪽 View 도구         |
-| View                           | scene.scene-top               | 위에서 보기        | 메뉴 › View · 왼쪽 View 도구         |
-| View                           | scene.facility-grid-toggle    | 격자 표시          | 메뉴 › View · 왼쪽 View 도구         |
-| View                           | scene.preview                 | 현장 미리보기      | 메뉴 › View · 왼쪽 View 도구         |
-| Facility                       | scene.catalog                 | GLB 모델 카탈로그  | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.designer                | 새 모델 디자인     | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.model-edit              | 선택 모델 편집     | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.tool-place              | 바닥 배치          | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.tool-port               | 포트 클릭 배치     | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.place-center            | 중앙 배치          | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Facility                       | scene.workspace.equipment     | 설비 배치          | 메뉴 › Facility · 왼쪽 Facility 도구 |
-| Building                       | scene.catalog                 | GLB 모델 카탈로그  | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.wall-mount-tool         | 벽에 부착          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.ceiling-display         | 천장 표시          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.building-view.structure | 구조 배치          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.building-view.wall      | 벽 정면            | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.building-view.ceiling   | 천장 배치도        | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.interior-wall           | 벽 그리기          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.floor-rectangle         | 사각 바닥          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.floor-polygon           | 다각형 바닥        | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.floor-marking           | 도형               | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.place-ceiling           | 천장 그리기        | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.interior-layout         | 도면 불러오기      | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.interior-door           | 문 붙이기          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.interior-window         | 창문 붙이기        | 메뉴 › Building · 왼쪽 Building 도구 |
-| Building                       | scene.workspace.building      | 건물 편집          | 메뉴 › Building · 왼쪽 Building 도구 |
-| Lighting                       | scene.catalog                 | GLB 모델 카탈로그  | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
-| Lighting                       | scene.light-place             | 조명 배치          | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
-| Lighting                       | scene.light-edit              | 조명 편집          | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
-| Lighting                       | scene.preview                 | 조명 미리보기      | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
-| Tools                          | scene.tool-select             | 선택               | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.scene-undo              | 실행 취소          | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.scene-redo              | 다시 실행          | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.measure-tool            | 치수 확인          | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.focus-selection         | 선택 보기          | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.duplicate               | 복제               | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Tools                          | scene.remove                  | 배치 삭제          | 메뉴 › Tools · 왼쪽 Tools 도구       |
-| Help › 튜토리얼                | scene.tutorial                | 튜토리얼           | 메뉴 › Help · 왼쪽 Help 도구         |
+| 기존 분류                      | 명령 ID                       | 기능                   | 현재 위치                            |
+| ------------------------------ | ----------------------------- | ---------------------- | ------------------------------------ |
+| File › 설계 프로젝트 파일 작업 | scene.project-open            | 설계 프로젝트 열기     | 메뉴 › File · 왼쪽 File 도구         |
+| File › 설계 프로젝트 파일 작업 | scene.project-open-folder     | 3D 폴더 열기           | 메뉴 › File · 왼쪽 File 도구         |
+| File › 설계 프로젝트 파일 작업 | scene.project-save            | 설계 프로젝트 저장     | 메뉴 › File · 왼쪽 File 도구 · 헤더  |
+| File › 설계 프로젝트 파일 작업 | scene.export                  | 3D 데이터 추출         | 메뉴 › File · 왼쪽 File 도구         |
+| View                           | scene.scene-fit               | 전체 보기              | 3D 작업 영역 우측 상단               |
+| View                           | scene.scene-top               | 위에서 보기            | 3D 작업 영역 우측 상단               |
+| View                           | scene.facility-grid-toggle    | 격자 표시              | 3D 작업 영역 우측 상단               |
+| View                           | scene.preview                 | 현장 미리보기          | 메뉴 › View                          |
+| Facility                       | scene.catalog                 | GLB 모델 카탈로그      | 메뉴 › Facility · 왼쪽 Facility 도구 |
+| Facility                       | scene.designer                | 새 모델 디자인         | 메뉴 › Facility · 왼쪽 Facility 도구 |
+| Facility                       | scene.model-edit              | 선택 모델 편집         | 메뉴 › Facility · 왼쪽 Facility 도구 |
+| Facility                       | scene.place-center            | 맵 중앙에 배치         | 설비 배치 화면 우클릭                |
+| Facility                       | scene.workspace.equipment     | 설비 배치              | 메뉴 › Facility · 왼쪽 Facility 도구 |
+| Building                       | scene.model-pick              | 요소 선택              | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-line              | 선                     | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-rectangle         | 사각형                 | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-circle            | 원                     | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-polygon           | 다각형                 | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-arc               | 호                     | 메뉴 › Building › 스케치             |
+| Building                       | scene.model-pull              | 밀기/당기기            | 메뉴 › Building › 가공               |
+| Building                       | scene.model-offset            | 옵셋                   | 메뉴 › Building › 가공               |
+| Building                       | scene.model-move              | 이동                   | 메뉴 › Building › 변환               |
+| Building                       | scene.model-rotate            | 회전                   | 메뉴 › Building › 변환               |
+| Building                       | scene.model-array             | 배열                   | 메뉴 › Building › 변환               |
+| Building                       | scene.catalog                 | 건축 요소 라이브러리   | 메뉴 › Building                      |
+| Building                       | scene.interior-layout         | 도면 불러오기          | 메뉴 › Building                      |
+| Building                       | scene.interior-wall           | 벽체                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.floor-rectangle         | 바닥                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.place-ceiling           | 천장                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.floor-marking           | 도형                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.interior-opening        | 개구부                 | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.interior-door           | 문                     | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.interior-window         | 창문                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.wall-mount-tool         | 모델 부착              | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.building-view.structure | 3D                     | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.building-view.wall      | 입면                   | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.building-view.ceiling   | 천장도                 | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.ceiling-display         | 천장 표시              | 왼쪽 건축 요소 · 편집 시점           |
+| Building                       | scene.workspace.building      | 건물 편집              | 왼쪽 작업 공간 전환                  |
+| Building                       | scene.solid-profile           | 건물 단면 돌출 및 절삭 | 공통 명령 · AI 에이전트              |
+| Building                       | scene.solid-array             | 건물 입체 배열         | 공통 명령 · AI 에이전트              |
+| Lighting                       | scene.catalog                 | 조명 모델 선택         | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-place             | 단일                   | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-line              | 직선 등간격 배치       | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-grid              | 영역 및 천장 배치      | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-path              | 경로 등간격 배치       | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-aim               | 선택 조명 방향 지정    | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.light-edit              | 조명 편집              | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Lighting                       | scene.preview                 | 조명 미리보기          | 메뉴 › Lighting · 왼쪽 Lighting 도구 |
+| Tools                          | scene.tool-select             | 선택                   | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.scene-undo              | 실행 취소              | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.scene-redo              | 다시 실행              | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.measure-tool            | 치수 확인              | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.focus-selection         | 선택 보기              | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.duplicate               | 복제                   | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Tools                          | scene.remove                  | 배치 삭제              | 메뉴 › Tools · 왼쪽 Tools 도구       |
+| Help › 튜토리얼                | scene.tutorial                | 튜토리얼               | 메뉴 › Help · 왼쪽 Help 도구         |

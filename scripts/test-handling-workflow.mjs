@@ -74,6 +74,10 @@ try {
   for (const id of assets) {
     await page.getByTestId('default-catalog').click()
     await page.getByTestId(`catalog-model-${id}`).click()
+    await page
+      .getByTestId('facility-canvas')
+      .locator('canvas[data-engine]')
+      .click({ button: 'right' })
     await page.getByTestId('place-center').click()
     // Promise 자체를 완료로 보는 실행 환경에서도 실제 배치 ID가 확인될 때까지 동기 검사
     const placed = await page.waitForFunction((assetId) => {

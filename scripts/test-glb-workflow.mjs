@@ -90,8 +90,11 @@ try {
     const THREE = await import(url)
     const previous = THREE.Scene.prototype.onBeforeRender
     THREE.Scene.prototype.onBeforeRender = (renderer, scene, camera, ...rest) => {
-      if (scene.children.some(({ type }) => type === 'GridHelper'))
-        window.__facilityView = { THREE, scene, camera, renderer }
+      if (scene.children.some(({ type }) => type === 'GridHelper')) {
+        const view = { THREE, scene, camera, renderer }
+        if (renderer.domElement.closest('.designer-preview')) window.__sketchView = view
+        else window.__facilityView = view
+      }
       if (
         camera.isOrthographicCamera &&
         renderer.domElement.getAttribute('aria-label')?.startsWith('지도 편집 영역')
@@ -189,7 +192,14 @@ try {
   })
   for (const name of ['File', 'View', 'Building', 'Lighting', 'Tools', 'Facility']) {
     await selectRibbon(name)
-    await page.getByRole('toolbar', { name: name + ' 명령', exact: true }).waitFor()
+    const toolbar = page.getByRole('toolbar', { name: name + ' 명령', exact: true })
+    await toolbar.waitFor()
+    if (name === 'View') {
+      assert.equal(await toolbar.getByRole('button').count(), 1)
+      await toolbar.getByRole('button', { name: '현장 미리보기', exact: true }).waitFor()
+      for (const id of ['scene-fit', 'scene-top', 'facility-grid-toggle'])
+        await page.getByTestId(id).waitFor()
+    }
   }
   // 빈 장면에서 자동으로 접힌 속성 패널을 먼저 열어 두 패널의 너비 복원 기준 확보
   if (!(await page.getByRole('separator', { name: '속성 패널 너비' }).isVisible()))
@@ -522,9 +532,9 @@ try {
   assert.match(model.id, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
   assert.equal(model.sourceName, 'robot.glb')
   await page.getByTestId('scene-fit').click()
-  /** 모델 끌어놓기 재현 */
-  const dragModelTo = async (x, y, assetId = model.id) => {
-    const targetPosition = await page.evaluate(
+  /** 지도 좌표를 배치용 캔버스 좌표로 변환 */
+  const projectPlacement = (x, y) =>
+    page.evaluate(
       ({ x, y }) => {
         const { renderer, camera, THREE } = window.__facilityView
         camera.updateMatrixWorld()
@@ -534,6 +544,9 @@ try {
       },
       { x, y },
     )
+  /** 모델 끌어놓기 재현 */
+  const dragModelTo = async (x, y, assetId = model.id) => {
+    const targetPosition = await projectPlacement(x, y)
     await catalog
       .getByTestId(`catalog-model-${assetId}`)
       .dragTo(viewport.locator('canvas[data-engine]'), { targetPosition })
@@ -551,6 +564,25 @@ try {
   assert.equal(portPlacement.portId, 'PORT-10')
   assert.deepEqual(portPlacement.position, { x: 5300, y: 13500, z: 0 })
   await page.getByTestId('scene-undo').click()
+
+  // 모델 선택 후 클릭해도 끌어놓기와 같은 포트에 연결하고 Alt로만 연결 생략
+  for (const free of [false, true]) {
+    await catalog.getByTestId(`catalog-model-${model.id}`).click()
+    await catalog.waitFor({ state: 'hidden' })
+    await viewport
+      .locator('canvas[data-engine]')
+      .click({ position: await projectPlacement(5300, 13500), modifiers: free ? ['Alt'] : [] })
+    const clicked = await page.evaluate(
+      async () =>
+        (await import('/src/features/facility-editor/model/studio.ts')).useFacilityEditor()
+          .selected,
+    )
+    assert.equal(clicked.assetId, model.id)
+    assert.equal(clicked.portId, free ? undefined : portPlacement.portId)
+    if (!free) assert.deepEqual(clicked.position, portPlacement.position)
+    await page.getByTestId('scene-undo').click()
+    await page.getByTestId('default-catalog').click()
+  }
 
   await catalog.getByTestId('catalog-select').click()
   assert.equal(await catalog.getByRole('checkbox', { name: /Catalog Robot/ }).isDisabled(), true)
@@ -855,6 +887,7 @@ try {
   const originalGlb = project.assets.find(({ id }) => id === model.id)
   const tinySize = { x: 2.5, y: 2, z: 2.14400005341 }
   await replaceLibrary([{ ...originalGlb, glb: { ...originalGlb.glb, size: tinySize } }])
+  await viewport.locator('canvas[data-engine]').click({ button: 'right' })
   await page.getByTestId('place-center').click()
   const targetSize = { x: 1400, y: 1600, z: 2500 }
   for (const [axis, mm] of Object.entries(targetSize))
@@ -898,6 +931,7 @@ try {
     })),
   }
   await replaceLibrary([door])
+  await viewport.locator('canvas[data-engine]').click({ button: 'right' })
   await page.getByTestId('place-center').click()
   await page.getByTestId('direct-x-min').waitFor()
   await page.getByTestId('selection-focus').click()
@@ -962,8 +996,8 @@ try {
     )
   const drawWall = page.getByTestId('interior-wall')
   await drawWall.click()
-  await page.getByTestId('wall-thickness').fill('210')
-  await page.getByTestId('wall-height').fill('3000')
+  await page.getByTestId('wall-thickness').locator('input').fill('210')
+  await page.getByTestId('wall-height').locator('input').fill('3000')
   await page.mouse.click(...(await screenPoint([6000, 6000, 0])))
   await page.getByText('벽의 끝점을 클릭하세요.', { exact: true }).waitFor()
   assert.equal(await assetCount(), 0)
@@ -1398,7 +1432,9 @@ try {
   )
   await page.getByTestId('facility-equipment-mode').click()
   assert.equal(await page.getByTestId('building-structure-view').count(), 0)
-  await page.getByTestId('tool-place').waitFor()
+  await page.getByTestId('new-model').waitFor()
+  for (const id of ['tool-place', 'tool-port', 'place-center'])
+    assert.equal(await page.getByTestId(id).count(), 0)
   /** 건물 편집 모드 검증 */
   const expectBuildingView = (full, ceilingOutline = false) =>
     page.waitForFunction(
@@ -1768,6 +1804,8 @@ try {
       lights.every((light) => light.visible && light.layers.mask === 0)
     )
   })
+  // 조명 전환 시 바닥 반사와 그림자 셰이더의 깊이 텍스처 연결 검증
+  assert.equal(await page.evaluate(() => window.__facilityView.renderer.getContext().getError()), 0)
   const bakedId = await page.evaluate(
     () =>
       window.__facilityView.scene.getObjectByName('Lighting fixture floor').material.lightMap.uuid,
@@ -1952,6 +1990,14 @@ try {
     const cut = (await placed()).wallDoors[0]
     assert.equal(cut.kind, 'opening')
     assert.deepEqual([cut.width, cut.height, cut.sill, cut.offset], [2000, 1500, 500, 0])
+    // 회전된 벽의 오른쪽 조절점만 이동한 뒤 원래 절삭 치수로 복원
+    await page.getByTestId('opening-3d-e').hover()
+    await page.mouse.down()
+    await page.mouse.move(...(await wallPoint(1500, 1250)), { steps: 5 })
+    await page.mouse.up()
+    const expanded = (await placed()).wallDoors[0]
+    assert.deepEqual([expanded.width, expanded.offset], [2500, 250])
+    await page.getByTestId('scene-undo').click()
     await page.getByTestId('scene-undo').click()
     await page.getByTestId('scene-redo').click()
     await page.evaluate(async () => {
@@ -2241,10 +2287,547 @@ try {
     assert.equal(await page.getByTestId('wall-mount-tool').getAttribute('aria-pressed'), 'false')
   }
 
+  // 제작 화면의 치수와 배치된 모델의 공유 데이터 일치 검증
+  {
+    await page.getByTestId('facility-equipment-mode').click()
+    await selectRibbon('Facility')
+    await replaceLibrary([])
+    await page.getByTestId('scene-top').click()
+    await page.getByTestId('scene-fit').click()
+    await page.getByTestId('new-model').click()
+    const preview = page.getByTestId('designer-preview')
+    await preview.locator('canvas').waitFor()
+    await page.waitForFunction(() => !!window.__sketchView)
+    /** 제작 화면의 모델 좌표를 실제 마우스 입력 위치로 투영 */
+    const projectPoint = async (xyz) =>
+      page.evaluate((values) => {
+        const { THREE, renderer, camera } = window.__sketchView
+        const point = new THREE.Vector3(...values).multiplyScalar(0.001).project(camera)
+        const box = renderer.domElement.getBoundingClientRect()
+        return [
+          box.left + ((1 + point.x) * box.width) / 2,
+          box.top + ((1 - point.y) * box.height) / 2,
+        ]
+      }, xyz)
+    /** 평면 위에서 스케치 또는 면 이동 동작 재현 */
+    const drawProfile = async (mode, from, to, abort = false) => {
+      await page.getByTestId('sketch-' + mode).click()
+      await page.mouse.move(...(await projectPoint(from)))
+      await page.mouse.down()
+      await page.mouse.move(...(await projectPoint(to)), { steps: 8 })
+      await page.getByTestId('sketch-guide').filter({ hasText: /mm/ }).waitFor({ timeout: 4000 })
+      if (abort) await page.keyboard.press('Escape')
+      await page.mouse.up()
+    }
+    const depth = page.getByTestId('sketch-depth').locator('input')
+    await depth.fill('200')
+    await drawProfile('rectangle', [-600, -400, 0], [600, 400, 0])
+    /** 현재 선택한 부품의 축별 치수 조회 */
+    const size = async (axis) =>
+      Number(
+        await page
+          .getByTestId('part-size-' + axis)
+          .locator('input')
+          .inputValue(),
+      )
+    assert.equal(await size('z'), 200)
+    await drawProfile('pull', [0, 0, 200], [0, 0, 430])
+    assert.equal(await size('z'), 430)
+    const base =
+      Number(await page.getByTestId('part-position-z').locator('input').inputValue()) -
+      (await size('z')) / 2
+    assert.ok(Math.abs(base) < 0.01)
+    await page.getByTestId('designer-undo').click()
+    assert.equal(await size('z'), 200)
+    // 옆면을 기준으로 돌출한 원통 중심이 높이의 절반만큼 바깥으로 이동하는지 검증
+    await drawProfile('circle', [0, -400, 100], [100, -400, 100])
+    assert.equal(
+      Number(await page.getByTestId('part-position-y').locator('input').inputValue()),
+      -500,
+    )
+    await page.getByTestId('designer-undo').click()
+    await drawProfile('circle', [0, 0, 200], [200, 0, 200], true)
+    assert.equal(await page.getByTestId('designer-part-count').textContent(), '1')
+    await depth.fill('340')
+    await drawProfile('circle', [0, 0, 200], [200, 0, 200])
+    assert.equal(await size('x'), await size('y'))
+    assert.equal(await size('z'), 340)
+    assert.equal(await page.getByTestId('designer-part-count').textContent(), '2')
+    assert.equal(
+      Number(await page.getByTestId('part-position-z').locator('input').inputValue()),
+      370,
+    )
+    await page.screenshot({ path: path.join(output, 'designed.png') })
+    await page.getByTestId('model-apply-place').click()
+    await page.getByTestId('model-designer').waitFor({ state: 'hidden' })
+    await page.getByTestId('facility-canvas').locator('canvas[data-engine]').click()
+    const result = await page.evaluate(async () => {
+      const studio = (
+        await import('/src/features/facility-editor/model/studio.ts')
+      ).useFacilityEditor()
+      return studio.document.assets.find((a) => a.id === studio.selected?.assetId)?.parts
+    })
+    assert.deepEqual(
+      result.map((item) => item.shape),
+      ['box', 'cylinder'],
+    )
+    assert.deepEqual(result[0].size, { x: 1200, y: 800, z: 200 })
+    assert.deepEqual(result[1].size, { x: 400, y: 400, z: 340 })
+  }
+
+  // 평면 치수 입력과 연속 벽, 사각 벽 및 천장 일괄 배치 검증
+  {
+    await replaceLibrary(lightingProject.assets.filter((asset) => asset.id === 'light-0'))
+    await page.getByTestId('facility-building-mode').click()
+    await selectRibbon('Building')
+    await page.getByTestId('scene-top').click()
+    await page.getByTestId('scene-fit').click()
+    /** 현재 문서의 배치와 부착 관계 조회 */
+    const instances = () =>
+      page.evaluate(async () => {
+        const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+        return useFacilityEditor().document.instances
+      })
+    /** 시작점 클릭 후 임시 치수가 표시된 캔버스에 실측값 입력 */
+    const enterSize = async (x, y, value) => {
+      await page.mouse.move(...(await screenPoint([x, y, 0])), { steps: 4 })
+      const guide = page.getByTestId('plan-dimensions')
+      await guide.filter({ hasText: /mm/ }).waitFor()
+      await page.keyboard.type(value)
+      await guide.filter({ hasText: 'Enter 확정' }).waitFor()
+      await page.keyboard.press('Enter')
+    }
+    await page.getByTestId('interior-wall').click()
+    await page.getByTestId('wall-chain').click()
+    await page.mouse.click(...(await screenPoint([9000, 10000, 0])))
+    await enterSize(15000, 10400, '6400')
+    await enterSize(15500, 17000, '4800')
+    const walls = await instances()
+    assert.equal(walls.length, 2)
+    assert.equal(walls[1].rotation, 90)
+    assert.equal(walls[1].position.x, walls[0].position.x + 3200)
+    await page.getByTestId('wall-rectangle').click()
+    await page.mouse.click(...(await screenPoint([19000, 8000, 0])))
+    await enterSize(28000, 14300, '10000,6000')
+    assert.deepEqual(
+      (await instances())
+        .slice(2)
+        .map((w) => Math.round(w.scale.x * 3000))
+        .sort((a, b) => a - b),
+      [6000, 6000, 10000, 10000],
+    )
+    await page.getByTestId('scene-undo').click()
+    assert.equal((await instances()).length, 2)
+    await page.getByTestId('scene-redo').click()
+    assert.equal((await instances()).length, 6)
+    for (const tool of ['floor-rectangle', 'place-ceiling']) {
+      await page.getByTestId(tool).click()
+      await page.mouse.click(...(await screenPoint([6000, 6000, 0])))
+      await enterSize(18000, 13000, '12000,8000')
+      if (tool === 'floor-rectangle')
+        assert.equal(await page.getByTestId('floor-width').locator('input').inputValue(), '12000')
+    }
+    const ceiling = await placed()
+    assert.equal(ceiling.cutawayRole, 'ceiling')
+    assert.equal(ceiling.scale.y * 3000, 8000)
+    await selectRibbon('Lighting')
+    await page.getByTestId('lamp-ceiling').click()
+    await page.getByRole('listbox').getByRole('option').first().click()
+    await page.getByTestId('light-fill-ceiling').click()
+    /** 천장에 실제 연결된 조명만 조회 */
+    const attached = async () =>
+      (await instances()).filter((item) => item.attachedTo === ceiling.id)
+    assert.equal((await attached()).length, 24)
+    await page.getByTestId('light-brightness').locator('input').fill('65')
+    await page.getByTestId('lamps-apply').click()
+    assert.ok((await attached()).every((item) => item.light.brightness === 65))
+    await page.getByTestId('scene-undo').click()
+    assert.equal((await attached()).length, 24)
+    await page.getByTestId('scene-undo').click()
+    assert.equal((await attached()).length, 0)
+  }
+
+  // 리본에서 그린 윤곽이 실제 입체와 가공 이력으로 저장되는지 검증
+  {
+    await replaceLibrary([])
+    await selectRibbon('Building')
+    await page.getByTestId('scene-top').click()
+    const panel = page.getByRole('toolbar', { name: 'Building 명령', exact: true })
+    for (const id of [
+      'interior-wall',
+      'interior-door',
+      'floor-rectangle',
+      'place-ceiling',
+      'building-wall-view',
+    ]) {
+      assert.equal(await panel.getByTestId(id).count(), 0)
+      await page.getByTestId(id).waitFor()
+    }
+    const canvas = facilityCanvas.locator('canvas').first()
+    const bounds = await canvas.boundingBox()
+    const x = Math.round(bounds.x + bounds.width / 2)
+    const y = Math.round(bounds.y + bounds.height / 2)
+    /** 도구의 실측 입력값 변경과 반영 */
+    const setSize = async (id, size) => {
+      const input = page.getByTestId(id).locator('input').first()
+      await input.fill(String(size))
+      await input.blur()
+    }
+    await panel.getByTestId('building-rectangle').click()
+    await setSize('building-depth', 1600)
+    await page.mouse.click(x, y)
+    await page.keyboard.type('6000,4000')
+    await page.keyboard.press('Enter')
+    await page.getByTestId('solid-properties').waitFor()
+    const part = await placed()
+    assert.equal(part.solid.features[0].depth, 1600)
+    await panel.getByTestId('building-pull').click()
+    await setSize('building-depth', 2200)
+    await page.getByTestId('building-apply').click()
+    await page.getByTestId('building-input').waitFor({ state: 'hidden' })
+    const raised = await placed()
+    assert.equal(raised.id, part.id)
+    assert.equal(raised.solid.features[0].depth, 2200)
+    await page.waitForFunction((id) => {
+      let found = false
+      window.__facilityView.scene.traverse((obj) => {
+        if (obj.userData.ids?.includes(id) && obj.isInstancedMesh) found = true
+      })
+      return found
+    }, part.id)
+    await panel.getByTestId('building-circle').click()
+    await page.getByTestId('building-operation').locator('.v-field').click()
+    await page.getByRole('option', { name: '관통', exact: true }).click()
+    const middle = await screenPoint([part.position.x, part.position.y, 2200])
+    await page.mouse.click(...middle)
+    await page.keyboard.type('800')
+    await page.keyboard.press('Enter')
+    await page.getByTestId('building-input').waitFor({ state: 'hidden', timeout: 8000 })
+    const opened = await placed()
+    assert.equal(opened.solid.features.length, 2)
+    assert.ok(opened.solid.features[1].cut)
+    assert.equal(opened.solid.features[1].through, true)
+    const { computeMeshVolume } = await import('three-bvh-csg')
+    const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
+    const glb = await page.evaluate(async () => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      const studio = useFacilityEditor()
+      return studio.document.assets.find((a) => a.id === studio.selected.assetId).glb.data
+    })
+    const bytes = Buffer.from(glb, 'base64')
+    const decoded = await new GLTFLoader().parseAsync(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      '',
+    )
+    const volume = computeMeshVolume(decoded.scene.children[0]) * 1e9
+    assert.ok(
+      Math.abs(volume - (6000 * 4000 - Math.PI * 800 ** 2) * 2200) < 6000 * 4000 * 2200 * 0.001,
+    )
+    // 기존 관통 가공보다 큰 높이로 변경한 뒤 윗면과 관통 깊이 및 복원 결과 확인
+    await panel.getByTestId('building-pull').click()
+    await setSize('building-depth', 9000)
+    await page.getByTestId('building-apply').click()
+    await page.getByTestId('building-input').waitFor({ state: 'hidden' })
+    const edited = await placed()
+    assert.ok(Math.abs(edited.solid.features[1].origin.z - 9000) < 0.1)
+    assert.ok(edited.solid.features[1].depth > 9000)
+    await page.getByTestId('scene-undo').click()
+    assert.equal(await placed(), undefined)
+    await page.locator(`[data-scene-id="${opened.id}"]`).click()
+    assert.deepEqual((await placed()).solid, opened.solid)
+    await panel.getByTestId('building-array').click()
+    await setSize('building-dx', 7500)
+    await page.getByTestId('building-apply').click()
+    assert.equal(await page.getByTestId('instance-count').textContent(), '2')
+    await page.getByTestId('scene-undo').click()
+    assert.equal(await page.getByTestId('instance-count').textContent(), '1')
+    await page.getByTestId('scene-redo').click()
+    await page.getByTestId('scene-fit').click()
+    await page.screenshot({ path: path.join(output, 'building-solids.png') })
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      ribbonCommand('File', 'scene-save'),
+    ])
+    const saved = await readSceneDownload(download)
+    assert.equal(saved.project.instances.length, 2)
+    assert.equal(saved.project.instances[0].solid.features.length, 2)
+    const embedded = embeddedFixture(saved)
+    await fs.writeFile(path.join(output, 'solid-roundtrip.json'), JSON.stringify(embedded))
+    await page.evaluate(async (doc) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      useFacilityEditor().load(JSON.stringify(doc), 'solid-roundtrip.json')
+    }, embedded)
+    await page.getByRole('button', { name: '기준층 편집 잠금' }).click()
+    const protectedEdit = await page.evaluate(async () => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      const studio = useFacilityEditor()
+      const original = studio.document
+      try {
+        studio.updateInstance(original.instances[0].id, { name: '변경' })
+      } catch {
+        return original === studio.document && studio.past.length === 0
+      }
+      return false
+    })
+    assert.equal(protectedEdit, true)
+
+    /** 새 GLB가 장면에 반영된 후 실제 치수 반환 */
+    const renderedSize = async (item) => {
+      const size = await page.evaluate(async (assetId) => {
+        const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+        return useFacilityEditor().document.assets.find((asset) => asset.id === assetId).glb.size
+      }, item.assetId)
+      await page.waitForFunction(
+        ({ id, size }) => {
+          const { scene, THREE } = window.__facilityView
+          let found = false
+          scene.traverse((obj) => {
+            if (!obj.isInstancedMesh || !obj.userData.ids?.includes(id)) return
+            const box = new THREE.Box3().setFromObject(obj)
+            const extent = box.getSize(new THREE.Vector3()).multiplyScalar(1000)
+            found ||= extent.distanceTo(size) < 1
+          })
+          return found
+        },
+        { id: item.id, size },
+      )
+      return size
+    }
+
+    /** 입력 확정 후 비동기 메시 교체 대기 */
+    const applyEdit = async () => {
+      await page.getByTestId('building-apply').click()
+      await page.getByTestId('building-input').waitFor({ state: 'hidden' })
+      return placed()
+    }
+
+    // 관통 구멍의 모서리 근처에 생기는 짧은 삼각형이 선택 면의 꼭짓점을 없애지 않는지 검증
+    const innerFaces = await page.evaluate(async () => {
+      const { THREE } = window.__facilityView
+      const { buildSolid, moveSolidFace } =
+        await import('/src/entities/facility/lib/buildingSolid.ts')
+      const { faceRegion } = await import('/src/entities/facility/lib/buildingFace.ts')
+      const { profileSelection } =
+        await import('/src/widgets/facility-studio/lib/buildingProjection.ts')
+      const rectangle = (width, height) => [
+        { x: 0, y: 0 },
+        { x: width, y: 0 },
+        { x: width, y: height },
+        { x: 0, y: height },
+      ]
+      const base = {
+        origin: { x: -3500, y: -2250, z: 0 },
+        normal: { x: 0, y: 0, z: 1 },
+        horizontal: { x: 1, y: 0, z: 0 },
+        points: rectangle(7000, 4500),
+        cut: false,
+        inset: 0,
+        depth: 3000,
+      }
+      const hole = {
+        ...base,
+        origin: { x: -500, y: -500, z: 3000 },
+        points: rectangle(1000, 1000),
+        depth: 4000,
+        cut: true,
+      }
+      const features = [base, hole]
+      const part = { id: 'test', position: new THREE.Vector3(), rotation: 0, solid: { features } }
+      const edge = [new THREE.Vector3(-500, -500, 3000), new THREE.Vector3(-500, 500, 3000)]
+      const boundary = profileSelection(part, { id: part.id, kind: 'edge', edge })
+      const geometry = buildSolid(features)
+      const face = faceRegion(
+        geometry,
+        new THREE.Matrix4(),
+        new THREE.Vector3(-500, 0, 1430),
+        new THREE.Vector3(1, 0, 0),
+      )
+      geometry.dispose()
+      const ranges = [-100, 100].map((distance) => {
+        const result = buildSolid(moveSolidFace(features, face, distance, part))
+        const mesh = new THREE.Mesh(result)
+        const hits = [100, 1500, 2900].map(
+          (z) =>
+            new THREE.Raycaster(
+              new THREE.Vector3(0, 0, z),
+              new THREE.Vector3(-1, 0, 0),
+            ).intersectObject(mesh)[0]?.distance,
+        )
+        mesh.material.dispose()
+        result.dispose()
+        return hits
+      })
+      return { ranges, boundary }
+    })
+    assert.deepEqual(innerFaces.boundary, { index: 1, indices: [0, 3] })
+    for (const [i, expected] of [600, 400].entries()) {
+      assert.ok(innerFaces.ranges[i].every((value) => Math.abs(value - expected) < 0.01))
+    }
+
+    // 여섯 방향에서 선택한 면만 이동하고 반대쪽 기준면 유지
+    await replaceLibrary([])
+    await selectRibbon('Building')
+    await page.getByTestId('scene-top').click()
+    await panel.getByTestId('building-rectangle').click()
+    await setSize('building-depth', 3000)
+    await page.mouse.click(x, y)
+    await page.keyboard.type('7000,4500')
+    await page.keyboard.press('Enter')
+    await page.getByTestId('solid-properties').waitFor()
+    await page.getByTestId('scene-fit').click()
+    for (const axis of ['y', 'x', 'z']) {
+      for (const sign of [-1, 1]) {
+        const before = await placed()
+        const size = await renderedSize(before)
+        const point = { ...before.position }
+        point.z += size.z / 2
+        point[axis] += (sign * size[axis]) / 2
+        await panel.getByTestId('building-pull').click()
+        await page.getByTestId(`building-view-${axis}-${sign}`).click()
+        await page.mouse.click(...(await screenPoint([point.x, point.y, point.z])))
+        await setSize('building-shift', sign * 300)
+        const after = await applyEdit()
+        const actual = await renderedSize(after)
+        assert.equal(after.id, before.id)
+        assert.ok(Math.abs(actual[axis] - size[axis] - sign * 300) < 0.01)
+        const shift = axis === 'z' ? (sign < 0 ? 300 : 0) : 150
+        assert.ok(Math.abs(after.position[axis] - before.position[axis] - shift) < 0.01)
+      }
+    }
+
+    // 원호 벽체의 여러 분할면을 가로지르는 개구부와 외경 편집 검증
+    await replaceLibrary([])
+    await selectRibbon('Building')
+    await page.getByTestId('scene-top').click()
+    await panel.getByTestId('building-arc').click()
+    await page.getByTestId('arc-wall').getByRole('checkbox').check({ force: true })
+    await setSize('building-width', 250)
+    await setSize('building-depth', 3400)
+    await page.mouse.click(x, y)
+    for (const input of ['4000,-4000', '4000,4000']) {
+      await page.keyboard.type(input)
+      await page.keyboard.press('Enter')
+    }
+    await page.getByTestId('solid-properties').waitFor()
+    await page.getByTestId('scene-fit').click()
+    const arc = await placed()
+    const size = await renderedSize(arc)
+    const center = arc.position
+    const onArc = (z) => screenPoint([center.x + 180, center.y - size.y / 2, z])
+    await page.getByTestId('interior-opening').click()
+    await page.mouse.click(...(await onArc(1400)))
+    await setSize('opening-width', 1600)
+    await setSize('opening-height', 1300)
+    await setSize('opening-sill', 950)
+    const cut = await applyEdit()
+    assert.equal(cut.solid.features[1].opening.width, 1600)
+    await page.getByTestId('solid-properties').locator('summary').click()
+    await page.getByTestId('edit-solid-opening').click()
+    await setSize('opening-width', 2000)
+    const adjusted = await applyEdit()
+    assert.equal(adjusted.solid.features[1].opening.width, 2000)
+    await renderedSize(adjusted)
+    await panel.getByTestId('building-pull').click()
+    await page.mouse.click(...(await onArc(2700)))
+    await page.getByTestId('building-radial').waitFor()
+    await setSize('building-shift', 300)
+    const enlarged = await applyEdit()
+    assert.equal(enlarged.id, arc.id)
+    assert.equal(enlarged.solid.features.length, 2)
+    assert.deepEqual(enlarged.solid.features[1].opening, adjusted.solid.features[1].opening)
+    const larger = await renderedSize(enlarged)
+    assert.ok(Math.abs(larger.x - size.x - 600) < 1)
+    const occluded = await page.evaluate(({ id, position }) => {
+      const { scene, THREE } = window.__facilityView
+      const bodies = []
+      scene.traverse((obj) => {
+        if (obj.isInstancedMesh && obj.userData.ids?.includes(id)) bodies.push(obj)
+      })
+      return [500, 1500, 2700].map((z) => {
+        const start = new THREE.Vector3(position.x / 1000, position.y / 1000 - 5, z / 1000)
+        return (
+          new THREE.Raycaster(start, new THREE.Vector3(0, 1, 0)).intersectObjects(bodies).length > 0
+        )
+      })
+    }, enlarged)
+    assert.deepEqual(occluded, [true, false, true])
+    await page.screenshot({ path: path.join(output, 'curve-wall.png') })
+    const [curveDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      ribbonCommand('File', 'scene-save'),
+    ])
+    const curveDocument = embeddedFixture(await readSceneDownload(curveDownload))
+    assert.deepEqual(curveDocument.instances[0].solid, enlarged.solid)
+    await fs.writeFile(path.join(output, 'curve-roundtrip.json'), JSON.stringify(curveDocument))
+
+    // 저장본에서 개구부 하단만 들어 올리고 윗면과 나머지 이력 유지
+    await page.evaluate(async (doc) => {
+      const { useFacilityEditor } = await import('/src/features/facility-editor/model/studio.ts')
+      useFacilityEditor().load(JSON.stringify(doc), 'curve-roundtrip.json')
+    }, curveDocument)
+    await page.locator(`[data-scene-id="${enlarged.id}"]`).click()
+    await page.getByTestId('scene-fit').click()
+    await renderedSize(enlarged)
+    const originalOpening = enlarged.solid.features[1].opening
+    const sillPoint = await screenPoint([
+      enlarged.position.x,
+      enlarged.position.y - larger.y / 2 + 230,
+      originalOpening.sill,
+    ])
+    await panel.getByTestId('building-pull').click()
+    await page.mouse.click(...sillPoint)
+    await setSize('building-shift', 100)
+    const changed = await applyEdit()
+    assert.equal(changed.solid.features.length, 2)
+    assert.deepEqual(changed.solid.features[1].opening, {
+      ...originalOpening,
+      sill: originalOpening.sill + 100,
+      height: originalOpening.height - 100,
+    })
+    await page.getByTestId('scene-undo').click()
+    await page.locator(`[data-scene-id="${enlarged.id}"]`).click()
+    assert.deepEqual((await placed()).solid, enlarged.solid)
+
+    // 직선 부재의 기존 벽체 편집기 진입과 취소 및 개구부 호환 확인
+    await replaceLibrary([])
+    await selectRibbon('Building')
+    await page.getByTestId('scene-top').click()
+    await panel.getByTestId('building-rectangle').click()
+    await setSize('building-depth', 3200)
+    await page.mouse.click(x, y)
+    await page.keyboard.type('9000,200')
+    await page.keyboard.press('Enter')
+    const convert = page.getByTestId('solid-wall')
+    await convert.waitFor()
+    const sketch = await placed()
+    await convert.click()
+    await page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }).click()
+    assert.deepEqual(await placed(), sketch)
+    await convert.click()
+    await page.getByRole('button', { name: '벽체로 변환', exact: true }).click()
+    await page.getByTestId('wall-elevation-board').waitFor()
+    await page.getByTestId('interior-window').click()
+    await page.getByTestId('interior-door').click()
+    const wall = await placed()
+    assert.equal(wall.id, sketch.id)
+    assert.deepEqual(wall.wallSource.features, sketch.solid.features)
+    assert.equal(wall.wallSource.level, sketch.solid.level)
+    // 기존 문서 계약에서 종류가 생략된 개구부는 기본 문으로 해석
+    assert.deepEqual(wall.wallDoors.map((item) => item.kind ?? 'door').sort(), ['door', 'window'])
+    await page.getByRole('button', { name: '문 선택 또는 이동', exact: true }).waitFor()
+    await page.getByRole('button', { name: '창문 선택 또는 이동', exact: true }).waitFor()
+    await page.screenshot({ path: path.join(output, 'sketch-wall.png') })
+  }
+
   assert.deepEqual(errors, [])
   console.log(
     JSON.stringify({
       editor: true,
+      buildingSolidCutArrayRoundTrip: true,
+      buildingFaceShiftSixDirections: true,
+      innerFaceAndProfileSelection: true,
+      arcWallOpeningAndRadialResize: true,
+      sketchExtrusionAndPlacement: true,
       facilityRulers: true,
       facilityGridToggle: true,
       catalog: 23,
@@ -2260,6 +2843,9 @@ try {
       transformSnappingAndFootprints: true,
       wallDrawingFromPlan: true,
       wallEndSnapping: true,
+      numericWallAndPanelDrawing: true,
+      directOpeningResize: true,
+      ceilingLightBatchUndo: true,
       wallMountHierarchyAndGlbOpening: true,
       showroomEpoxyFloor: true,
       showroomFixtureLighting: true,

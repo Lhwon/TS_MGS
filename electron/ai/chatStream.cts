@@ -23,6 +23,7 @@ export const readChatStream = async (response: Response, onText: (value: string)
   let content = ''
   let size = 0
   let reason: string | undefined
+  const metrics: Record<string, number> = {}
   let done = false
   // UTF-8 문자와 JSON 행이 각각 나뉘어 수신되는 경우 처리
   try {
@@ -51,10 +52,22 @@ export const readChatStream = async (response: Response, onText: (value: string)
         if (part && !calls.length) onText(part)
         done = value.done
         reason = value.done_reason
+        // 스트리밍 마지막 패킷에서 서버가 실제로 제공한 통계만 보존
+        if (done)
+          for (const key of [
+            'prompt_eval_count',
+            'eval_count',
+            'total_duration',
+            'load_duration',
+            'prompt_eval_duration',
+            'eval_duration',
+          ]) {
+            if (typeof value[key] === 'number') metrics[key] = value[key]
+          }
       }
       if (packet.done && !done) throw Error('AI 응답 연결이 완료 전에 중단되었습니다.')
     }
-    return { done, done_reason: reason, message: { content, tool_calls: calls } }
+    return { ...metrics, done, done_reason: reason, message: { content, tool_calls: calls } }
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()

@@ -9,6 +9,7 @@ import type {
   AssistantStatus,
   AssistantToolCall,
 } from '../../src/shared/desktop/assistant.d.ts' with { 'resolution-mode': 'import' }
+import { observeRequest } from './diagnostics.cjs'
 import { readChatStream } from './chatStream.cjs'
 import { describeModel } from './capabilities.cjs'
 import { hasCode } from '../file-error.cjs'
@@ -137,6 +138,7 @@ const requestJson = async <K extends keyof Responses>(
   pathname: K,
   { signal, onText, timeout = 120000, address = serverAddress, ...options }: RequestOptions = {},
 ): Promise<Responses[K]> => {
+  const finish = observeRequest(pathname, options.body, timeout)
   const signals = [AbortSignal.timeout(timeout)]
   if (signal) signals.push(signal)
   try {
@@ -169,10 +171,23 @@ const requestJson = async <K extends keyof Responses>(
       onText &&
       response.headers.get('content-type')?.includes('ndjson')
     ) {
-      return (await readChatStream(response, onText)) as Responses[K]
+      const data = await readChatStream(response, onText)
+      finish?.('HTTP ' + response.status, data)
+      return data as Responses[K]
     }
-    return await response.json()
+    const data = await response.json()
+    finish?.('HTTP ' + response.status, data)
+    return data
   } catch (error) {
+    finish?.(
+      signal?.aborted
+        ? '취소'
+        : signals[0]?.aborted
+          ? '시간 초과'
+          : error instanceof Error
+            ? error.message
+            : '통신 실패',
+    )
     if (signal?.aborted) throw new Error('AI 요청을 취소했습니다.')
     if (!(error instanceof Error)) throw error
     if (signals[0]?.aborted || error.name === 'TimeoutError')

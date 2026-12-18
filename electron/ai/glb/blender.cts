@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { report } from '../diagnostics.cjs'
 import { spawn } from 'node:child_process'
 
 /** 표준 출력의 마지막 구간을 보관하고 취소와 시간 초과 시 프로세스 트리 종료 */
@@ -38,6 +39,7 @@ const runBlender = (
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: '' },
     })
+    report('Blender 시작 · 제한 ' + timeout / 1000 + '초')
     let log = ''
     let pending = ''
     let failure: Error | undefined
@@ -69,6 +71,8 @@ const runBlender = (
     const cancel = () => stop('Blender 작업을 취소했습니다.')
     /** 진단 출력의 허용 분량만 누적 */
     const append = (chunk: string) => {
+      if (chunk.trim())
+        report('Blender · ' + chunk.trim().replace(/[A-Za-z]:[\\/][^\r\n]*/g, '[경로 생략]'))
       log = (log + chunk).slice(-18000)
     }
     child.stderr.setEncoding('utf8').on('data', append)
@@ -84,6 +88,7 @@ const runBlender = (
       failure ??= error
     })
     child.once('close', (code) => {
+      report('Blender 종료 · 코드 ' + code)
       clearTimeout(timer)
       signal?.removeEventListener('abort', cancel)
       if (failure || code !== 0) {

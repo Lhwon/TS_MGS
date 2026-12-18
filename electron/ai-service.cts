@@ -15,6 +15,8 @@ import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
 }
 
+import { report } from './ai/diagnostics.cjs'
+export { withDiagnostics } from './ai/diagnostics.cjs'
 import { reviewReply, needsReview, alreadyAnswered } from './ai/clarification.cjs'
 import { checkMeasurements } from './ai/measurements.cjs'
 import { mapOnly, planTask, discoveryRequest } from './ai/task-plan.cjs'
@@ -44,6 +46,7 @@ export { cancelAi } from './ai/requests.cjs'
 const hasMapReview = (content: string) => {
   try {
     const event = JSON.parse(content)
+
     return event?.ok === true && !!event.result?.review
   } catch {
     return false
@@ -57,8 +60,10 @@ const hasMapReview = (content: string) => {
 const hasDrawingOverview = (messages: AssistantHistory[]) =>
   messages.slice(messages.findLastIndex(({ role }) => role === 'user') + 1).some((message) => {
     if (message.role !== 'tool' || message.tool_name !== 'inspect_drawing') return false
+    
     try {
       const observation = JSON.parse(message.content)
+      
       return observation?.ok === true && typeof observation.result?.routeColor === 'string'
     } catch {
       return false
@@ -173,6 +178,14 @@ export const aiPropose = async (
     const think = resolveAssistantThink(capabilities, payload.think)
     const modelContext = Math.min(capabilities.context || CONTEXT_TOKENS, CONTEXT_TOKENS)
     // 구조화 출력만 지원하는 모델도 기존 독립 모델 제작 경로 사용 가능
+    report(
+      '요청 계획 확인 · 도구 지원 ' +
+        supportsTools +
+        ' · 비전 지원 ' +
+        (capabilities.vision ?? '미확인') +
+        ' · 문맥 상한 ' +
+        modelContext,
+    )
     const plan = await planTask(
       messages,
       payload.context,
@@ -183,6 +196,8 @@ export const aiPropose = async (
       supportsTools,
     )
     requestSignal.throwIfAborted()
+    if (plan)
+      report('작업 계획 · ' + (plan.target ?? '대화') + ' · 도면 확인 ' + Boolean(plan.inspect))
     if (plan?.content) return { role: 'assistant', content: plan.content, tool_calls: [] }
     if (plan?.call)
       return { role: 'assistant', content: '', tool_calls: [{ type: 'function', ...plan.call }] }
@@ -423,6 +438,7 @@ export const aiPropose = async (
       // 앱 상태와 대화 기록을 재사용하되 도구 요청용 시스템 지침은 제외
       if (!retry && !recovery) reviewContext = prepared.slice(1)
       // 잘린 응답과 재생성한 본문을 화면에서 연결하지 않도록 복구 응답은 완료 후 반환
+      if (retry || recovery) report('후속 추론 · ' + (retry || '문맥 조정'))
       const stream = retry !== 'decision' && retry !== 'length' && !editing && !!onText
       return requestJson('/api/chat', {
         method: 'POST',

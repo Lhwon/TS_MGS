@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import VueDevTools from 'vite-plugin-vue-devtools'
-const { aiStatus, aiPropose, aiAnalyzeDrawing } = createRequire(import.meta.url)(
+const { aiStatus, aiPropose, aiAnalyzeDrawing, withDiagnostics } = createRequire(import.meta.url)(
   './dist-electron/ai-service.cjs',
 )
 /** 개발 화면에서 같은 출처로 AI 상태와 작업 제안을 요청하는 통신 어댑터 구성 */
@@ -60,11 +60,21 @@ const aiDevelopmentApi = (): Plugin => ({
           if (body.length > (request.url === '/drawing' ? 2500000 : 400000))
             throw new Error('AI 요청 범위가 너무 큽니다.')
         }
-        if (request.url === '/propose' && request.headers.accept === 'application/x-ndjson') {
+        if (request.headers.accept === 'application/x-ndjson') {
           response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
-          const result = await aiPropose(JSON.parse(body), controller.signal, (text: string) => {
-            if (!controller.signal.aborted) response.write(JSON.stringify({ text }) + '\n')
-          })
+          /** 동일한 요청 스트림에 진단과 답변을 별도 이벤트로 전달 */
+          const write = (entry: { text?: string; diagnostic?: string }) => {
+            if (!controller.signal.aborted && !response.writableEnded)
+              response.write(JSON.stringify(entry) + '\n')
+          }
+          const payload = JSON.parse(body)
+          const result = await withDiagnostics(
+            (diagnostic: string) => write({ diagnostic }),
+            () =>
+              request.url === '/drawing'
+                ? aiAnalyzeDrawing(payload, controller.signal)
+                : aiPropose(payload, controller.signal, (text: string) => write({ text })),
+          )
           response.end(JSON.stringify({ result }) + '\n')
           return
         }

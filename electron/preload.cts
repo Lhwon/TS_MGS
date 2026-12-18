@@ -49,6 +49,19 @@ const desktop: DesktopApi = {
   blenderStatus: () => invoke('ai:blender-status'),
   blenderSelect: () => invoke('ai:blender-select'),
   blenderTest: () => invoke('ai:blender-test'),
+  onAiDiagnostic: (callback) => {
+    /** 허용한 진단 문자열만 전달하고 IPC 이벤트와 송신 객체 노출 차단 */
+    const listener = (_event: IpcRendererEvent, value: { id: string; message: string }) => {
+      if (
+        typeof value?.id === 'string' &&
+        typeof value.message === 'string' &&
+        value.message.length <= 2048
+      )
+        callback({ id: value.id, message: value.message })
+    }
+    ipcRenderer.on('ai:diagnostic', listener)
+    return () => ipcRenderer.removeListener('ai:diagnostic', listener)
+  },
   onAiText: (callback) => {
     /** 구독자에게 브리지 이벤트 전달 */
     const listener = (_event: IpcRendererEvent, value: { id: string; text: string }) => {

@@ -5,6 +5,7 @@
  * 작성일자: 2026-12-11
  */
 
+import { withDiagnostics } from '../ai/diagnostics.cjs'
 import type { BrowserWindow, IpcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import type { IpcRequests, IpcEvents } from '../../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
@@ -43,6 +44,30 @@ export const createBridge = (ipc: IpcMain, window: BrowserWindow, entryURL: stri
   ) => {
     ipc.handle(channel, (event, ...args: Parameters<IpcRequests[K]>) => {
       trusted(event)
+      // 임시 콘솔 수신자는 검증된 요청의 원래 프레임과 식별자로 제한
+      if (channel === 'ai:propose' || channel === 'ai:drawing' || channel === 'ai:glb-turn') {
+        const payload: unknown = args[0]
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          'id' in payload &&
+          typeof payload.id === 'string'
+        ) {
+          const id = payload.id
+          const frame = event.senderFrame
+          return withDiagnostics(
+            (message) => {
+              if (
+                !event.sender.isDestroyed() &&
+                frame === event.sender.mainFrame &&
+                frame?.url === entryURL
+              )
+                event.sender.send('ai:diagnostic', { id, message })
+            },
+            () => handler(event, ...args),
+          )
+        }
+      }
       return handler(event, ...args)
     })
   }

@@ -94,6 +94,7 @@ export interface DesktopBridge {
     context: string
     history: AssistantHistory[]
   }): Promise<AssistantTurn>
+  onAiDiagnostic?(callback: (event: { id: string; message: string }) => void): () => void
   onAiText?(callback: (event: { id: string; text: string }) => void): () => void
   aiAnalyzeDrawing?(payload: {
     model?: string

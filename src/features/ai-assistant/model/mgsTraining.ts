@@ -31,6 +31,8 @@ const boundary = (value: string) =>
 // 기존 슬라이드 항목도 같은 반환 계약으로 유지
 const training = Object.entries(sources).flatMap(([file, markdown]) =>
   markdown
+    // 별도 절이 없는 문서와 첫 절 앞의 검토된 설계 지침도 검색 대상에 포함
+    .replace(/^# ([^\r\n]+)\r?\n(?=\s*[^#\s])/, '## $1\n')
     .split(/^## /m)
     .slice(1)
     .map((section) => {

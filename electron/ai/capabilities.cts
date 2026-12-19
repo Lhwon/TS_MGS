@@ -52,8 +52,19 @@ export const describeModel = (info: {
     thinking: flags?.has('thinking'),
     thinkingLevels: readThinkingLevels(info?.thinking),
     embedding: flags?.has('embedding'),
-    architecture: metadata['general.architecture'],
-    context: typeof length === 'number' && Number.isSafeInteger(length) && length > 0 ? length : undefined,
+    // 불리언 방식에서는 모델이 명시한 실제 기본값 보존
+    defaultThinking:
+      info.thinking &&
+      typeof info.thinking === 'object' &&
+      'default' in info.thinking &&
+      typeof info.thinking.default === 'boolean' &&
+      'values' in info.thinking &&
+      Array.isArray(info.thinking.values) &&
+      info.thinking.values.includes(info.thinking.default)
+        ? info.thinking.default
+        : undefined,
+    context:
+      typeof length === 'number' && Number.isSafeInteger(length) && length > 0 ? length : undefined,
     structured: flags?.has('structured_output') ? true : undefined,
     streaming: flags?.has('streaming') ? true : undefined,
   }
@@ -73,16 +84,13 @@ export const resolveAssistantThink = (
   const levels = model.thinkingLevels
 
   if (requested === undefined) {
-    const supported = levels.medium ?? levels.low ?? levels.high
-    
-    return (
-      supported ?? (model.thinking ? (model.architecture === 'gptoss' ? 'low' : false) : undefined)
-    )
+    // 단계형 앱 기본 선택과 불리언 모델의 서버 설정 구분
+    return levels.medium ?? levels.low ?? levels.high ?? model.defaultThinking
   }
 
   if (requested === 'low' || requested === 'medium' || requested === 'high') {
     const supported = levels[requested]
-    
+
     if (supported !== undefined) return supported
   }
 

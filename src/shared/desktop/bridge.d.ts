@@ -13,7 +13,14 @@ import type {
   DrawingVision,
   CadDrawingSummary,
 } from './assistant.d.ts'
-import type { GlbTurn, GlbResult, GlbPreview, BlenderStatus, GlbStep } from './glb.d.ts'
+import type {
+  GlbTurn,
+  GlbInterruption,
+  GlbResult,
+  GlbPreview,
+  BlenderStatus,
+  GlbStep,
+} from './glb.d.ts'
 export type ProjectIni = 'agv' | 'grid' | 'draw'
 export type MapDataKind =
   'vla' | 'pof' | 'scmd' | 'schedule' | 'carrier' | 'contour' | 'ods' | 'fmd' | 'blk' | ProjectIni
@@ -87,6 +94,7 @@ export interface DesktopBridge {
     status: AssistantStatus
   }>
   aiPropose?(payload: {
+    turnId?: string
     id: string
     prompt: string
     model?: string
@@ -97,6 +105,7 @@ export interface DesktopBridge {
   onAiDiagnostic?(callback: (event: { id: string; message: string }) => void): () => void
   onAiText?(callback: (event: { id: string; text: string }) => void): () => void
   aiAnalyzeDrawing?(payload: {
+    turnId?: string
     model?: string
     think?: AssistantThink
     id: string
@@ -107,7 +116,7 @@ export interface DesktopBridge {
   }): Promise<DrawingVision>
   aiReadCad?(file: File): Promise<CadDrawingSummary>
   cancelAi?(id: string): void
-  glbTurn?(input: GlbTurn): Promise<GlbResult | null>
+  glbTurn?(input: GlbTurn): Promise<GlbResult | GlbInterruption | null>
   glbRead?(id: string): Promise<GlbPreview>
   glbSave?(id: string): Promise<boolean>
   blenderStatus?(): Promise<BlenderStatus>

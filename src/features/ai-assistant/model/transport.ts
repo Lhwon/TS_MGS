@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-17
  */
+import { turnId } from './task.ts'
 import { listenToBackend, logFor } from './diagnostics.ts'
 import type { IpcRequests, RouteMeasurement } from '@/shared/desktop/bridge.d.ts'
 import type {
@@ -189,7 +190,15 @@ export const requestProposal = async (
 
   // 웹 요청과 같은 JSON 계약으로 중첩된 반응형 대화 이력을 일반 데이터로 변환하는 데스크톱 통신 경계
   const payload = JSON.parse(
-    JSON.stringify({ id: crypto.randomUUID(), prompt, context, history, model, think }),
+    JSON.stringify({
+      id: crypto.randomUUID(),
+      turnId: turnId(signal),
+      prompt,
+      context,
+      history,
+      model,
+      think,
+    }),
   )
 
   if (!window.desktop)
@@ -241,13 +250,33 @@ export const analyzeDrawing = async (
   think?: AssistantThink,
 ): Promise<DrawingVision> => {
   logFor(signal)?.('비전', '도면 분석 요청', { task, model, measurements: measurements?.length })
-  const payload = { id: crypto.randomUUID(), image, task, model, measurements, instruction, think }
+  const payload = {
+    id: crypto.randomUUID(),
+    turnId: turnId(signal),
+    image,
+    task,
+    model,
+    measurements,
+    instruction,
+    think,
+  }
+  /** 도면 분석 단계에서 요청한 사용자 확인을 지도 적용 전 공통 실행기로 반환 */
+  const observation = (result: DrawingVision) => {
+    signal.throwIfAborted()
+    if (result.ask_user)
+      throw Object.assign(Error('도면 해석에 필요한 사용자 확인 대기'), {
+        question: result.ask_user,
+      })
+    return result
+  }
   if (!window.desktop)
-    return (await webRequest('drawing', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      signal,
-    })) as DrawingVision
+    return observation(
+      (await webRequest('drawing', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      })) as DrawingVision,
+    )
   if (!window.desktop.aiAnalyzeDrawing)
     throw new Error('도면 분석을 사용하려면 앱을 다시 실행하세요.')
   if (signal.aborted) throw new Error('도면 분석을 취소했습니다.')
@@ -256,7 +285,7 @@ export const analyzeDrawing = async (
   const stopLog = listenToBackend(signal, payload.id)
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    return await window.desktop.aiAnalyzeDrawing(payload)
+    return observation(await window.desktop.aiAnalyzeDrawing(payload))
   } finally {
     stopLog?.()
     signal.removeEventListener('abort', cancel)

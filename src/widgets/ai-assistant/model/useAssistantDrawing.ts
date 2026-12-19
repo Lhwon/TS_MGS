@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-12
  */
+import { commandRejected } from '@/shared/lib/input/commands.ts'
 import { userMessage } from '@/shared/lib/feedback.ts'
 import { ref, shallowRef, nextTick, watch, onScopeDispose } from 'vue'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
@@ -233,7 +234,7 @@ export const useAssistantDrawing = (conversation: Conversation, props: { busy: b
 
     // 새 도면 준비 과정에서 기존 도면 식별자와 원본 치수가 바뀌지 않도록 문서 기준 정보 반영
     signal.throwIfAborted()
-    if (!valid()) throw Error('도면을 준비하는 동안 지도가 변경되었습니다.')
+    if (!valid()) throw commandRejected('도면을 준비하는 동안 지도가 변경되었습니다.')
     const width = map.drawing?.width ?? map.layout?.sourceWidth
     const height = map.drawing?.height ?? map.layout?.sourceHeight
     if (!width || !height) throw Error('도면 크기를 확인하세요.')

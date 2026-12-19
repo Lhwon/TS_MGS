@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-11
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   AssistantModel,
   AssistantStatus,
@@ -76,6 +77,112 @@ interface Responses {
     eval_duration?: number
   }
 }
+
+interface ModelScope {
+  address: string
+  version: number
+  model: string
+  requested: unknown
+  info?: Responses['/api/show']
+  remaining: number
+  expires: number
+}
+
+// 서버 주소를 렌더러에서 전달받지 않고 최초 호출 당시의 검증된 설정에 고정
+let serverVersion = 0
+const activeModel = new AsyncLocalStorage<ModelScope>()
+const sessions = new Map<string, ModelScope>()
+
+/** 제안과 도면 분석 및 모델링이 공유할 작업별 추론 범위 설정 */
+export const withModel = async <T,>(
+  payload: { turnId?: string; think?: unknown; model?: string },
+  fallback: string,
+  execute: (model: string) => Promise<T>,
+) => {
+  const id = payload.turnId
+  // 이전 API의 개별 호출은 다른 요청과 공유하지 않는 독립 실행
+  if (id !== undefined && (typeof id !== 'string' || !/^[\w-]{1,80}$/.test(id)))
+    throw Error('대화 식별자를 확인하세요.')
+
+  const now = Date.now()
+  // 대화 자료를 보관하지 않고 모델 정보만 짧게 유지
+  for (const [key, session] of sessions)
+    if (session.expires <= now && key !== id) sessions.delete(key)
+
+  const previous = id ? sessions.get(id) : undefined
+  // 사용자가 특정 모델을 선택하지 않았어도 최초 통신에서 결정된 모델 유지
+  const model = payload.model ?? previous?.model ?? fallback
+  if (
+    previous &&
+    (previous.version !== serverVersion ||
+      previous.model !== model ||
+      previous.requested !== payload.think ||
+      previous.expires <= now)
+  )
+    throw Error('서버 또는 모델 설정이 바뀌었거나 작업이 만료되었습니다. 다시 요청해 주세요.')
+
+  // 후속 질문과 복구 추론까지 포함한 전체 작업 한도
+  const session: ModelScope = previous ?? {
+    address: serverAddress,
+    version: serverVersion,
+    model,
+    requested: payload.think,
+    remaining: 64,
+    expires: now + 15 * 60_000,
+  }
+  if (id && !previous) {
+    // 임의 식별자가 메모리를 무제한 점유하지 않도록 최근 요청만 유지
+    if (sessions.size >= 128) sessions.delete(sessions.keys().next().value ?? '')
+    sessions.set(id, session)
+  }
+  return activeModel.run(session, execute, model)
+}
+
+/** 실행 중 변경된 서버로 기존 요청의 자료가 전달되지 않도록 차단 */
+const checkScope = (scope: ModelScope) => {
+  if (scope.version !== serverVersion || Date.now() >= scope.expires)
+    throw Error('AI 서버 설정이 변경되었거나 작업 시간이 초과되었습니다.')
+}
+
+/** 동일 실행의 모델 기능 조회를 재사용하고 실제 추론 시도마다 예산 차감 */
+const requestJson = async <K extends keyof Responses>(
+  pathname: K,
+  options: RequestOptions = {},
+): Promise<Responses[K]> => {
+  const scope = activeModel.getStore()
+  if (!scope || pathname === '/api/tags') return sendJson(pathname, options)
+  options.signal?.throwIfAborted()
+  checkScope(scope)
+
+  // 다른 모델이나 서버의 기능 정보와 혼용 방지
+  if (
+    JSON.parse(options.body ?? '{}').model !== scope.model ||
+    (options.address && options.address !== scope.address)
+  )
+    throw Error('작업 시작 시점의 모델 및 서버와 일치하지 않습니다.')
+  if (pathname === '/api/show' && scope.info) return scope.info as Responses[K]
+  if (pathname === '/api/chat' && --scope.remaining < 0)
+    throw Object.assign(Error('전체 모델 호출 한도에 도달했습니다.'), { code: 'BUDGET_EXCEEDED' })
+
+  // 전송 후 상태가 바뀐 응답은 캐시에 반영하지 않고 폐기
+  const result = await sendJson(pathname, options)
+  checkScope(scope)
+  options.signal?.throwIfAborted()
+  if (pathname === '/api/show') scope.info = result as Responses['/api/show']
+  return result
+}
+
+/** 단계별 모델 기능 조회의 시간 제한과 해석 방식 통일 */
+export const modelFeatures = async (model: string, signal: AbortSignal, request = requestJson) =>
+  describeModel(
+    await request('/api/show', {
+      method: 'POST',
+      body: JSON.stringify({ model }),
+      signal,
+      timeout: 8000,
+    }),
+  )
+
 export type RequestOptions = {
   method?: string
   body?: string
@@ -125,7 +232,10 @@ const aiAddress = () => ({ address: serverAddress, defaultAddress })
 
 /** 검증된 Ollama 서버 주소를 후속 AI 요청에 반영 */
 const setAiAddress = (address: string) => {
-  serverAddress = normalizeAiAddress(address)
+  const next = normalizeAiAddress(address)
+  // 이전 서버에서 얻은 정보의 재사용 방지
+  if (next !== serverAddress) serverVersion++
+  serverAddress = next
 }
 
 /**
@@ -134,9 +244,15 @@ const setAiAddress = (address: string) => {
  * @param options 요청 본문과 취소 신호 및 제한 시간
  * @returns 정상 응답의 JSON 데이터
  */
-const requestJson = async <K extends keyof Responses>(
+const sendJson = async <K extends keyof Responses>(
   pathname: K,
-  { signal, onText, timeout = 120000, address = serverAddress, ...options }: RequestOptions = {},
+  {
+    signal,
+    onText,
+    timeout = 120000,
+    address = activeModel.getStore()?.address ?? serverAddress,
+    ...options
+  }: RequestOptions = {},
 ): Promise<Responses[K]> => {
   const finish = observeRequest(pathname, options.body, timeout)
   const signals = [AbortSignal.timeout(timeout)]

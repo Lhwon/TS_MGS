@@ -278,3 +278,28 @@ export const validateProposal = (
     throw new Error('수정할 인식 객체와 변경 값을 확인하세요.')
   return plan
 }
+
+/**
+ * 대화 문장 재해석 없이 모델이 전달한 전체 치수와 포트 요청 검증
+ * @param args 도면 복원 도구의 구조화 인수
+ * @returns 축척 계산에 사용할 치수와 끝점 포트 생성 여부
+ * @throws 잘못된 치수 또는 활성화 값
+ */
+export const readDrawingOptions = (args: Record<string, unknown>) => {
+  /** 생략과 잘못된 치수 구분 */
+  const dimension = (value: unknown) => {
+    if (value === undefined) return
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+      throw new Error('도면 전체 치수는 양수 mm로 지정하세요.')
+    return value
+  }
+
+  if (args.terminalPorts !== undefined && typeof args.terminalPorts !== 'boolean')
+    throw new Error('끝점 포트 생성 여부를 확인하세요.')
+
+  return {
+    widthMm: dimension(args.widthMm),
+    heightMm: dimension(args.heightMm),
+    ports: args.terminalPorts === true,
+  }
+}

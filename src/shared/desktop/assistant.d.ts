@@ -38,13 +38,16 @@ export interface AssistantHistory {
 }
 
 export interface AssistantToolCall {
+  validation?: { message: string; fields: string[]; issue?: Record<string, unknown> }
   type?: string
   function: { name: string; arguments: Record<string, unknown> }
 }
+
+// 도구 실행과 대화 완료를 구별하는 관찰 상태
+export type ToolStatus =
+  'observed' | 'changed' | 'awaiting_user' | 'noop' | 'cancelled' | 'failed' | 'completed'
+
 export interface AssistantTurn {
-  // 현재 편집 요청에서 실행 결과를 확인할 문서와 직전 사진 재사용 여부
-  target?: 'map' | 'scene' | 'answer'
-  reuseImage?: boolean
   role: 'assistant'
   content: string
   tool_calls?: AssistantToolCall[]
@@ -64,6 +67,7 @@ export interface CadDrawingSummary {
 }
 
 export interface DrawingVision {
+  ask_user?: string
   routeColor: string
   summary: string
   uncertainty: string

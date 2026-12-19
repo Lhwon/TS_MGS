@@ -89,6 +89,8 @@ export const recognizeDrawing = async (
             break
           } catch (cause) {
             signal.throwIfAborted()
+            // 사용자 확인 요청은 타일 재시도나 부분 인식 경고로 소비하지 않고 호출자에게 전달
+            if (cause instanceof Error && 'question' in cause) throw cause
             if (attempt === 1)
               warnings.push(
                 `구역 ${row * columns + col + 1} 인식 실패 · ${cause instanceof Error ? cause.message : String(cause)}`,

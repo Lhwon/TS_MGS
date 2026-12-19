@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-11-18
  */
+import { executionKey, isObservation, policyFor } from './toolContracts.js'
 import type {
   AssistantHistory,
   AssistantToolCall,
@@ -15,15 +16,20 @@ import type { IpcRequests } from '../src/shared/desktop/bridge.d.ts' with {
   'resolution-mode': 'import',
 }
 
+import { system } from './ai/prompts.cjs'
 import { report } from './ai/diagnostics.cjs'
 export { withDiagnostics } from './ai/diagnostics.cjs'
-import { reviewReply, needsReview, alreadyAnswered } from './ai/clarification.cjs'
 import { checkMeasurements } from './ai/measurements.cjs'
-import { mapOnly, planTask, discoveryRequest } from './ai/task-plan.cjs'
-import { describeModel, resolveAssistantThink } from './ai/capabilities.cjs'
-import { tools, appToolsForRequest, followsDrawing, reviewingDrawing } from './assistant-tools.cjs'
+import { resolveAssistantThink } from './ai/capabilities.cjs'
+import { tools, appToolsForRequest } from './assistant-tools.cjs'
 import { runRequest } from './ai/requests.cjs'
-import { requestJson, defaultModel, isOllamaFailure } from './ai/ollama.cjs'
+import {
+  requestJson,
+  defaultModel,
+  isOllamaFailure,
+  withModel,
+  modelFeatures,
+} from './ai/ollama.cjs'
 import {
   estimateTokens,
   prepareChatMessages,
@@ -35,40 +41,8 @@ import {
   CONTEXT_RETRY_OUTPUT_TOKENS,
   CONTEXT_ERROR_MESSAGE,
 } from './ai/chat-context.cjs'
-export { aiAnalyzeDrawing } from './ai/drawing.cjs'
 export { cancelAi } from './ai/requests.cjs'
-
-/**
- * 실행 실패나 잘린 응답을 작도 완료 증거로 오인하지 않도록 실제 지도 검토 결과 확인
- * @param content 편집 도구의 직렬화 결과
- * @returns 성공한 편집의 관찰 데이터 존재 여부
- */
-const hasMapReview = (content: string) => {
-  try {
-    const event = JSON.parse(content)
-
-    return event?.ok === true && !!event.result?.review
-  } catch {
-    return false
-  }
-}
-/**
- * 현재 요청에서 재사용할 수 있는 도면 전체 관찰 확인
- * @param messages 현재 대화와 도구 결과
- * @returns 이번 요청에서 성공한 전체 관찰 존재 여부
- */
-const hasDrawingOverview = (messages: AssistantHistory[]) =>
-  messages.slice(messages.findLastIndex(({ role }) => role === 'user') + 1).some((message) => {
-    if (message.role !== 'tool' || message.tool_name !== 'inspect_drawing') return false
-    
-    try {
-      const observation = JSON.parse(message.content)
-      
-      return observation?.ok === true && typeof observation.result?.routeColor === 'string'
-    } catch {
-      return false
-    }
-  })
+export { aiAnalyzeDrawing } from './ai/drawing.cjs'
 
 export {
   requestJson,
@@ -79,27 +53,12 @@ export {
   setAiAddress,
 } from './ai/ollama.cjs'
 
-// 실행 명령, 사용자 입력 및 편집이 섞인 복합 도구를 제외한 조회 전용 목록
-const referenceTools = new Set([
-  'search_mgs_training',
-  'get_app_commands',
-  'get_map_context',
-  'inspect_map_profile',
-  'audit_port_references',
-  'measure_path',
-])
+type Proposal = Parameters<IpcRequests['ai:propose']>[0]
+type Catalog = ReturnType<typeof appToolsForRequest>
+type ChatResult = Awaited<ReturnType<typeof requestJson<'/api/chat'>>>
 
-/**
- * 대화와 제한된 지도 정보를 구조화된 작업 제안으로 변환하는 추론 요청
- * @param payload 요청 식별자와 질문 및 지도 정보와 이전 대화
- * @param signal 외부 요청 종료 신호
- * @returns 추론 원문을 제외한 작업 제안
- */
-export const aiPropose = async (
-  payload: Parameters<IpcRequests['ai:propose']>[0],
-  signal?: AbortSignal,
-  onText?: (text: string) => void,
-): Promise<AssistantTurn> => {
+/** IPC로 받은 대화의 역할과 도구 이력 제한 확인 */
+const conversation = (payload: Proposal) => {
   if (
     !payload ||
     typeof payload.id !== 'string' ||
@@ -123,10 +82,7 @@ export const aiPropose = async (
         !['user', 'assistant', 'tool'].includes(item.role) ||
         typeof item.content !== 'string' ||
         item.content.length > 30000 ||
-        (item.role === 'tool' &&
-          item.tool_name !== 'trace_drawing_walls' &&
-          item.tool_name !== 'generate_asset' &&
-          !tools.some((tool) => tool.function.name === item.tool_name)) ||
+        (item.role === 'tool' && !tools.some((tool) => tool.function.name === item.tool_name)) ||
         (item.tool_calls !== undefined &&
           (item.role !== 'assistant' ||
             !Array.isArray(item.tool_calls) ||
@@ -134,9 +90,7 @@ export const aiPropose = async (
             item.tool_calls.some(
               (call) =>
                 !call?.function ||
-                (call.function.name !== 'trace_drawing_walls' &&
-                  call.function.name !== 'generate_asset' &&
-                  !tools.some((tool) => tool.function.name === call.function.name)) ||
+                !tools.some((tool) => tool.function.name === call.function.name) ||
                 !call.function.arguments ||
                 typeof call.function.arguments !== 'object' ||
                 Array.isArray(call.function.arguments),
@@ -162,538 +116,370 @@ export const aiPropose = async (
     (messages.at(-1)?.role === 'assistant' && !messages.at(-1)?.tool_calls?.length)
   )
     messages.push({ role: 'user', content: payload.prompt })
-  return runRequest(payload.id, signal, async (requestSignal) => {
-    const model = payload.model ?? defaultModel
-    const info = await requestJson('/api/show', {
-      method: 'POST',
-      signal: requestSignal,
-      timeout: 8000,
-      body: JSON.stringify({ model }),
+
+  return messages
+}
+/**
+ * 안내 본문에 출력된 도구 예제를 실행 데이터와 구분
+ * @param result 도구 호출 여부를 포함한 원본 응답
+ * @returns 등록된 호출을 코드 블록으로만 표시했는지 여부
+ */
+const printedExample = (result: ChatResult) => {
+  const body = result.message?.content ?? ''
+  return (
+    !result.message?.tool_calls?.length &&
+    body.includes(String.fromCharCode(96).repeat(3) + 'json') &&
+    tools.some((entry) => body.includes(entry.function.name))
+  )
+}
+
+interface Step {
+  payload: Proposal
+  messages: AssistantHistory[]
+  model: string
+  requestSignal: AbortSignal
+  think: ReturnType<typeof resolveAssistantThink>
+  capabilities: Awaited<ReturnType<typeof modelFeatures>>
+  available: Catalog
+  onText?: (text: string) => void
+}
+
+/**
+ * 현재 노출한 호출만 승인하고 화면 명령 별칭을 원래 식별자로 복원
+ * @param step 요청별 계약과 이력
+ * @param result 완료된 모델 응답
+ * @returns 실행 전 정규화한 응답
+ */
+const normalizeTurn = (step: Step, result: ChatResult): AssistantTurn => {
+  const { payload, messages, available, capabilities } = step
+  // 직전 모델 요청에 없는 이름은 거부
+  const offered = (call: AssistantToolCall) =>
+    available.tools.some((tool) => tool.function.name === call.function.name)
+  const supportsTools = capabilities.tools === true || structured(step)
+  if (result.done_reason === 'length')
+    throw new Error(
+      'AI 응답이 출력 한도에 도달했습니다. 완료된 작업은 유지되며 다음 메시지에서 이어갈 수 있습니다.',
+    )
+  if (
+    !result?.done ||
+    !result.message ||
+    (result.message.content !== undefined && typeof result.message.content !== 'string')
+  )
+    throw new Error('AI 서버가 완료된 응답을 반환하지 않았습니다. 다시 요청해 주세요.')
+  const calls = result.message.tool_calls ?? []
+  if (
+    !Array.isArray(calls) ||
+    calls.length > 8 ||
+    calls.some((call) => !supportsTools || !call?.function || !offered(call))
+  )
+    throw new Error('지원하지 않는 도구 요청입니다.')
+  if (!calls.length && !result.message.content?.trim())
+    throw new Error('AI가 응답 내용을 반환하지 않았습니다.')
+  // 같은 응답에 반복된 읽기 전용 조회만 제거하여 중복 실행 방지
+  const readQueries = new Set<string>()
+  const uniqueCalls = calls
+    .map((call): AssistantToolCall => {
+      const args = call.function.arguments
+      if (args && typeof args === 'object' && !Array.isArray(args))
+        return { function: call.function }
+      // 잘못된 최상위 인수는 실행하지 않고 안전한 이력 형식과 실제 오류를 함께 보존
+      const reason = '도구 인수는 JSON 객체여야 합니다.'
+      const issue = {
+        field: 'arguments',
+        code: 'type',
+        expected: { type: 'object' },
+        actualType: Array.isArray(args) ? 'array' : args === null ? 'null' : typeof args,
+        reason,
+      }
+      return {
+        function: { name: call.function.name, arguments: {} },
+        validation: { message: reason, fields: ['arguments'], issue },
+      }
     })
-    const capabilities = describeModel(info)
-    if (capabilities.text === false)
-      throw new Error('선택한 모델은 대화를 지원하지 않습니다. 대화용 모델을 선택해 주세요.')
-    const supportsTools = capabilities.tools === true
-    const available = appToolsForRequest(payload.context, messages)
-    const think = resolveAssistantThink(capabilities, payload.think)
-    const modelContext = Math.min(capabilities.context || CONTEXT_TOKENS, CONTEXT_TOKENS)
-    // 구조화 출력만 지원하는 모델도 기존 독립 모델 제작 경로 사용 가능
-    report(
-      '요청 계획 확인 · 도구 지원 ' +
-        supportsTools +
-        ' · 비전 지원 ' +
-        (capabilities.vision ?? '미확인') +
-        ' · 문맥 상한 ' +
-        modelContext,
-    )
-    const plan = await planTask(
-      messages,
-      payload.context,
-      model,
-      requestSignal,
-      think,
-      modelContext,
-      supportsTools,
-    )
-    requestSignal.throwIfAborted()
-    if (plan)
-      report('작업 계획 · ' + (plan.target ?? '대화') + ' · 도면 확인 ' + Boolean(plan.inspect))
-    if (plan?.content) return { role: 'assistant', content: plan.content, tool_calls: [] }
-    if (plan?.call)
-      return { role: 'assistant', content: '', tool_calls: [{ type: 'function', ...plan.call }] }
-    if (
-      plan?.first &&
-      supportsTools &&
-      available.tools.some((tool) => tool.function.name === plan.first.name)
-    )
-      return {
-        role: 'assistant',
-        content: '',
-        target: plan.target,
-        tool_calls: [{ type: 'function', function: plan.first }],
-      }
-    // 모호한 좌표나 치수를 묻기 전에 모델이 선택한 참조 자료를 읽기 전용으로 확인
-    if (!supportsTools && (plan?.target === 'map' || plan?.target === 'scene'))
-      return {
-        role: 'assistant',
-        content:
-          '선택한 모델은 지도와 장면 편집에 필요한 도구 호출을 지원하지 않습니다. 도구 호출이 가능한 모델을 선택해 주세요.',
-        tool_calls: [],
-      }
-    if (plan?.walls)
-      return {
-        role: 'assistant',
-        content: '',
-        target: 'scene',
-        reuseImage: plan.reuseImage,
-        tool_calls: [
-          { type: 'function', function: { name: 'trace_drawing_walls', arguments: plan.walls } },
-        ],
-      }
-    // 모델이 도면을 근거로 선택하면 읽기 전용 분석을 먼저 수행하고 편집 도구는 관찰 후 결정
-    if (plan?.inspect && plan.target === 'answer' && capabilities.vision !== true)
-      return {
-        role: 'assistant',
-        target: 'answer',
-        content:
-          capabilities.vision === false
-            ? '선택한 모델은 이미지 분석을 지원하지 않습니다. 이미지를 해석하려면 Vision 지원 모델을 선택해 주세요.'
-            : '선택한 모델의 이미지 분석 지원 여부를 확인할 수 없습니다. Vision 지원이 확인된 모델을 선택해 주세요.',
-        tool_calls: [],
-      }
-    if (
-      plan?.inspect &&
-      (plan.target === 'scene' ||
-        ((plan.target === 'map' || plan.target === 'answer') && capabilities.vision === true))
-    )
-      return {
-        role: 'assistant',
-        content: '',
-        target: plan.target,
-        reuseImage: plan.reuseImage,
-        tool_calls: [
-          {
-            type: 'function',
-            function: { name: 'inspect_drawing', arguments: { detail: 'overview' } },
-          },
-        ],
-      }
-    // 설명 응답은 추가 검색 후에도 읽기 전용으로 제한하고 동적 명령 별칭 제외
-    const answering = plan?.target === 'answer'
-    const last = messages.at(-1)
-    const drawingAnswer = answering && last?.role === 'tool' && last.tool_name === 'inspect_drawing'
-    const canAct = supportsTools && !drawingAnswer && (!answering || plan.training === true)
-    const editing = plan?.target === 'map' || plan?.target === 'scene'
-    // 장면 편집에 경로 복원과 지도 변경 전용 도구가 끼어드는 상황 방지
-    let activeTools = !canAct
-      ? []
-      : answering
-        ? available.tools.filter(({ function: fn }) => referenceTools.has(fn.name))
-        : plan?.target === 'scene'
-          ? available.tools.filter(({ function: fn }) => !mapOnly.has(fn.name))
-          : available.tools
-    // 지도 요약 조회가 도면 설계와 무관한 전체 화면 명령을 다시 활성화하지 않도록 제한
-    const drawingReview = plan?.target === 'map' && plan.pending && reviewingDrawing(messages)
-    // 연속 경로 생성 직후 실제 좌표와 연결 검토를 우선해 동일 경로 재생성 방지
-    if (
-      plan?.target === 'map' &&
-      plan.pending === false &&
-      last?.role === 'tool' &&
-      last.tool_name === 'draw_map' &&
-      hasMapReview(last.content) &&
-      messages
-        .at(-2)
-        ?.tool_calls?.some(
-          (call) =>
-            call.function.name === 'draw_map' && call.function.arguments.operation === 'polyline',
-        )
-    ) {
-      const review = await reviewReply(
-        model,
-        [
-          { role: 'user', content: payload.prompt },
-          { role: 'tool', content: last.content },
-        ],
-        '',
-        requestSignal,
-        modelContext,
-        think,
-      )
-      if (review?.content || review?.tool_calls?.length)
-        return { role: 'assistant', target: 'map', ...review }
-    }
-    // 첨부나 기존 도형이 없는 지도에서는 빈 데이터에 적용할 수 없는 도구 설명 비용 절감
-    const plainMap = plan?.target === 'map' && available.emptyMap
-    if (plainMap) {
-      const candidates = new Set([
-        'ask_user',
-        'draw_map',
-        'edit_map',
-        'get_app_commands',
-        'execute_app_command',
-        'get_map_context',
-        'inspect_map_profile',
-        'history',
-        'search_mgs_training',
-      ])
-      activeTools = activeTools.filter(
-        ({ function: fn }) => candidates.has(fn.name) || available.bindings.has(fn.name),
-      )
-    }
-    // 갱신 전 명령을 실행하지 않고 모델이 고른 기능의 계약만 재조회
-    if (canAct && !answering && last?.role === 'tool' && last.tool_name === 'execute_app_command') {
-      const query = await discoveryRequest(
-        last.content,
-        payload.context,
-        payload.prompt,
-        !!(editing && plan.pending),
-        model,
-        requestSignal,
-        think,
-        modelContext,
-      )
-      if (query)
-        return {
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            { type: 'function', function: { name: 'get_app_commands', arguments: query } },
-          ],
-        }
-    }
-    if (drawingReview) {
-      // 현재 화면에서 실제 명령을 공개한 경우에만 작도 중 공통 도구 탐색과 실행 허용
-      const capabilities = JSON.parse(payload.context)?.capabilities
-      activeTools = activeTools.filter(
-        (tool) =>
-          followsDrawing(tool) ||
-          (capabilities?.discovery === 'get_app_commands' &&
-            tool.function.name === 'get_app_commands') ||
-          (capabilities?.execution === 'execute_app_command' &&
-            tool.function.name === 'execute_app_command'),
-      )
-    }
-
-    // 이미 확보한 전체 관찰을 재사용하고 필요할 때만 객체 상세 관찰 허용
-    const overviewComplete = hasDrawingOverview(messages)
-    if (overviewComplete) {
-      activeTools = activeTools.map((entry) => {
-        const fn = entry.function
-        if (fn.name !== 'inspect_drawing') return entry
-        return {
-          ...entry,
-          function: {
-            ...fn,
-            description:
-              'Reuse the existing drawing overview. Use this tool only for additional equipment or text details.',
-            parameters: {
-              ...fn.parameters,
-              properties: {
-                ...fn.parameters.properties,
-                detail: { type: 'string', enum: ['objects'] },
-              },
-              required: [...fn.parameters.required, 'detail'],
-            },
-          },
-        }
-      })
-    }
-
-    let reviewContext: { role: string; content: string }[] = []
-    /**
-     * 현재 문맥의 남은 공간 내에서 채팅과 도구 호출의 출력 예산을 산정하여 전송
-     * @param recovery 이전 실행 기록 축약 여부
-     * @param contextLimit 모델 또는 서버가 제한한 요청 문맥 크기
-     * @param retry 앞선 응답을 재검토하는 이유
-     * @returns Ollama 응답
-     */
-    const chat = (
-      recovery: boolean,
-      contextLimit?: number,
-      retry?: 'printedTool' | 'decision' | 'observation' | 'length',
-    ) => {
-      if (!contextLimit && capabilities.context && capabilities.context < CONTEXT_TOKENS)
-        contextLimit = capabilities.context
-      const contextTokens = contextLimit ?? CONTEXT_TOKENS
-      // 작은 문맥에서는 확장된 도구 계약의 비용만큼 출력 예산을 조정해 관찰 이력 보존
-      const compactTools = contextLimit ? compactToolDescriptions(activeTools) : undefined
-      const toolCost = compactTools ? estimateTokens(compactTools) : 0
-      const baseOutputTokens = contextLimit
-        ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor((contextTokens - toolCost) / 4))
-        : OUTPUT_TOKENS
-      if (baseOutputTokens <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
-      const inputTokens = contextLimit
-        ? contextTokens - baseOutputTokens - CONTEXT_TEMPLATE_RESERVE
-        : INPUT_TOKENS
-      // 긴 단일 질문이 도구 설명에 밀리지 않도록 매개변수 계약을 보존한 축약
-      const compact = contextLimit || estimateTokens(payload.prompt) > inputTokens / 3
-      const requestTools =
-        compactTools ?? (compact ? compactToolDescriptions(activeTools) : activeTools)
-
-      const prepared = prepareChatMessages(messages, payload.context, supportsTools, {
-        recovery,
-        target: retry === 'observation' ? 'answer' : plan?.target,
-        clarify: retry === 'printedTool',
-        review: retry === 'decision',
-        plainMap,
-        drawingAnswer,
-        activeTools: requestTools,
-        inputTokens,
-      })
-
-      // 실제 전송하는 대화와 도구 계약 및 템플릿 여유를 제외한 생성 공간 산정
-      const inputCost = estimateTokens({
-        messages: prepared,
-        ...(canAct ? { tools: requestTools } : {}),
-      })
-      const availableOutput = contextTokens - inputCost - CONTEXT_TEMPLATE_RESERVE
-      if (availableOutput <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
-
-      // 높은 추론 수준이나 출력 중단 복구에서만 남은 문맥을 생성에 사용
-      const useAvailableOutput = retry === 'length' || (think && think !== 'low')
-      const outputTokens = useAvailableOutput
-        ? availableOutput
-        : Math.min(availableOutput, baseOutputTokens)
-
-      // 앱 상태와 대화 기록을 재사용하되 도구 요청용 시스템 지침은 제외
-      if (!retry && !recovery) reviewContext = prepared.slice(1)
-      // 잘린 응답과 재생성한 본문을 화면에서 연결하지 않도록 복구 응답은 완료 후 반환
-      if (retry || recovery) report('후속 추론 · ' + (retry || '문맥 조정'))
-      const stream = retry !== 'decision' && retry !== 'length' && !editing && !!onText
-      return requestJson('/api/chat', {
-        method: 'POST',
-        signal: requestSignal,
-        onText: stream ? onText : undefined,
-        body: JSON.stringify({
-          model,
-          stream,
-          think,
-          ...(canAct ? { tools: requestTools } : {}),
-          options: { temperature: 0, num_ctx: contextTokens, num_predict: outputTokens },
-          messages: prepared,
-        }),
-      })
-    }
-    let result: Awaited<ReturnType<typeof chat>>
-    let recovered = false
-    try {
-      result = await chat(false)
-    } catch (error) {
-      if (!isOllamaFailure(error)) throw error
-      const contextLimit = error.contextOverflow?.contextTokens
-      const syntaxError =
-        canAct &&
-        [400, 500].includes(error.status ?? 0) &&
-        /ask_user|tool call parsing failed|invalid arguments in call to tool|failed to produce valid json arguments/i.test(
-          error.detail ?? '',
-        )
-      if (syntaxError) {
-        // 손상된 인수의 직접 실행 없이 원본 문맥과 구조화된 응답으로 한 번만 복구
-        requestSignal.throwIfAborted()
-        const decision = await reviewReply(
-          model,
-          reviewContext,
-          '',
-          requestSignal,
-          modelContext,
-          think,
-        )
-        if (decision && !decision.content && !decision.tool_calls?.length)
-          throw new Error(
-            'AI가 작업에 필요한 입력 형식을 만들지 못했습니다. 작업 내역을 확인해 주세요.',
-          )
-        try {
-          result = decision
-            ? { done: true, message: decision }
-            : await chat(false, undefined, 'decision')
-        } catch (retryError) {
-          requestSignal.throwIfAborted()
-          if (isOllamaFailure(retryError) && [400, 500].includes(retryError.status ?? 0))
-            throw new Error(
-              'AI가 도구 입력 형식을 다시 구성하지 못했습니다. 작업 내역에서 진행 상태를 확인하세요.',
-            )
-          throw retryError
-        }
-      } else {
-        if (
-          !contextLimit &&
-          (![400, 500].includes(error.status ?? 0) ||
-            !/no user query found in messages|error parsing tool call/i.test(error.detail ?? ''))
-        )
-          throw error
-        requestSignal.throwIfAborted()
-        try {
-          result = await chat(!contextLimit, contextLimit)
-        } catch (retryError) {
-          if (isOllamaFailure(retryError) && retryError.contextOverflow)
-            throw new Error(CONTEXT_ERROR_MESSAGE)
-          throw retryError
-        }
-      }
-      recovered = true
-    }
-    // 도면 관찰 전의 도구를 다시 요청하면 전체 호출을 폐기하고 현재 계약으로만 한 번 재판단
-    /** @param call 이번 추론에서 허용한 도구와 모드인지 검증할 호출 */
-    const offered = (call: AssistantToolCall) => {
-      const name = call?.function?.name
-      if (
-        overviewComplete &&
-        name === 'inspect_drawing' &&
-        call.function.arguments?.detail !== 'objects'
-      )
-        return false
-
-      return activeTools.some((tool) => tool.function.name === name)
-    }
-    if (
-      !recovered &&
-      (drawingReview || overviewComplete) &&
-      activeTools.length &&
-      result.done &&
-      result.done_reason !== 'length' &&
-      Array.isArray(result.message?.tool_calls) &&
-      result.message.tool_calls.some((call) => !offered(call))
-    ) {
-      requestSignal.throwIfAborted()
-      result = await chat(false, undefined, 'decision')
-      recovered = true
-    }
-    // 변경 후 빈 응답은 관찰 결과 확인만 한 번 재요청하고 편집 재실행 차단
-    if (
-      !recovered &&
-      editing &&
-      (plan.pending === false || messages.at(-1)?.tool_name === 'execute_app_command') &&
-      messages.at(-1)?.role === 'tool' &&
-      result?.done &&
-      result.done_reason !== 'length' &&
-      result.message &&
-      !result.message.tool_calls?.length &&
-      !result.message.content?.trim()
-    ) {
-      requestSignal.throwIfAborted()
-      activeTools = activeTools.filter(({ function: fn }) => referenceTools.has(fn.name))
-      result = await chat(false, undefined, 'observation')
-      recovered = true
-    }
-    // 본문 속 예시 코드를 실행하지 않고 사용자 지시에 대한 정식 호출만 한 번 재요청
-    /** 텍스트로 출력된 도구 요청 확인 */
-    const printedTool = () =>
-      supportsTools &&
-      result?.done &&
-      !result.message?.tool_calls?.length &&
-      typeof result.message?.content === 'string' &&
-      result.message.content.includes('\x60\x60\x60') &&
-      ((editing && plan.pending) ||
-        activeTools.some((tool) => result.message?.content?.includes(tool.function.name)))
-    if (
-      !recovered &&
-      (messages.at(-1)?.role === 'user' ||
-        (editing && plan.pending && needsReview('', last, true))) &&
-      printedTool() &&
-      result.done_reason !== 'length'
-    ) {
-      requestSignal.throwIfAborted()
-      result = await chat(false, undefined, 'printedTool')
-      recovered = true
-    }
-    // 첫 응답의 본문을 명령으로 해석하지 않고 동일한 원본 문맥에서 한 번만 재판단
-    if (
-      !recovered &&
-      canAct &&
-      !answering &&
-      result.done &&
-      result.done_reason !== 'length' &&
-      !result.message?.tool_calls?.length &&
-      typeof result.message?.content === 'string' &&
-      needsReview(result.message.content, messages.at(-1), editing && plan.pending)
-    ) {
-      requestSignal.throwIfAborted()
-      const decision = await reviewReply(
-        model,
-        reviewContext,
-        result.message.content,
-        requestSignal,
-        modelContext,
-        think,
-      )
-      result = decision
-        ? { done: true, message: decision }
-        : await chat(false, undefined, 'decision')
-      recovered = true
-    }
-    /** 잘린 응답의 도구를 실행하지 않고 축약한 실행 기록으로 추론 한 번 복구 */
-    if (result.done_reason === 'length' && !recovered) {
-      requestSignal.throwIfAborted()
-      result = await chat(true, undefined, 'length')
-    }
-    if (result.done_reason === 'length')
-      throw new Error(
-        'AI 응답이 출력 한도에 도달했습니다. 완료된 작업은 유지되며 다음 메시지에서 이어갈 수 있습니다.',
-      )
-    if (
-      !result?.done ||
-      !result.message ||
-      (result.message.content !== undefined && typeof result.message.content !== 'string')
-    )
-      throw new Error('AI 서버가 완료된 응답을 반환하지 않았습니다. 다시 요청해 주세요.')
-    const calls = result.message.tool_calls ?? []
-    if (
-      !Array.isArray(calls) ||
-      calls.length > 8 ||
-      calls.some(
-        (call) =>
-          !supportsTools ||
-          !call?.function ||
-          !offered(call) ||
-          !call.function.arguments ||
-          typeof call.function.arguments !== 'object' ||
-          Array.isArray(call.function.arguments),
-      )
-    )
-      throw new Error('지원하지 않는 도구 요청입니다.')
-    if (!calls.length && !result.message.content?.trim())
-      throw new Error('AI가 응답 내용을 반환하지 않았습니다.')
-    /** 같은 응답에 반복된 읽기 전용 조회만 제거하여 중복 실행 방지 */
-    const readQueries = new Set()
-    const uniqueCalls = calls.filter((call) => {
+    .filter((call) => {
       const name = call.function.name
-      if (!referenceTools.has(name) && name !== 'inspect_map' && name !== 'inspect_drawing') {
+      if (!isObservation(name, call.function.arguments)) {
         readQueries.clear()
         return true
       }
-      const key = JSON.stringify([
-        name,
-        Object.entries(call.function.arguments).sort(([left], [right]) =>
-          left.localeCompare(right),
-        ),
-      ])
+      const key = executionKey(call)
       if (readQueries.has(key)) return false
       readQueries.add(key)
       return true
     })
-    const checked = checkMeasurements(
-      payload.context,
-      messages,
-      uniqueCalls.map((call) => ({
-        type: 'function',
-        function: available.bindings.has(call.function.name)
+  const checked = checkMeasurements(
+    payload.context,
+    messages,
+    uniqueCalls.map((call) => ({
+      type: 'function',
+      ...(call.validation && { validation: call.validation }),
+      function: available.bindings.has(call.function.name)
+        ? {
+            name: 'execute_app_command',
+            arguments: {
+              id: available.bindings.get(call.function.name),
+              arguments: call.function.arguments,
+            },
+          }
+        : ['execute_app_command', 'get_app_commands'].includes(call.function.name) &&
+            typeof call.function.arguments.id === 'string' &&
+            available.commandIds.has(call.function.arguments.id)
           ? {
-              name: 'execute_app_command',
+              name: call.function.name,
               arguments: {
-                id: available.bindings.get(call.function.name),
-                arguments: call.function.arguments,
+                ...call.function.arguments,
+                id: available.commandIds.get(call.function.arguments.id),
               },
             }
-          : ['execute_app_command', 'get_app_commands'].includes(call.function.name) &&
-              typeof call.function.arguments.id === 'string' &&
-              available.commandIds.has(call.function.arguments.id)
-            ? {
-                name: call.function.name,
-                arguments: {
-                  ...call.function.arguments,
-                  id: available.commandIds.get(call.function.arguments.id),
-                },
-              }
-            : { name: call.function.name, arguments: call.function.arguments },
-      })),
-    )
-    if (alreadyAnswered(messages, checked))
-      return {
-        role: 'assistant',
-        content:
-          '이미 답변한 질문이 반복되어 작업을 멈췄습니다. 입력한 내용을 확인한 후 추가 지시를 보내 주세요.',
-        tool_calls: [],
-      }
+          : { name: call.function.name, arguments: call.function.arguments },
+    })),
+  )
+  return {
+    role: 'assistant',
+    content:
+      (printedExample(result) ? '도구 예시만 반환되어 실행된 작업이 없습니다.\n' : '') +
+      String(result.message.content ?? ''),
+    tool_calls: checked,
+  }
+}
 
-    return {
-      role: 'assistant',
-      ...(plan?.target === 'answer' || plan?.target === 'scene' || plan?.target === 'map'
-        ? { target: plan.target, reuseImage: plan.reuseImage }
-        : {}),
-      content: printedTool()
-        ? '도구 예시만 반환되어 실행된 작업이 없습니다.\n' + result.message.content
-        : String(result.message.content ?? ''),
-      tool_calls: checked,
-    }
+/**
+ * 도구 호출 미지원 서버에서만 구조화 응답 사용
+ * @param step IPC에서 받은 실제 앱 문맥
+ * @returns 구조화된 행동 응답 필요 여부
+ */
+const structured = (step: Step) => step.capabilities.tools !== true && Boolean(step.payload.turnId)
+
+/**
+ * 매번 현재 상태와 같은 도구 계약으로 후속 판단 요청
+ * @param step 실행 중인 요청
+ * @param recovery 이력 축약 또는 출력 한도 복구
+ * @param contextLimit 서버가 보고한 문맥 상한
+ * @returns 모델의 단일 행동
+ */
+const chat = async (
+  step: Step,
+  recovery?: 'history' | 'length' | 'syntax' | 'empty',
+  contextLimit?: number,
+) => {
+  const { messages, model, payload, requestSignal, think, capabilities, onText } = step
+  // 호출 예시를 텍스트로만 출력한 모델은 기존 한 번의 재시도를 구조화된 형식으로 제한
+  const useFormat = structured(step) || recovery === 'syntax'
+  const supportsTools = capabilities.tools === true && !useFormat
+  // 업무 분류 없이 전체 도구 이름 및 인수 계약 제공
+  const activeTools = step.available.active.filter(
+    (entry) =>
+      recovery !== 'empty' ||
+      ['read', 'question'].includes(policyFor(entry.function.name)?.effect ?? ''),
+  )
+  if (!contextLimit && capabilities.context && capabilities.context < CONTEXT_TOKENS)
+    contextLimit = capabilities.context
+  const contextTokens = contextLimit ?? CONTEXT_TOKENS
+  // 작은 문맥에서는 확장된 도구 계약의 비용만큼 출력 예산을 조정해 관찰 이력 보존
+  const compactTools = contextLimit ? compactToolDescriptions(activeTools) : undefined
+  const toolCost = compactTools ? estimateTokens(compactTools) : 0
+  const baseOutputTokens = contextLimit
+    ? Math.min(CONTEXT_RETRY_OUTPUT_TOKENS, Math.floor((contextTokens - toolCost) / 4))
+    : OUTPUT_TOKENS
+  if (baseOutputTokens <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
+  const inputTokens = contextLimit
+    ? contextTokens - baseOutputTokens - CONTEXT_TEMPLATE_RESERVE
+    : INPUT_TOKENS
+  // 긴 단일 질문이 도구 설명에 밀리지 않도록 매개변수 계약을 보존한 축약
+  const compact = contextLimit || estimateTokens(activeTools) > inputTokens / 8
+  const requestTools =
+    compactTools ?? (compact ? compactToolDescriptions(activeTools) : activeTools)
+
+  const prepared = prepareChatMessages(messages, payload.context, supportsTools, {
+    recovery: recovery === 'history',
+    activeTools: requestTools,
+    inputTokens,
   })
+
+  // 함수 호출을 제공하지 않는 모델도 같은 도구 이름과 검증기를 사용
+  const format = useFormat
+    ? {
+        type: 'object',
+        properties: {
+          content: { type: 'string' },
+          tool: { type: 'string', enum: ['', ...activeTools.map((tool) => tool.function.name)] },
+          arguments: { type: 'string' },
+        },
+        required: ['content', 'tool', 'arguments'],
+      }
+    : undefined
+  if (format)
+    prepared[0].content =
+      system +
+      '\n한국어로 답변하세요. JSON content는 답변, tool은 호출 이름 또는 빈 문자열, arguments는 인수 객체를 직렬화한 JSON 문자열입니다. ' +
+      JSON.stringify(requestTools)
+  // 실제 전송하는 대화와 도구 계약 및 템플릿 여유를 제외한 생성 공간 산정
+  const inputCost = estimateTokens({
+    messages: prepared,
+    ...(supportsTools ? { tools: requestTools } : {}),
+  })
+  const availableOutput = contextTokens - inputCost - CONTEXT_TEMPLATE_RESERVE
+  if (availableOutput <= 0) throw new Error(CONTEXT_ERROR_MESSAGE)
+
+  // 높은 추론 수준이나 출력 중단 복구에서만 남은 문맥을 생성에 사용
+  const useAvailableOutput = recovery === 'length' || (think && think !== 'low')
+  const outputTokens = useAvailableOutput
+    ? availableOutput
+    : Math.min(availableOutput, baseOutputTokens)
+
+  // 재시도 응답은 중단된 본문과 혼합되지 않도록 일괄 전달
+  const stream = !format && !recovery && !!onText
+  const result = await requestJson('/api/chat', {
+    method: 'POST',
+    signal: requestSignal,
+    onText: stream ? onText : undefined,
+    body: JSON.stringify({
+      model,
+      stream,
+      think,
+      ...(supportsTools ? { tools: requestTools } : { format }),
+      options: { temperature: 0, num_ctx: contextTokens, num_predict: outputTokens },
+      messages: prepared,
+    }),
+  })
+  requestSignal.throwIfAborted()
+  if (format && result.message && result.done_reason !== 'length') {
+    // 도구를 지원하는 서버가 재시도에서도 정식 호출을 반환하면 기존 권한 및 인수 검사로 전달
+    if (result.message.tool_calls?.length) {
+      if (capabilities.tools === true) return result
+      throw Error('지원하지 않는 도구 요청입니다.')
+    }
+    // 서버가 형식 제한을 무시하고 다시 출력한 예시는 실제 호출로 해석하지 않도록 유지
+    if (printedExample(result)) return result
+    const data = JSON.parse(result.message.content ?? '')
+    if (
+      typeof data.content !== 'string' ||
+      typeof data.tool !== 'string' ||
+      typeof data.arguments !== 'string'
+    )
+      throw Error('구조화된 응답 형식이 잘못되었습니다.')
+    // 구조화 응답의 JSON 문자열 오류도 실행 경계의 인수 위반으로 전달
+    let args
+    if (data.tool) {
+      try {
+        args = JSON.parse(data.arguments)
+      } catch {
+        args = data.arguments
+      }
+    }
+    result.message = {
+      content: data.content,
+      tool_calls: data.tool ? [{ function: { name: data.tool, arguments: args } }] : [],
+    }
+  }
+  return result
+}
+
+/** 현재 도구가 수정 가능한 오류를 보고했는지 확인 */
+const isRecoverable = (message: AssistantHistory) => {
+  if (message.role !== 'tool') return false
+  try {
+    const result = JSON.parse(message.content)
+    return result?.ok === false && result.recoverable === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 전송 형식 또는 문맥 한도 오류만 제한적으로 재시도
+ * @param step 요청별 모델 및 취소 범위
+ * @returns 최초 응답 또는 복구한 응답
+ */
+const complete = async (step: Step) => {
+  try {
+    const result = await chat(step)
+    if (result.done_reason !== 'length') {
+      if (printedExample(result)) return chat(step, 'syntax')
+      if (
+        result.done &&
+        step.messages.at(-1)?.role === 'tool' &&
+        !result.message?.tool_calls?.length
+      ) {
+        // 복구 가능한 실패 뒤 설명만 돌아오면 기존 단일 형식 재시도로 다음 행동 선택 기회 제공
+        const last = step.messages.at(-1)
+        if (last && isRecoverable(last)) return chat(step, 'syntax')
+        // 정상 도구 결과에 대한 본문은 그대로 반환하고 빈 답변에만 조회 전용 복구 적용
+        if (result.message?.content?.trim()) return result
+        const follow = await chat(step, 'empty')
+        if (
+          follow.message?.tool_calls?.some(
+            (call) =>
+              call.function.name !== 'ask_user' &&
+              !isObservation(call.function.name, call.function.arguments),
+          )
+        )
+          throw Error('후속 확인 중 변경 호출을 거부했습니다.')
+        return follow
+      }
+      return result
+    }
+    // 잘린 호출은 실행하지 않고 남은 문맥으로 다시 요청
+    step.requestSignal.throwIfAborted()
+    return await chat(step, 'length')
+  } catch (error) {
+    if (!isOllamaFailure(error)) throw error
+    const limit = error.contextOverflow?.contextTokens
+    if (
+      !limit &&
+      !/no user query found in messages|error parsing tool call|failed to parse tool call|invalid arguments/i.test(
+        error.detail ?? '',
+      )
+    )
+      throw error
+    step.requestSignal.throwIfAborted()
+    try {
+      return await chat(step, limit ? undefined : 'history', limit)
+    } catch (retry) {
+      if (isOllamaFailure(retry) && retry.contextOverflow) throw Error(CONTEXT_ERROR_MESSAGE)
+      throw retry
+    }
+  }
+}
+
+/**
+ * IPC 요청과 모델 수명을 연결하여 한 번의 추론만 수행
+ * @param payload 현재 사용자 요청과 관찰 이력
+ * @param signal 취소 신호
+ * @param onText 응답 조각 전달
+ * @returns 일반 답변 또는 도구 호출
+ */
+export const aiPropose = async (
+  payload: Parameters<IpcRequests['ai:propose']>[0],
+  signal?: AbortSignal,
+  onText?: (text: string) => void,
+): Promise<AssistantTurn> => {
+  const messages = conversation(payload)
+  return withModel(payload, defaultModel, (model) =>
+    runRequest(payload.id, signal, async (requestSignal) => {
+      const capabilities = await modelFeatures(model, requestSignal)
+      if (capabilities.text === false)
+        throw new Error('선택한 모델은 대화를 지원하지 않습니다. 대화용 모델을 선택해 주세요.')
+      const supportsTools = capabilities.tools === true
+      const available = appToolsForRequest(payload.context, messages)
+      const think = resolveAssistantThink(capabilities, payload.think)
+
+      report(
+        '모델 도구 지원 ' + supportsTools + ' · 비전 지원 ' + (capabilities.vision ?? '미확인'),
+      )
+      const step = {
+        payload,
+        model,
+        messages,
+        requestSignal,
+        think,
+        capabilities,
+        available,
+        onText,
+      }
+      const result = await complete(step)
+      requestSignal.throwIfAborted()
+      return normalizeTurn(step, result)
+    }),
+  )
 }

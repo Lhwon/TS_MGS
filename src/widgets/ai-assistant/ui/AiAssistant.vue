@@ -5,7 +5,7 @@
   작성일자: 2026-11-17
 -->
 <script setup lang="ts">
-import { notify } from '@/shared/lib/feedback.ts'
+import { useAssetActions } from '../model/assetTask.ts'
 import { computed, ref, watch, nextTick, shallowRef, defineAsyncComponent } from 'vue'
 import {
   mdiConsole,
@@ -19,9 +19,7 @@ import {
 import { VDefaultsProvider } from 'vuetify/components'
 import { useEditor } from '@/features/map-editor/model/editor.ts'
 import AssistantSettings from '@/features/ai-assistant/ui/AssistantSettings.vue'
-import { useConversation, type ChatMessage } from '@/features/ai-assistant/model/useConversation.ts'
-import { validateGlbBytes } from '@bem/map3d'
-import { glbError } from '@/features/ai-assistant/api/glbApi.ts'
+import { useConversation } from '@/features/ai-assistant/model/useConversation.ts'
 import type { GlbResult } from '@/features/ai-assistant/model/glbTypes.ts'
 import { useAssistantDrawing } from '../model/useAssistantDrawing.ts'
 import { useAssistantConnection } from '../model/useAssistantConnection.ts'
@@ -55,6 +53,13 @@ const editor = useEditor()
 
 const chat = useConversation()
 const { messages, prompt, error, phase, awaiting, sending } = chat
+
+// 저장과 배치 실행 시점의 장면 사용 상태 전달
+const { canApplyGlb, useGlbResult, currentAsset } = useAssetActions(
+  chat,
+  () => props.busy,
+  (file, place) => emit('importGlb', file, place),
+)
 const assistantWindow = useAssistantWindow(open, error)
 const { available: canDetach, host: popupHost, opening: detaching, visible } = assistantWindow
 const connection = useAssistantConnection(error)
@@ -216,48 +221,10 @@ const handleSendMessage = async () => {
   await runConversationTurn(question)
 }
 
-/** 현재 프로젝트에서 생성한 모델만 기존 등록 화면으로 전달 */
-const canApplyGlb = (message: ChatMessage) =>
-  !editor.readOnly &&
-  editor.document.units !== 'px' &&
-  message.glbProject === editor.projectToken &&
-  message.glbRevision === editor.mapRevision
-
-/** 저장 및 등록 작업의 오류를 사용자에게 표시 */
-const useGlbResult = async (message: ChatMessage, action: 'save' | 'register' | 'place') => {
-  if (!message.glb || !window.desktop) return
-  error.value = ''
-  try {
-    if (action === 'save') {
-      if (await window.desktop.glbSave?.(message.glb.id)) notify('GLB 파일을 저장했습니다.')
-      return
-    }
-    if (!canApplyGlb(message) || props.busy) return
-    const valid = editor.captureMapContext()
-    const data = await window.desktop.glbRead?.(message.glb.id)
-    if (!valid() || !messages.value.includes(message)) return
-    if (!data || data.bytes.byteLength < 20 || data.bytes.byteLength !== message.glb.bytes)
-      throw new Error('모델 파일의 크기가 일치하지 않습니다.')
-    validateGlbBytes(data.bytes)
-    if (canApplyGlb(message) && !props.busy)
-      emit(
-        'importGlb',
-        new File([data.bytes], message.glb.fileName, { type: 'model/gltf-binary' }),
-        action === 'place',
-      )
-  } catch (cause) {
-    error.value = glbError(cause)
-  }
-}
-
 /** 이전 요청과 참조 이미지를 사용해 모델 재생성 */
 const rerunGlb = (result?: GlbResult) => {
   const source = messages.value.find((item) => item.glb?.id === result?.id)
-  if (
-    !source ||
-    source.glbProject !== editor.projectToken ||
-    source.glbRevision !== editor.mapRevision
-  ) {
+  if (!source || !currentAsset(source)) {
     error.value = '현재 지도에서 생성한 모델을 선택해 주세요.'
     return
   }

@@ -112,24 +112,22 @@ try {
   await page.waitForFunction(() => !!window.__mapView)
   const themeToggle = page.getByTestId('theme-toggle')
   const originalTheme = await page.locator('html').getAttribute('data-theme')
-  const tabList = page.getByRole('tablist', { name: 'MGS 작업 메뉴' })
-  await page.getByTestId('app-menu').click()
+  const tabList = page.getByRole('tablist', { name: '지도 리본' })
+  assert.equal(await page.getByTestId('app-menu').count(), 0)
   await tabList.waitFor()
   const tabs = await tabList.getByRole('tab').allTextContents()
   assert.equal(tabs.length, 8)
-  await page.keyboard.press('Escape')
   /** 기존 화면 폭 검증과 지도 형상 회귀 검증의 선택 실행 지원 */
   for (const theme of directionsOnly ? [] : ['light', 'dark']) {
     if ((await page.locator('html').getAttribute('data-theme')) !== theme) await themeToggle.click()
     await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme)
     for (const width of [1120, 800, 520]) {
       await page.setViewportSize({ width, height: 720 })
-      await page.getByTestId('app-menu').click()
       for (const name of tabs) {
         await tabList.getByRole('tab', { name: name.trim(), exact: true }).click()
         const clipped = await page.evaluate(() => {
           const root = document.querySelector('.mgs-workspace')
-          const ribbon = document.querySelector('.menu-commands')
+          const ribbon = document.querySelector('.ribbon-body')
           const bottom = root.querySelector('.mgs-bottom').getBoundingClientRect()
           const status = root.querySelector('.mgs-status').getBoundingClientRect()
           const map = root.querySelector('.mgs-map').getBoundingClientRect()
@@ -137,7 +135,7 @@ try {
           if (map.height < 140 || bottom.bottom > status.top + 1 || status.bottom > innerHeight + 1)
             errors.push('지도 또는 하단 영역 잘림')
           for (const button of document.querySelectorAll(
-            '.menu-commands .v-btn, .mgs-bottom .v-btn',
+            '.ribbon-body .v-btn, .mgs-bottom .v-btn',
           )) {
             const text = document.createRange()
             text.selectNodeContents(button.querySelector('.v-btn__content'))
@@ -169,8 +167,6 @@ try {
           await page.screenshot({ path: path.join(output, `${theme}-${name}.png`), scale: 'css' })
         }
       }
-      await page.keyboard.press('Escape')
-      await tabList.waitFor({ state: 'hidden' })
     }
   }
   if ((await page.locator('html').getAttribute('data-theme')) !== originalTheme)

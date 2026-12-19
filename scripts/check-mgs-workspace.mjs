@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer } from 'vite'
+import { readRibbon } from './ribbon.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
@@ -242,20 +243,7 @@ try {
   const extras = page.getByLabel('리본 더보기', { exact: true }).and(page.locator('.v-list'))
   for (const tab of mapCommands) {
     await switchTab(tab.name)
-    const items = await quick
-      .locator('[data-tool]')
-      .evaluateAll((rows) => rows.map((r) => r.dataset.tool))
-    if (await overflow.isVisible()) {
-      await overflow.click()
-      await extras.waitFor()
-      items.push(
-        ...(await extras
-          .locator('[data-tool]')
-          .evaluateAll((rows) => rows.map((r) => r.dataset.tool))),
-      )
-      await page.keyboard.press('Escape')
-      await extras.waitFor({ state: 'hidden' })
-    }
+    const items = (await readRibbon(page)).map((item) => item.id)
     assert.deepEqual(
       items.filter((id) => tab.ids.includes(id)).sort(),
       [...tab.ids].sort(),
@@ -522,11 +510,8 @@ try {
   await page.getByTestId('undo').click()
   assert.equal(await page.evaluate(() => window.__mgsEditor.document.ports[0].name), 'Load')
   await page.getByTestId('fit-map').click()
-  const menu = page.getByTestId('app-menu')
-  await menu.click()
+  assert.equal(await page.getByTestId('app-menu').count(), 0)
   const ribbon = page.getByTestId('mgs-ribbon')
-  /** 작업 탭 탐색 */
-  const tab = (name) => ribbon.getByRole('tab', { name, exact: true })
   await ribbon.waitFor()
   assert.deepEqual(await ribbon.getByRole('tab').allInnerTexts(), [
     'File',
@@ -538,8 +523,6 @@ try {
     'GRID',
     'Expert / Developer',
   ])
-  await page.keyboard.press('Escape')
-  await page.locator('.studio-menu').waitFor({ state: 'hidden' })
   assert.equal(
     await quick.getByTestId('port-mode').getAttribute('aria-label'),
     '포트 편집 (E) · MAP 우클릭',
@@ -590,12 +573,16 @@ try {
   await tools.getByRole('button', { name: 'Use Crosshair' }).click()
   assert.equal(await workspace.locator('.map-crosshair:not([hidden])').count(), 0)
 
-  await menu.click()
-  await tab('View').click()
-  await tools.getByRole('combobox', { name: 'Port Type' }).selectOption('LowHeight Port')
+  await switchTab('View')
+  const portSelector = page.locator('[data-tool="portType"]:visible .v-field')
+  if (!(await portSelector.isVisible())) await overflow.click()
+  await portSelector.click()
+  await page.getByRole('option', { name: 'LowHeight Port', exact: true }).click()
   assert.equal(await page.evaluate(() => window.__mgsEditor.portDisplayType), 'LowHeight Port')
-  await page.keyboard.press('Escape')
-  await page.locator('.studio-menu').waitFor({ state: 'hidden' })
+  if (await extras.isVisible()) {
+    await page.keyboard.press('Escape')
+    await extras.waitFor({ state: 'hidden' })
+  }
   await page.keyboard.press('m')
   await quick.getByTestId('more-tools').click()
   await tools.getByRole('button', { name: 'Path Plan Test' }).click()
@@ -665,11 +652,10 @@ try {
     await page.setViewportSize({ width, height })
     for (let theme = 0; theme < 2; theme++) {
       await page.getByTestId('theme-toggle').click()
-      await menu.click()
       for (const name of ['File', 'View', 'Drawing', 'Data', 'Vehicle', 'Expert / Developer']) {
-        await tab(name).click()
-        const violations = await tools
-          .locator('.menu-commands button .v-btn__content')
+        await switchTab(name)
+        const violations = await quick
+          .locator('button[data-tool] .v-btn__content')
           .evaluateAll((labels) =>
             labels
               .filter((label) => {
@@ -709,8 +695,7 @@ try {
 
   if (process.env.MGS_WORKSPACE_SCREENSHOT) {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await menu.click()
-    await tab('Data').click()
+    await switchTab('Data')
     await page.screenshot({ path: process.env.MGS_WORKSPACE_SCREENSHOT })
     await page.keyboard.press('Escape')
   }
@@ -765,31 +750,23 @@ try {
   await page.evaluate(() => {
     window.__mgsEditor.readOnly = true
   })
-  await menu.click()
-  await ribbon.waitFor()
   const differences = []
-  for (const label of await ribbon.getByRole('tab').allInnerTexts()) {
-    await tab(label).click()
-    await tools.locator('[data-command]').first().waitFor()
-    differences.push(
-      ...(await tools.locator('[data-command]').evaluateAll(async (buttons) => {
-        const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
-        const contracts = getAppCommandContracts()
-        return buttons
-          .map((b) => {
-            const id = b.dataset.command
-            const command = contracts.find((c) => c.id === 'map.ribbon.' + id)
-            return !b.disabled !== !!command?.available ? id : null
-          })
-          .filter(Boolean)
-      })),
-    )
+  let property
+  for (const tab of mapCommands) {
+    await switchTab(tab.name)
+    const items = await readRibbon(page)
+    const contracts = await page.evaluate(async () => {
+      const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
+      return Object.fromEntries(getAppCommandContracts().map((c) => [c.id, c.available]))
+    })
+    for (const id of tab.ids) {
+      const item = items.find((entry) => entry.id === id)
+      if (!item || !item.disabled !== contracts['map.ribbon.' + id]) differences.push(id)
+      if (id === 'BT_clear_property') property = item
+    }
   }
-  const property = page.locator('[data-command="BT_clear_property"]')
-  assert.ok(await property.isDisabled())
+  assert.equal(property?.disabled, true)
   await capture('readonly')
-  await page.keyboard.press('Escape')
-  await tools.waitFor({ state: 'hidden' })
   assert.deepEqual(
     { bay, paths: paths.length, differences },
     { bay: 'Bravo', paths: 1, differences: [] },

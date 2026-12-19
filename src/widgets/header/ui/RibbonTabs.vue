@@ -10,23 +10,22 @@ import {
   type FacilityMenu,
 } from '@/features/facility-editor/model/facilityMenu.ts'
 
-defineProps<{ compact?: boolean }>()
 const menu = defineModel<FacilityMenu>({ required: true })
 </script>
 
 <template>
   <div
     role="tablist"
-    :class="compact ? 'ribbon-nav d-flex' : 'menu-nav d-flex flex-column pa-1 overflow-y-auto'"
-    :aria-label="compact ? '3D 작업 메뉴' : '설계 명령 분류'"
+    class="ribbon-nav d-flex"
+    aria-label="3D 작업 메뉴"
   >
     <template
       v-for="item in menus"
       :key="item"
     >
       <v-btn
-        :data-scene-menu="compact ? item : undefined"
-        :data-ribbon-tab="compact ? item : undefined"
+        :data-scene-menu="item"
+        :data-ribbon-tab="item"
         role="tab"
         :aria-label="item"
         :aria-selected="menu === item"

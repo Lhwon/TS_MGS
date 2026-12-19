@@ -6,6 +6,17 @@
  */
 import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
 
+/** 지도와 설계 화면에서 공유하는 지도 파일 작업 */
+export interface MapFileActions {
+  busy: boolean
+  onCreate: () => unknown
+  onOpen: () => unknown
+  onSave: () => unknown
+  onSaveAs: () => unknown
+  onFolder: () => unknown
+  onHelp: () => unknown
+}
+
 export interface RibbonButton<Id extends string = string> {
   id: Id
   label: string

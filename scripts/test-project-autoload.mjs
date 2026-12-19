@@ -5,6 +5,7 @@
  * 작성일자: 2026-11-18
  */
 import assert from 'node:assert/strict'
+import { clickMapFile } from './ribbon.mjs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -41,8 +42,7 @@ try {
   await page.goto(process.env.TS_MGS_TEST_URL ?? 'http://127.0.0.1:5180/', {
     waitUntil: 'domcontentloaded',
   })
-  await page.getByTestId('app-menu').click()
-  await page.locator('[data-command="BT_open_file"]').click()
+  await clickMapFile(page, 'BT_open_file')
   await page.getByTestId('feedback-apply').click()
   assert.deepEqual(await page.evaluate(() => window.__sceneReads), [])
   await page.getByTestId('mode-facility').click()
@@ -78,8 +78,7 @@ try {
       },
       { token, scene },
     )
-    await page.getByTestId('app-menu').click()
-    await page.locator('[data-command="BT_open_file"]').click()
+    await clickMapFile(page, 'BT_open_file')
     await page.getByTestId('feedback-apply').click()
     if (discardChanges) await page.getByRole('button', { name: '계속 열기' }).click()
     await page.getByTestId('mode-facility').click()

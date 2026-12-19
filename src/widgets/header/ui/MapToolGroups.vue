@@ -43,6 +43,7 @@ import {
 import { PORT_DISPLAY_STYLES } from '@/entities/map/model/view.ts'
 import { MGS_RIBBON } from '@/features/map-editor/config/ribbon.ts'
 import {
+  fileTestIds,
   icons,
   ribbonPressed,
   type MapRibbonState,
@@ -232,6 +233,7 @@ const groups = computed(() => {
       const name = label.trim().replace(/\s+/g, ' ')
       return {
         id,
+        testId: fileTestIds[id],
         label: name,
         caption: captions[id]?.[currentLanguage.value === 'en' ? 1 : 0] ?? name,
         icon:

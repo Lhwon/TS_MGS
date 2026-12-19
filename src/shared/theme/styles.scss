@@ -116,22 +116,6 @@ body,
 .studio-menu .v-btn:not(.v-tab) {
   flex-shrink: 0;
 }
-.studio-menu .menu-nav {
-  background: var(--surface-muted);
-  flex: 0 0 min(34vw, 148px);
-  border-right: 1px solid var(--border);
-}
-.studio-menu .menu-commands {
-  width: min(54vw, 304px);
-  overflow-y: auto;
-  padding: 8px;
-}
-.studio-menu .menu-heading {
-  padding: var(--space-2) var(--space-3) var(--space-1);
-  color: var(--text-muted);
-  font-size: var(--studio-caption);
-  font-weight: 600;
-}
 // 버튼 그룹 간격을 유지하는 접합부 모서리 적용
 :root .v-btn-toggle > .v-btn:not(:first-child) {
   border-start-start-radius: 0;

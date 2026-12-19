@@ -6,7 +6,7 @@
 -->
 <script setup lang="ts">
 import RibbonStrip from './RibbonStrip.vue'
-import type { ToolGroup } from '@/widgets/header/model/ribbon.types.ts'
+import { useEditor } from '@/features/map-editor/model/editor.ts'
 import {
   mdiCursorDefaultOutline,
   mdiVectorLine,
@@ -23,14 +23,20 @@ import {
 import { computed } from 'vue'
 import type { FacilityMenu } from '@/features/facility-editor/model/facilityMenu.ts'
 import { facilityRibbon, type RibbonCommandId } from '@/widgets/header/config/ribbon.config.ts'
-import type { RibbonActions, RibbonGroup } from '@/widgets/header/model/ribbon.types.ts'
+import type {
+  MapFileActions,
+  RibbonActions,
+  RibbonGroup,
+  ToolGroup,
+} from '@/widgets/header/model/ribbon.types.ts'
 
 const props = defineProps<{
-  compact?: boolean
+  fileActions?: MapFileActions
   menu: FacilityMenu
   actions: RibbonActions<RibbonCommandId>
 }>()
-const emit = defineEmits<{ close: [] }>()
+const editor = useEditor()
+
 // 형태가 유사한 건물 편집 도구의 식별 아이콘
 const symbols: Partial<Record<RibbonCommandId, string>> = {
   'scene.model-pick': mdiCursorDefaultOutline,
@@ -76,61 +82,49 @@ const groupLabels: Partial<Record<FacilityMenu, string[]>> = {
   Lighting: ['조명'],
 }
 
-const strip = computed<ToolGroup[]>(() =>
-  groups.value.map((group, index) => ({
+const strip = computed<ToolGroup[]>(() => {
+  const result: ToolGroup[] = groups.value.map((group, index) => ({
     label: group.label ?? groupLabels[props.menu]?.[index] ?? props.menu,
     buttons: group.buttons.map((b) => ({ ...b, icon: symbols[b.id] ?? 'mgs:' + b.icon })),
-  })),
-)
-/** 포인터 위치를 포함한 설계 명령 전달 */
-const run = (id: RibbonCommandId, event: MouseEvent) => {
-  props.actions[id].run(event)
-  emit('close')
-}
+  }))
+
+  // 설계 프로젝트와 구분하여 연결된 지도의 파일 작업 제공
+  const file = props.fileActions
+  if (props.menu === 'File' && file) {
+    result.push({
+      label: '지도 파일 작업',
+      buttons: [
+        { id: 'new-map', label: '새 지도', icon: 'mgs:new', run: () => file.onCreate() },
+        { id: 'open-map', label: '지도 열기', icon: 'mgs:folder', run: () => file.onOpen() },
+        {
+          id: 'save-map',
+          label: '지도 저장',
+          icon: 'mgs:save',
+          run: () => file.onSave(),
+          disabled: editor.readOnly,
+        },
+        {
+          id: 'save-map-as',
+          label: '다른 위치 저장',
+          icon: 'mgs:save',
+          run: () => file.onSaveAs(),
+        },
+      ].map((button) => ({
+        ...button,
+        testId: button.id,
+        disabled: file.busy || button.disabled,
+      })),
+    })
+  }
+
+  return result
+})
 </script>
 
 <template>
   <RibbonStrip
-    v-if="compact"
     id="facility-ribbon"
     :groups="strip"
     :aria-label="menu + ' 명령'"
   />
-  <div
-    v-else
-    class="menu-commands"
-    role="group"
-    :aria-label="menu + ' 명령'"
-    tabindex="0"
-  >
-    <slot
-      v-if="menu === 'File'"
-      name="file-actions"
-    />
-    <div
-      v-for="(group, index) in groups"
-      :key="index"
-      class="d-flex flex-column mb-2"
-      :role="group.label ? 'group' : undefined"
-      :aria-label="group.label"
-    >
-      <v-btn
-        v-for="button in group.buttons"
-        :key="button.id"
-        :class="button.class"
-        :data-command="button.id"
-        :aria-pressed="button.active"
-        :disabled="button.disabled"
-        @click="run(button.id, $event)"
-        :prepend-icon="symbols[button.id] ?? 'mgs:' + button.icon"
-        :text="button.label"
-      />
-      <span
-        v-if="group.hint"
-        class="text-caption"
-      >
-        {{ group.hint }}
-      </span>
-    </div>
-  </div>
 </template>

@@ -5,6 +5,7 @@
  * 작성일자: 2026-12-11
  */
 import assert from 'node:assert/strict'
+import { clickMapFile } from './ribbon.mjs'
 import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -130,8 +131,7 @@ try {
   await wizard.waitFor({ state: 'hidden' })
   assert.equal((await readdir(initial)).length, 2)
   assert.equal(JSON.parse(await readFile(settings, 'utf8')).folder, initial)
-  await page.getByTestId('app-menu').click()
-  await page.locator('[data-command="BT_select_project"]').click()
+  await clickMapFile(page, 'BT_select_project')
   await page.getByTestId('map-project-apply').click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '프로젝트 정보', exact: true }).click()
@@ -175,8 +175,7 @@ try {
     await popup.waitFor({ state: 'hidden' })
     await dialog.getByText(name, { exact: true }).waitFor()
   }
-  await page.getByTestId('app-menu').click()
-  await page.locator('[data-command="BT_select_project"]').click()
+  await clickMapFile(page, 'BT_select_project')
   await create('project', '신규 현장')
   await create('agv', '신규 AGV')
   await create('site', '신규 SITE')
@@ -283,8 +282,7 @@ try {
   if ((await info.getAttribute('aria-pressed')) !== 'true') await info.click()
   await page.locator('.summary-info-text').filter({ hasText: next }).first().waitFor()
   const before = await readdir(dir, { recursive: true })
-  await page.getByTestId('app-menu').click()
-  await page.locator('[data-command="BT_save_jmapx"]').click()
+  await clickMapFile(page, 'BT_save_jmapx')
   await page
     .locator('.summary-info-text')
     .filter({ hasText: next })

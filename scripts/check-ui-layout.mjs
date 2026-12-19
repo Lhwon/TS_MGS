@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
+import { readRibbon } from './ribbon.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('./playwright.cjs')
@@ -172,7 +173,7 @@ try {
     if (result.clipping.length || result.icons.length || result.pageOverflow)
       issues.push({ scope, ...result })
   }
-  // 리본 정의와 새 메뉴의 실제 명령 순서 대조
+  // 리본 정의와 더보기를 포함한 실제 명령 대조
   const commands = await page.evaluate(async () =>
     (await import('/src/features/map-editor/config/ribbon.ts')).MGS_RIBBON.map((tab) =>
       tab.groups.flatMap((group) => group.buttons.map((button) => button.id)),
@@ -181,9 +182,10 @@ try {
   const tabs = page.getByRole('tablist', { name: '3D 작업 메뉴' })
   for (const theme of ['light', 'dark']) {
     await page.evaluate(async (value) => {
-      const map = (await import('/src/features/map-editor/index.ts')).useEditor()
+      const map = (await import('/src/features/map-editor/model/editor.ts')).useEditor()
       if (map.colorMode !== value) map.toggleColorMode()
     }, theme)
+    const reference = new Map()
     for (const width of [1920, 1366, 1024, 768]) {
       const height = width <= 1024 ? 768 : 900
       await page.setViewportSize({ width, height })
@@ -193,35 +195,36 @@ try {
         await tabs.getByRole('tab', { name, exact: true }).click()
         if (name === 'Building')
           await page.evaluate(async () =>
-            (await import('/src/shared/lib/input/index.ts')).executeAppCommand('scene.workspace', {
-              mode: 'building',
-            }),
+            (await import('/src/shared/lib/input/commands.ts')).executeAppCommand(
+              'scene.workspace',
+              {
+                mode: 'building',
+              },
+            ),
           )
         if (name === 'Facility')
           await page.evaluate(async () =>
-            (await import('/src/shared/lib/input/index.ts')).executeAppCommand('scene.workspace', {
-              mode: 'equipment',
-            }),
+            (await import('/src/shared/lib/input/commands.ts')).executeAppCommand(
+              'scene.workspace',
+              {
+                mode: 'equipment',
+              },
+            ),
           )
-        // 현재 작업에서 실행 가능한 설계 명령과 비활성 상태의 동기화 검증
-        if (width === 1920) {
-          /** 화면에서 접근 가능한 명령 수집 */
-          const readCommands = async (selector) =>
-            page
-              .locator(
-                selector + (selector === '#facility-ribbon' ? ' [data-tool]' : ' [data-command]'),
-              )
-              .evaluateAll((items) =>
-                items.map((item) => [item.dataset.command ?? item.dataset.tool, item.disabled]),
-              )
-          const compact = await readCommands('#facility-ribbon')
-          assert.ok(compact.length > 0)
-          await page.getByTestId('app-menu').click()
-          await page.locator('.menu-commands').waitFor()
-          assert.deepEqual(await readCommands('.menu-commands'), compact)
-          await page.keyboard.press('Escape')
-          await page.locator('.menu-commands').waitFor({ state: 'hidden' })
+        // 화면이 좁아져도 더보기에서 같은 명령과 실행 제한을 유지하는지 검증
+        assert.equal(await page.getByTestId('app-menu').count(), 0)
+        const items = (await readRibbon(page)).sort((a, b) => a.id.localeCompare(b.id))
+        assert.ok(
+          items.some(({ id }) => id.startsWith('scene.')),
+          name,
+        )
+        if (name === 'File') {
+          for (const id of ['new-map', 'open-map', 'save-map', 'save-map-as']) {
+            assert.equal(items.filter((item) => item.id === id).length, 1, id)
+          }
         }
+        if (width === 1920) reference.set(name, items)
+        else assert.deepEqual(items, reference.get(name), name)
         await audit(`${theme}-${width}-3d-${name}`)
         if (width === 1366 && name === 'File')
           await page.screenshot({ path: path.join(output, `${theme}-file.png`) })
@@ -323,9 +326,9 @@ try {
         await tabs.getByRole('tab', { name: 'Facility', exact: true }).click()
         await page.evaluate(async () => {
           const studio = (
-            await import('/src/features/facility-editor/index.ts')
+            await import('/src/features/facility-editor/model/studio.ts')
           ).useFacilityEditor()
-          const { executeAppCommand } = await import('/src/shared/lib/input/index.ts')
+          const { executeAppCommand } = await import('/src/shared/lib/input/commands.ts')
           await executeAppCommand('scene.workspace', { mode: 'equipment' })
           if (!studio.document.assets.some(({ id }) => id === 'layout-fixture')) {
             studio.setAsset(
@@ -536,23 +539,20 @@ try {
         await page.getByTestId('catalog-close').click()
       }
       await page.getByTestId('mode-map').click()
-      await page.getByTestId('app-menu').click()
-      const mapTabs = page.getByRole('tablist', { name: 'MGS 작업 메뉴' })
+      assert.equal(await page.getByTestId('app-menu').count(), 0)
+      const mapTabs = page.getByRole('tablist', { name: '지도 리본' })
       await mapTabs.waitFor()
       const count = await mapTabs.getByRole('tab').count()
       assert.equal(count, 8)
       for (let index = 0; index < count; index++) {
         await mapTabs.getByRole('tab').nth(index).click()
+        const items = (await readRibbon(page)).map((item) => item.id)
         assert.deepEqual(
-          await page
-            .locator('.menu-commands [data-command]')
-            .evaluateAll((items) => items.map((item) => item.dataset.command)),
-          commands[index],
+          items.filter((id) => commands[index].includes(id)).sort(),
+          [...commands[index]].sort(),
         )
         await audit(`${theme}-${width}-2d-${index}`)
       }
-      await page.keyboard.press('Escape')
-      await mapTabs.waitFor({ state: 'hidden' })
     }
   }
   await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(reports, null, 2))

@@ -5,6 +5,7 @@
  * 작성일자: 2026-12-12
  */
 import assert from 'node:assert/strict'
+import { clickMapFile } from './ribbon.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -116,7 +117,7 @@ const inspect = async (theme, zoom) => {
     const editor = (await import('/src/features/map-editor/model/editor.ts')).useEditor()
     if (editor.colorMode !== value) editor.toggleColorMode()
   }, theme)
-  await tid('app-menu').focus()
+  await tid('open-system-settings').focus()
   await close()
   await tid('feedback-cancel').click({ trial: true })
   assert.equal(await dialog().count(), 1)
@@ -149,7 +150,7 @@ const inspect = async (theme, zoom) => {
   await page.keyboard.press(zoom === 1 ? 'Escape' : 'Enter')
   await dialog().waitFor({ state: 'hidden' })
   await page.waitForFunction(
-    () => document.activeElement?.getAttribute('data-testid') === 'app-menu',
+    () => document.activeElement?.getAttribute('data-testid') === 'open-system-settings',
   )
 }
 
@@ -237,8 +238,7 @@ try {
   console.log('3D overwrite cancellation and save OK')
   await launch('discard')
   assert.ok(await change())
-  await tid('app-menu').click()
-  await page.locator('[data-command="BT_select_project"]').click()
+  await clickMapFile(page, 'BT_select_project')
   await tid('map-project-apply').click()
   await tid('feedback-cancel').click()
   await dialog().waitFor({ state: 'hidden' })

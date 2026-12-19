@@ -5,8 +5,8 @@
   작성일자: 2026-12-02
 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { mdiMenu, mdiCogOutline, mdiChevronUp, mdiChevronDown } from '@mdi/js'
+import { computed, ref } from 'vue'
+import { mdiCogOutline, mdiChevronUp, mdiChevronDown } from '@mdi/js'
 import ToolButton from '@/shared/ui/ToolButton.vue'
 import { useStudioText } from '@/shared/lib/studioLocale.ts'
 import SystemSettings from './SystemSettings.vue'
@@ -19,14 +19,12 @@ import {
 import type { MapRibbonState } from '@/features/map-editor/config/ribbonControls.ts'
 import { MGS_RIBBON } from '@/features/map-editor/config/ribbon.ts'
 import MapToolGroups from './MapToolGroups.vue'
-import MapRibbon from '@/widgets/header/ui/MapRibbon.vue'
-import MapFileActions from '@/widgets/header/ui/MapFileActions.vue'
 import WorkspaceActions from '@/widgets/header/ui/WorkspaceActions.vue'
 import RibbonTabs from '@/widgets/header/ui/RibbonTabs.vue'
 import RibbonToolbar from '@/widgets/header/ui/RibbonToolbar.vue'
 import TitleBar from '@/widgets/header/ui/TitleBar.vue'
 import type { RibbonCommandId } from '@/widgets/header/config/ribbon.config.ts'
-import type { RibbonActions } from '@/widgets/header/model/ribbon.types.ts'
+import type { MapFileActions, RibbonActions } from '@/widgets/header/model/ribbon.types.ts'
 
 type WorkspaceMode = 'map' | 'facility'
 
@@ -41,7 +39,7 @@ const props = defineProps<{
     title: InstanceType<typeof TitleBar>['$props']
     cancelInteraction: () => void
   }
-  fileActions?: InstanceType<typeof MapFileActions>['$props']
+  fileActions?: MapFileActions
 }>()
 
 const emit = defineEmits<{ changeMode: [mode: WorkspaceMode]; toggleAssistant: [] }>()
@@ -53,11 +51,7 @@ const t = useStudioText()
 // 리본 메뉴와 독립적인 시스템 설정 표시 상태
 const systemOpen = ref(false)
 
-// 웹과 데스크톱 시작 화면에서 함께 사용하는 앱 로고 경로
-const logo = import.meta.env.BASE_URL + 'ts-mgs.png'
-const opened = ref(false)
-const tab = ref('File')
-// 전체 명령 창과 독립적인 작업 탭 및 도구 표시 상태
+// 작업 탭과 리본 접힘 상태
 const active = ref('Drawing')
 const collapsed = ref(false)
 const context = computed(() =>
@@ -83,90 +77,19 @@ const activateFacility = (menu: FacilityMenu) => {
   collapsed.value = false
 }
 
-/** 현재 작업 화면의 표시 설정 명령 열기 */
+/** 지도 도구에서 요청한 설정 탭을 상단 리본에 표시 */
 const settings = (name = 'View') => {
-  tab.value = name
-  props.facilityRibbon?.setMenu('View')
-  opened.value = true
+  if (props.mode === 'map') activate(name)
+  else activateFacility('View')
 }
+
 defineExpose({ settings })
-watch(
-  () => props.mode,
-  () => {
-    opened.value = false
-    tab.value = 'File'
-  },
-)
 </script>
 <template>
   <header
     class="studio-header d-flex align-center"
     @keydown.esc="facilityRibbon?.cancelInteraction()"
   >
-    <v-menu
-      v-model="opened"
-      :close-on-content-click="false"
-      location="bottom start"
-      :offset="6"
-    >
-      <template #activator="{ props: trigger }">
-        <v-btn
-          v-bind="trigger"
-          class="px-2"
-          data-testid="app-menu"
-          :aria-label="t('menu')"
-          :title="t('menu')"
-          @click="tab = 'File'"
-        >
-          <img
-            :src="logo"
-            alt=""
-            width="28"
-            height="28"
-          />
-          <strong class="brand mx-2 d-none d-sm-inline">MGS</strong>
-          <v-icon
-            :icon="mdiMenu"
-            size="18"
-          />
-        </v-btn>
-      </template>
-      <div
-        class="studio-menu d-flex"
-        style="max-height: min(620px, 78dvh)"
-      >
-        <MapRibbon
-          v-if="mode === 'map' && mapRibbon"
-          v-model="tab"
-          :state="mapRibbon"
-          @close="opened = false"
-        />
-        <template v-else-if="facilityRibbon">
-          <RibbonTabs
-            :model-value="facilityRibbon.menu"
-            @update:model-value="facilityRibbon.setMenu"
-          />
-          <RibbonToolbar
-            :menu="facilityRibbon.menu"
-            :actions="facilityRibbon.actions"
-            @close="opened = false"
-          >
-            <template #file-actions>
-              <MapFileActions
-                v-if="fileActions"
-                v-bind="fileActions"
-                @click="opened = false"
-              />
-            </template>
-          </RibbonToolbar>
-        </template>
-      </div>
-    </v-menu>
-    <v-divider
-      vertical
-      inset
-      class="mx-1"
-    />
     <ToolButton
       v-if="mode === 'map' && mapRibbon"
       icon="mgs:folder"
@@ -285,6 +208,7 @@ watch(
         v-if="mode === 'map'"
         class="ribbon-nav d-flex"
         role="tablist"
+        data-testid="mgs-ribbon"
         aria-label="지도 리본"
       >
         <v-btn
@@ -300,7 +224,6 @@ watch(
       </div>
       <RibbonTabs
         v-else-if="facilityRibbon"
-        compact
         :model-value="facilityRibbon.menu"
         @update:model-value="activateFacility"
       />
@@ -348,9 +271,9 @@ watch(
       />
       <RibbonToolbar
         v-else-if="facilityRibbon"
-        compact
         :menu="facilityRibbon.menu"
         :actions="facilityRibbon.actions"
+        :file-actions="fileActions"
       />
       <template v-if="mode === 'facility' && facilityRibbon">
         <ToolButton
@@ -374,9 +297,6 @@ watch(
   </section>
 </template>
 <style scoped>
-.brand {
-  font-size: var(--studio-title);
-}
 .studio-ribbon {
   background: var(--surface);
   border-bottom: 1px solid var(--border);

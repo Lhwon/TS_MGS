@@ -367,7 +367,7 @@ watch([workspace, sitePreview, () => studio.asset, () => studio.busy], () => {
   color: var(--text-secondary);
 }
 .facility-hint {
-  bottom: 76px;
+  bottom: var(--space-4);
   left: 12px;
   right: 12px;
   pointer-events: none;

@@ -88,10 +88,11 @@ ipcMain.handle('ai:propose',(_event,payload)=>{
   if (JSON.parse(payload.context).attachment?.colors?.green) {
     const last = payload.history.at(-1);
     if (last?.tool_name === 'generate_drawing_map')
-      return {role:'assistant',content:JSON.parse(last.content).result.message};
+      return {role:'assistant',content:JSON.parse(last.content).result?.message??JSON.parse(last.content).error};
     return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'generate_drawing_map',arguments:{drawingColor:'green',...drawingOptions.shift()}}}]};
   }
-  if(payload.prompt.includes('GLB로 만들어'))return {role:'assistant',content:'',tool_calls:[{function:{name:'generate_asset',arguments:{action:'create',request:payload.prompt}}}]};
+  if(payload.prompt.includes('GLB로 만들어')&&payload.history.at(-1).tool_name==='generate_asset')return {role:'assistant',content:JSON.parse(payload.history.at(-1).content).result.message}
+  if(payload.prompt.includes('GLB로 만들어'))return {role:'assistant',content:'',tool_calls:[{function:{name:'generate_asset',arguments:{action:'create'}}}]};
   if(payload.prompt.includes('노드 두 개와 경로를 만들어')) {
     if(payload.history.at(-1).role==='tool') return {role:'assistant',content:'테스트 맵 생성 완료'};
     return {role:'assistant',target:'map',content:'',tool_calls:[{function:{name:'edit_map',arguments:{operations:[
@@ -494,8 +495,7 @@ app.whenReady().then(()=>{
   const beforeMap = JSON.parse(routing.map[0].context)
   const afterMap = JSON.parse(routing.map[1].context)
   assert.equal(beforeMap.attachment, null)
-  assert.equal(afterMap.task.target, 'map')
-  assert.equal(afterMap.task.changed, true)
+  assert.deepEqual(afterMap.task.changes, ['map'])
   assert.equal(afterMap.map.nodes, beforeMap.map.nodes + 2)
   assert.equal(afterMap.map.edges, beforeMap.map.edges + 1)
   assert.equal(await page.getByTestId('ai-error').count(), 0)
@@ -634,7 +634,17 @@ app.whenReady().then(()=>{
   })
   await page.getByTestId('drawing-attachment').waitFor()
   await sendDrawingRequest('도면 이미지 분석해서 맵 생성해줘.', /도면 경로 생성 완료/)
-  assert.equal(await app.evaluate(() => global.payloads.length), proposalCount + 8)
+  // 무변경과 비율 검증 실패도 실제 관찰을 전달한 뒤 모델이 후속 동작 결정
+  const turns = await app.evaluate(
+    (_electron, start) => global.payloads.slice(start).map((payload) => payload.history.at(-1)),
+    proposalCount,
+  )
+  assert.equal(turns.length, 10)
+  const observations = turns.filter((message) => message.role === 'tool')
+  assert.equal(observations.length, 5)
+  assert.ok(observations.every((message) => message.tool_name === 'generate_drawing_map'))
+  assert.ok(observations.some((message) => JSON.parse(message.content).status === 'noop'))
+  assert.ok(observations.some((message) => !JSON.parse(message.content).ok))
   assert.equal(await app.evaluate(() => global.glbPayloads.length), 1)
   console.log('Desktop IPC: drawing dimensions, terminal ports, duplicate requests and undo OK')
 

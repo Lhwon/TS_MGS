@@ -118,7 +118,7 @@ assert.deepEqual(
 )
 assert.throws(() => planDrawingRoute(drawing, { ...request, ports: [port, port] }))
 assert.throws(() => planDrawingRoute(drawing, { ...request, spacingMm: 500 }))
-const { readDrawingOptions } = loadSource('src/features/ai-assistant/model/turnRouting.ts')
+const { readDrawingOptions } = loadSource('src/features/ai-assistant/model/proposal.ts')
 assert.deepEqual(readDrawingOptions({ heightMm: 500, terminalPorts: true }), {
   widthMm: undefined,
   heightMm: 500,
@@ -353,7 +353,7 @@ const trace = {
 assert.equal(checkMeasurements('{}', [{ role: 'user', content: '가로 123.4m' }], [trace])[0], trace)
 assert.equal(
   checkMeasurements('{}', [{ role: 'user', content: '이미지에서 통로만 추적' }], [trace])[0]
-    .function.name,
-  'ask_user',
+    .validation.fields[0],
+  'widthMm',
 )
 console.log('도면 인수, 현장 통계, 대상 식별 및 복합 가공 회귀 검사 통과')

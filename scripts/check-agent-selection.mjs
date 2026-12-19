@@ -370,7 +370,7 @@ try {
     .getByText('1개', { exact: true })
     .waitFor()
   await operations
-    .getByText('누락 참조', { exact: true })
+    .getByText('점검 항목', { exact: true })
     .and(operations.locator('p'))
     .locator('..')
     .getByText('3건', { exact: true })

@@ -63,8 +63,123 @@ const stream = (payload) =>
       },
     }),
   )
+/** 잘못된 입력의 진단과 질문 이후 원래 작업의 재개 검증 */
+const checkRecovery = async () => {
+  const { requireTool } = loadSource('src/shared/lib/agent/toolContracts.ts')
+  /** 도구 호출을 실제 대화 응답과 동일한 구조로 구성 */
+  const call = (name, args) => ({ function: { name, arguments: args } })
+  const invalid = call('generate_drawing_map', { drawingColor: 'GREEN' })
+  const valid = call('generate_drawing_map', { drawingColor: 'green' })
+  const ask = call('ask_user', { question: '확정할 대상은 무엇인가요?' })
+  const queue = [[invalid], [invalid], [ask], [valid], []]
+  const requests = []
+  const runs = []
+  global.window = {
+    desktop: {
+      aiPropose: async (input) => {
+        requests.push(input)
+        return { role: 'assistant', content: '응답', tool_calls: queue.shift() }
+      },
+    },
+  }
+  const text = await runAgent({
+    question: '첨부한 도면 작업',
+    history: [],
+    context: () => ({}),
+    signal: new AbortController().signal,
+    execute: async ({ function: fn }) => {
+      runs.push(fn.name)
+      requireTool(fn.name, fn.arguments)
+      return { documentChanged: true }
+    },
+    ask: async () => ({ status: 'answered', values: { answer: 'A' }, units: {} }),
+    step: noop,
+    progress: noop,
+    remember: noop,
+  })
+  const diagnostic = JSON.parse(requests[1].history.at(-1).content)
+  assert.equal(diagnostic.recoverable, true)
+  assert.equal(diagnostic.issue.field, 'drawingColor')
+  assert.equal(diagnostic.issue.expected.type, 'string')
+  assert(diagnostic.issue.expected.enum.includes('green'))
+  assert.equal(diagnostic.issue.code, 'enum')
+  assert.equal(requests.length, 5)
+  assert(requests[0].turnId)
+  assert.equal(new Set(requests.map((request) => request.turnId)).size, 1)
+  assert.equal(JSON.parse(requests[3].history.at(-1).content).result.answer.values.answer, 'A')
+  assert.equal(runs.length, 2)
+  assert.throws(
+    () => requireTool('generate_drawing_map', { drawingColor: 'green', heightMm: null }),
+    (error) =>
+      error.issue.field === 'heightMm' &&
+      error.issue.expected.required === false &&
+      error.issue.actualType === 'null',
+  )
+  assert.equal(text, '응답')
+  assert.throws(
+    () =>
+      requireTool('draw_map', {
+        operation: 'polyline',
+        points: [
+          { x: 0, y: 0 },
+          { x: 1, y: 'x' },
+        ],
+      }),
+    (error) => error.issue?.field === 'points[1].y' && error.issue.expected.type === 'number',
+  )
+}
+
+/** 중단 사유 우회 차단 및 질문과 조회가 함께 제안된 경우 순서 검증 */
+const checkGuards = async () => {
+  const { prepareBatch } = loadSource('src/features/ai-assistant/model/toolExecution.ts')
+  const ask = { function: { name: 'ask_user', arguments: { question: '기준은 무엇인가요?' } } }
+  const read = { function: { name: 'get_map_context', arguments: { entity: 'nodes' } } }
+  assert.deepEqual(prepareBatch([ask, read], true), [read])
+  // 명령 거부 후 후속 제안이 있더라도 실행 및 완료 표시 금지
+  for (const code of [
+    'COMMAND_REJECTED',
+    'DOCUMENT_CHANGED',
+    'PERMISSION_DENIED',
+    'BUDGET_EXCEEDED',
+  ]) {
+    let attempts = 0
+    const result = await run(
+      ['blocked'],
+      async () => {
+        attempts++
+        throw Object.assign(Error('중단 사유'), { code })
+      },
+      undefined,
+      [{ name: 'get_app_commands', id: 'other' }],
+    )
+    assert.equal(attempts, 1)
+    assert.equal(JSON.parse(result.history.at(-1).content).recoverable, false)
+    assert(result.failed)
+  }
+  // 실제 작업의 성공과 재계획 이후 보류된 명령의 실행을 각각 확인
+  const order = []
+  const result = await run(
+    ['first', 'second', 'third'],
+    async ({ function: fn }) => {
+      order.push(fn.arguments.id)
+      if (order.length === 2) throw Error('추가 조회 필요')
+      return { status: 'completed' }
+    },
+    undefined,
+    [
+      { name: 'get_app_commands', id: 'lookup' },
+      { name: 'execute_app_command', id: 'second' },
+      { name: 'execute_app_command', id: 'third' },
+    ],
+  )
+  assert.deepEqual(order, ['first', 'second', 'lookup', 'second', 'third'])
+  assert.equal(result.failed, false)
+}
+
 /** 실제 변경과 모델의 완료 답변 불일치 및 통신 오류 검증 */
 const check = async () => {
+  await checkRecovery()
+  await checkGuards()
   const ids = ['first', 'second', 'third']
   const result = await run(ids, async (call) => {
     if (call.function.arguments.id === 'first') return { status: 'completed' }
@@ -98,6 +213,8 @@ const check = async () => {
   const fresh = await run(['unknown'], retry, undefined, [lookup, corrected])
   assert(!fresh.failed)
   assert.deepEqual(attempts, ['execute_app_command', 'get_app_commands', 'execute_app_command'])
+  // 명령 목록의 재조회만으로 실패한 편집의 완료 처리 방지
+  assert((await run(['unknown'], retry, undefined, [lookup])).failed)
   assert((await run(['unknown'], retry, undefined, [corrected])).failed)
   assert(
     (

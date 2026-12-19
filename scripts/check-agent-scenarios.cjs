@@ -34,7 +34,7 @@ if (baseline) {
   )
 }
 const service = baseline ? baselineModule.exports : require(serviceFile)
-const { createGlbService } = require('../dist-electron/ai/glb/service.cjs')
+const { structured } = require('../dist-electron/ai/glb/inference.cjs')
 const { tools } = require('../dist-electron/assistant-tools.cjs')
 const rows = []
 const model = args.find((value) => value.startsWith('--model='))?.slice(8) ?? 'gpt-oss:20b'
@@ -94,7 +94,10 @@ const mocked = async (name, verify, config = {}) =>
   scenario(name, async () => {
     const original = global.fetch
     const requests = []
+    let lookups = 0
     global.fetch = async (url, options) => {
+      // 대화당 모델 기능 조회 횟수 별도 검증
+      if (String(url).endsWith('/api/show')) lookups++
       if (String(url).endsWith('/api/show'))
         return Response.json({
           capabilities: config.capabilities ?? ['completion', 'tools', 'thinking'],
@@ -112,7 +115,7 @@ const mocked = async (name, verify, config = {}) =>
       return Response.json(answer)
     }
     try {
-      await verify(requests)
+      await verify(requests, () => lookups)
       return { chatRequests: requests.length }
     } finally {
       global.fetch = original
@@ -121,6 +124,200 @@ const mocked = async (name, verify, config = {}) =>
 
 /** 긴 대화와 오류 복구 및 취소 경계의 외부 서버 없는 회귀 검사 */
 const regression = async () => {
+  await mocked('긴 지도 상태에서도 첨부 도면의 실제 관측값과 질문 도구 보존', async (requests) => {
+    await service.aiPropose(
+      payload({
+        turnId: crypto.randomUUID(),
+        context: JSON.stringify({
+          map: { details: '검증'.repeat(3000) },
+          attachment: { name: 'test.png', width: 320, height: 200, colors: { cyan: 123, red: 0 } },
+        }),
+      }),
+    )
+    const state = requests[0].messages.find((message) =>
+      message.content.startsWith('Current application state'),
+    )
+    const data = JSON.parse(state.content.slice(state.content.indexOf('\n') + 1))
+    assert(data.truncated)
+    assert(data.preview.includes('"cyan":123'))
+    assert(!data.preview.includes('"red":0'))
+    assert(requests[0].tools.some((item) => item.function.name === 'ask_user'))
+    assert(requests[0].tools.some((item) => item.function.name === 'generate_drawing_map'))
+  })
+
+  await mocked(
+    '모델이 반환한 잘못된 최상위 인수의 실행 전 격리',
+    async () => {
+      const result = await service.aiPropose(payload())
+      assert.equal(result.tool_calls[0].validation.issue.field, 'arguments')
+      assert.equal(result.tool_calls[0].validation.issue.expected.type, 'object')
+      assert.equal(result.tool_calls[0].validation.issue.actualType, 'array')
+    },
+    {
+      chat: () =>
+        Response.json({ done: true, message: assistant([call('generate_drawing_map', [])]) }),
+    },
+  )
+  await mocked(
+    '코드 예시를 실행하지 않고 구조화된 재시도에서 질문 선택',
+    async (requests) => {
+      const result = await service.aiPropose(payload())
+      assert.equal(requests.length, 2)
+      assert(requests[1].format.properties.tool.enum.includes('ask_user'))
+      assert.deepEqual(
+        result.tool_calls[0].function,
+        call('ask_user', { question: '실측값은 얼마인가요?' }).function,
+      )
+    },
+    {
+      chat: (_, round) =>
+        Response.json({
+          done: true,
+          message: {
+            content:
+              round === 1
+                ? String.fromCharCode(96).repeat(3) +
+                  'json\n{"tool":"generate_asset"}\n' +
+                  String.fromCharCode(96).repeat(3)
+                : JSON.stringify({
+                    content: '',
+                    tool: 'ask_user',
+                    arguments: JSON.stringify({ question: '실측값은 얼마인가요?' }),
+                  }),
+          },
+        }),
+    },
+  )
+  await mocked(
+    '복구 가능한 실패 뒤 본문으로만 끝낸 응답의 단일 구조화 재시도',
+    async (requests) => {
+      const result = await service.aiPropose(
+        payload({
+          history: [
+            user(),
+            assistant(),
+            observation('{"ok":false,"recoverable":true,"error":"입력 범위 초과"}'),
+          ],
+        }),
+      )
+      assert.equal(requests.length, 2)
+      assert(requests[1].format.properties.tool.enum.includes('ask_user'))
+      assert.equal(result.tool_calls[0].function.name, 'get_tool_contracts')
+    },
+    {
+      chat: (_, round) =>
+        Response.json({
+          done: true,
+          message: {
+            content:
+              round === 1
+                ? '입력 범위를 확인해야 합니다.'
+                : JSON.stringify({
+                    content: '',
+                    tool: 'get_tool_contracts',
+                    arguments: JSON.stringify({ names: ['inspect_map'] }),
+                  }),
+          },
+        }),
+    },
+  )
+  await mocked(
+    '도구 뒤 빈 응답에서 조회와 질문 허용 및 편집 금지',
+    async (requests) => {
+      const result = await service.aiPropose(
+        payload({ history: [user(), assistant(), observation('{"ok":true}')] }),
+      )
+      assert.equal(result.tool_calls[0].function.name, 'ask_user')
+      assert(requests[1].tools.some((tool) => tool.function.name === 'ask_user'))
+      assert(!requests[1].tools.some((tool) => tool.function.name === 'generate_asset'))
+    },
+    {
+      chat: (_, round) =>
+        Response.json({
+          done: true,
+          message:
+            round === 1
+              ? { content: '' }
+              : assistant([call('ask_user', { question: '기준은 무엇인가요?' })]),
+        }),
+    },
+  )
+
+  await mocked('강제 사전 분류 없이 업무 영역을 함께 제시', async (requests) => {
+    await service.aiPropose(
+      payload({
+        turnId: crypto.randomUUID(),
+        context: JSON.stringify({
+          task: { canGenerateAsset: true, workspace: 'map', images: [], drafts: [] },
+        }),
+      }),
+    )
+    assert.equal(requests.length, 1)
+    const available = requests[0].tools.map((item) => item.function.name)
+    for (const id of [
+      'generate_asset',
+      'get_tool_contracts',
+      'search_mgs_training',
+      'get_app_commands',
+    ])
+      assert.ok(available.includes(id), id)
+    assert.match(JSON.stringify(requests[0].tools), /edit_map/)
+  })
+  await mocked(
+    '대화별 모델 기능 재사용과 추론 설정 변경 차단',
+    async (requests, lookups) => {
+      const turnId = crypto.randomUUID()
+      // 같은 대화의 후속 추론은 기존 모델 정보 재사용
+      await service.aiPropose(payload({ turnId }))
+      await service.aiPropose(payload({ turnId }))
+      assert.equal(lookups(), 1)
+      assert.equal(requests.length, 2)
+      await assert.rejects(service.aiPropose(payload({ turnId, model: 'another' })), /모델 설정/)
+      await service.aiPropose(payload({ turnId: crypto.randomUUID() }))
+      assert.equal(lookups(), 2)
+    },
+    { chat: () => Response.json(answer) },
+  )
+
+  await mocked(
+    '단답은 사전 분류와 후속 추론 없이 반환',
+    async (requests) => {
+      const result = await service.aiPropose(
+        payload({ context: JSON.stringify({ task: { workspace: 'map' }, map: { nodeCount: 3 } }) }),
+      )
+      assert.equal(requests.length, 1)
+      assert.equal(result.content, '노드 3개')
+      assert.equal(requests[0].format, undefined)
+    },
+    { chat: () => Response.json({ done: true, message: { content: '노드 3개' } }) },
+  )
+  await scenario('기준점 거리와 노드 간격을 전체 가로로 오인하지 않도록 분리', async () => {
+    const { checkMeasurements } = require('../dist-electron/ai/measurements.cjs')
+    const calls = [call('generate_drawing_map', { widthMm: 1500 })]
+    const evidence = [
+      user('간격 1500mm'),
+      observation(
+        JSON.stringify({ ok: true, result: { references: [{ mm: 1500 }] } }),
+        'inspect_drawing',
+      ),
+    ]
+    assert.deepEqual(checkMeasurements('{}', evidence, calls)[0].validation.fields, ['widthMm'])
+    // 사용자 확인값은 동일 필드에서만 단위 변환 후 승인
+    const confirm = (key) =>
+      observation(
+        JSON.stringify({
+          ok: true,
+          result: { answer: { status: 'answered', values: { [key]: 1.5 }, units: { [key]: 'm' } } },
+        }),
+        'ask_user',
+      )
+    assert.equal(
+      checkMeasurements('{}', [...evidence, confirm('heightMm')], calls)[0].validation.fields[0],
+      'widthMm',
+    )
+    assert.equal(checkMeasurements('{}', [...evidence, confirm('widthMm')], calls), calls)
+  })
+
   await mocked(
     '공통 추론 수준을 현재 모델의 지원값으로 변환하고 Medium을 기본 적용',
     async (requests) => {
@@ -282,93 +479,73 @@ const regression = async () => {
           i === 1
             ? {
                 done: true,
-                message: { content: '\x60\x60\x60json\n{"untrusted_draft":1}\n\x60\x60\x60' },
+                message: {
+                  content: '\x60\x60\x60json\n{"edit_map":"untrusted_draft"}\n\x60\x60\x60',
+                },
               }
             : { done: true, message: assistant() },
         ),
     },
   )
+
   await mocked(
-    '모델이 선택한 연속 경로의 누락 인수만 구조화 요청',
+    '연속 경로 상세 계약은 모델의 명세 조회 후 제공',
     async (requests) => {
-      const context = JSON.stringify({
-        task: { workspace: 'map', images: [], canGenerateAsset: true },
-        map: { units: 'mm', nodes: 0 },
-      })
-      const result = await service.aiPropose(
-        payload({ prompt: '경유점을 순서대로 연결해 줘', context }),
-      )
-      assert.equal(requests.length, 2)
-      assert.equal(result.tool_calls[0].function.name, 'draw_map')
-      assert.deepEqual(result.tool_calls[0].function.arguments, {
-        operation: 'polyline',
-        unit: 'mm',
-        points: [
-          { x: -10, y: 15 },
-          { x: 250, y: 40 },
-        ],
-        closed: false,
-        direction: 0,
-      })
-    },
-    {
-      chat: (_request, i) =>
-        Response.json({
-          done: true,
-          message: {
-            content: JSON.stringify(
-              i === 1
-                ? { target: 'map', goal: '경로 작도', firstTool: 'draw_map' }
-                : {
-                    ready: true,
-                    unit: 'mm',
-                    points: [
-                      { x: -10, y: 15 },
-                      { x: 250, y: 40 },
-                    ],
-                    closed: false,
-                    direction: 0,
-                  },
-            ),
-          },
-        }),
-    },
-  )
-  await mocked(
-    '전환 직후 모델이 고른 명령은 계약 조회만 수행',
-    async (requests) => {
-      const context = JSON.stringify({
-        task: { target: 'scene', changed: false, canGenerateAsset: true },
-        capabilities: {
-          commands: [
-            { id: 'scene.dynamic', label: '현장 편집', available: true },
-            { id: 'disabled', label: '비활성', available: false },
-          ],
-        },
-      })
       const result = await service.aiPropose(
         payload({
-          context,
           history: [
             user(),
-            assistant([call('execute_app_command', { id: 'workspace.mode' })]),
-            observation(
-              JSON.stringify({ ok: true, result: { id: 'workspace.mode', status: 'completed' } }),
-              'execute_app_command',
-            ),
+            assistant([call('get_tool_contracts', { names: ['draw_map'] })]),
+            observation('{}', 'get_tool_contracts'),
           ],
         }),
       )
-      assert(!requests[0].tools)
-      assert(!requests[0].messages.at(-1).content.includes('disabled'))
-      assert.equal(result.tool_calls[0].function.name, 'get_app_commands')
-      assert.deepEqual(result.tool_calls[0].function.arguments, { id: 'scene.dynamic' })
+      assert.ok(requests[0].tools.some((item) => item.function.name === 'draw_map'))
+      assert.equal(result.tool_calls[0].function.name, 'draw_map')
+      assert.equal(requests.length, 1)
     },
     {
       chat: () =>
         Response.json({
           done: true,
-          message: { content: JSON.stringify({ lookup: 'scene.dynamic' }) },
+          message: assistant([
+            call('draw_map', {
+              operation: 'polyline',
+              points: [
+                { x: 0, y: 0 },
+                { x: 1500, y: 0 },
+              ],
+            }),
+          ]),
+        }),
+    },
+  )
+  await mocked(
+    '전환 후 명령 계약 조회와 기존 도면 정보 보존',
+    async (requests) => {
+      const result = await service.aiPropose(
+        payload({
+          history: [
+            user(),
+            assistant([
+              call('execute_app_command', {
+                id: 'workspace.mode',
+                arguments: { mode: 'facility' },
+              }),
+            ]),
+            observation('{"mode":"facility"}', 'execute_app_command'),
+          ],
+        }),
+      )
+      assert.equal(result.tool_calls[0].function.name, 'get_app_commands')
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].messages.at(-1).role, 'tool')
+    },
+    {
+      chat: () =>
+        Response.json({
+          done: true,
+          message: assistant([call('get_app_commands', { id: 'scene.wall-create' })]),
         }),
     },
   )
@@ -382,68 +559,65 @@ const regression = async () => {
       const result = await service.aiPropose(follow)
       assert.equal(result.content, answer.message.content)
       assert.equal(requests.length, 2)
-      assert.ok(requests[0].tools.some((t) => t.function.name === 'edit_map'))
-      assert.ok(!requests[1].tools.some((t) => t.function.name === 'edit_map'))
+      assert.ok(requests[0].tools.some((t) => t.function.name === 'generate_asset'))
+      assert.ok(!requests[1].tools.some((t) => t.function.name === 'generate_asset'))
     },
     {
       chat: (request, i) =>
         Response.json(i === 1 ? { done: true, message: { content: '' } } : answer),
     },
   )
-  await mocked(
-    '교육 검색 이후에도 설명 요청에서 변경 도구와 동적 명령 차단',
-    async (requests) => {
-      const prompt = '반복 삽입 기능은 어떻게 쓰나요?'
-      const training = [{ title: '교육 근거', source: '강의 구간', guidance: '조회용 교육 문맥' }]
-      const task = { canGenerateAsset: true }
-      const context = JSON.stringify({ task, training })
-      const first = await service.aiPropose(payload({ context, prompt }))
-      assert.equal(first.target, 'answer')
-      assert.equal(first.tool_calls[0].function.name, 'search_mgs_training')
-      const follow = payload({
-        prompt,
-        history: [
-          user(prompt),
-          assistant(first.tool_calls),
-          observation('[]', 'search_mgs_training'),
-        ],
-        context: JSON.stringify({ task: { ...task, target: first.target }, training }),
-      })
-      await assert.rejects(service.aiPropose(follow), /지원하지 않는 도구/)
-      await assert.rejects(
-        service.aiPropose({ ...follow, id: crypto.randomUUID() }),
-        /지원하지 않는 도구/,
-      )
-      for (const request of requests.slice(1)) {
-        assert.ok(request.messages.some((message) => message.content.includes('조회용 교육 문맥')))
-        assert.deepEqual(request.tools.map((t) => t.function.name).sort(), [
-          'audit_port_references',
-          'get_app_commands',
-          'get_map_context',
-          'inspect_map_profile',
-          'measure_path',
-          'search_mgs_training',
-        ])
+
+  await scenario('교육 검색 이후 설명 요청에서 편집과 동적 명령 차단', async () => {
+    const { loadSource } = require('./load-source.cjs')
+    const { runAgent } = loadSource('src/features/ai-assistant/model/agent.ts')
+    const original = global.window
+    try {
+      for (const change of [
+        call('execute_app_command', { id: 'map.fit' }),
+        call('edit_map', { operations: [] }),
+      ]) {
+        let reads = 0
+        global.window = {
+          desktop: {
+            aiPropose: async (input) => {
+              if (!reads)
+                return assistant([
+                  call('search_mgs_training', { purpose: 'explain', query: '삽입' }),
+                ])
+              assert.match(input.history.at(-1).content, /교육 근거/)
+              return assistant([change])
+            },
+          },
+        }
+        await assert.rejects(
+          runAgent({
+            history: [],
+            question: '반복 삽입 기능은 어떻게 쓰나요?',
+            context: () => ({}),
+            signal: new AbortController().signal,
+            execute: async () => {
+              reads++
+              return { title: '교육 근거' }
+            },
+            progress: () => {},
+            remember: () => {},
+            step: () => {},
+          }),
+          /설명 요청/,
+        )
+        assert.equal(reads, 1)
       }
-    },
-    {
-      chat: (request, i) =>
-        Response.json({
-          done: true,
-          message: request.format
-            ? { content: JSON.stringify({ target: 'answer', goal: '용법 설명' }) }
-            : assistant([
-                i === 2
-                  ? call('search_mgs_training', { query: '삽입' })
-                  : i === 3
-                    ? call('execute_app_command', { id: 'map.fit' })
-                    : call('edit_map', { operations: [] }),
-              ]),
-        }),
-    },
-  )
+    } finally {
+      global.window = original
+    }
+  })
   await scenario('평면 세로를 벽 높이로 오인한 모델 응답 교정', async () => {
-    const { wallMeasurements } = require('../dist-electron/ai/measurements.cjs')
+    const { checkMeasurements } = require('../dist-electron/ai/measurements.cjs')
+    /** 원본 도구 제안과 사용자 실측값이 충돌하는 실제 검증 경계 확인 */
+    const wallMeasurements = (text, proposed) =>
+      checkMeasurements('{}', [user(text)], [call('trace_drawing_walls', proposed)])[0].function
+        .arguments
     assert.deepEqual(
       wallMeasurements('가로 144m, 세로 72m, 벽 높이 9.1m, 두께 200mm', { heightMm: 72000 }),
       { widthMm: 144000, depthMm: 72000, heightMm: 9100, thicknessMm: 200 },
@@ -487,7 +661,7 @@ const regression = async () => {
       const result = await service.aiPropose(
         payload({ context, prompt: '도면 외벽을 높이 9.1m로 만들어줘' }),
       )
-      assert.equal(result.target, 'scene')
+
       assert.equal(result.tool_calls[0].function.name, 'trace_drawing_walls')
       assert.deepEqual(result.tool_calls[0].function.arguments, { heightMm: 9100 })
       assert.equal(requests.length, 1)
@@ -501,27 +675,15 @@ const regression = async () => {
       assert.equal(next.tool_calls.length, 0)
     },
     {
-      chat: (request, i) =>
-        request.format
-          ? Response.json({
-              done: true,
-              message: {
-                content: JSON.stringify(
-                  i === 1
-                    ? {
-                        target: 'scene',
-                        goal: '외벽 생성',
-                        source: 'attached',
-                        drawingAction: 'wall_outline',
-                        heightMm: 9100,
-                        thicknessMm: 200,
-                        widthMm: 40000,
-                      }
-                    : { target: 'answer', goal: '설명', source: 'none', drawingAction: 'other' },
-                ),
-              },
-            })
-          : Response.json(answer),
+      chat: (_, i) =>
+        Response.json(
+          i === 1
+            ? {
+                done: true,
+                message: assistant([call('trace_drawing_walls', { heightMm: 1, depthMm: 12000 })]),
+              }
+            : answer,
+        ),
     },
   )
   await mocked(
@@ -551,19 +713,16 @@ const regression = async () => {
       const result = await service.aiPropose(
         payload({ context, prompt: '높이 9.1m 판재를 만들어 줘' }),
       )
-      assert.equal(result.tool_calls[0].function.name, 'ask_user')
-      assert.deepEqual(
-        result.tool_calls[0].function.arguments.fields.map((field) => field.id),
-        ['thickness'],
-      )
+      assert.equal(result.tool_calls[0].function.name, 'execute_app_command')
+      assert.deepEqual(result.tool_calls[0].validation.fields, ['thickness'])
       const coordinates = await service.aiPropose(
         payload({ context, prompt: '(1,0)부터 (1000,0)까지 높이 9.1m 판재를 만들어 줘' }),
       )
-      assert.equal(coordinates.tool_calls[0].function.name, 'ask_user')
+      assert.deepEqual(coordinates.tool_calls[0].validation.fields, ['thickness'])
       const supplied = await service.aiPropose(
         payload({ context, prompt: '높이 9.1m 두께 1mm 판재를 만들어 줘' }),
       )
-      assert.equal(supplied.tool_calls[0].function.name, 'execute_app_command')
+      assert.equal(supplied.tool_calls[0].validation, undefined)
     },
     {
       chat: (request) =>
@@ -576,603 +735,100 @@ const regression = async () => {
     },
   )
 
-  await mocked(
-    '도면의 의미를 묻는 설명 요청은 편집 없이 이미지 관찰을 거쳐 응답',
-    async (requests) => {
-      const prompt = '첨부 그림에서 화살표가 어떻게 이어지는지 설명해 줘.'
-      const state = {
-        task: { canGenerateAsset: true, images: ['sketch.png'], wallTrace: true },
-        attachment: { name: 'sketch.png', width: 1000, height: 800, colors: { black: 4200 } },
-        training: [],
-      }
-      const first = await service.aiPropose(payload({ prompt, context: JSON.stringify(state) }))
-      assert.equal(first.target, 'answer')
-      assert.deepEqual(first.tool_calls, [
-        { type: 'function', ...call('inspect_drawing', { detail: 'overview' }) },
-      ])
-      assert.equal(requests.length, 1)
-      const observed = '위쪽 화살표는 왼쪽으로 연결됨'
-      const next = await service.aiPropose(
-        payload({
-          prompt,
-          context: JSON.stringify({ ...state, task: { ...state.task, target: first.target } }),
-          history: [
-            user(prompt),
-            assistant(first.tool_calls),
-            observation(
-              JSON.stringify({ ok: true, result: { summary: observed } }),
-              'inspect_drawing',
-            ),
-          ],
-        }),
-      )
-      assert.equal(next.content, observed)
-      assert.equal(requests.length, 2)
-      const request = requests.at(-1)
-      assert.ok(
-        request.messages.some(
-          ({ role, content }) => role === 'system' && content.includes(observed),
-        ),
-      )
-      assert.ok(!JSON.stringify(request.messages).includes('4200'))
-      assert.equal(request.messages.at(-1).role, 'user')
-      assert.equal(request.tools, undefined)
-    },
-    {
-      capabilities: ['completion', 'tools', 'vision'],
-      chat: (request) =>
-        Response.json({
-          done: true,
-          message: request.format
-            ? {
-                content: JSON.stringify({
-                  target: 'answer',
-                  goal: '이미지 해석',
-                  source: 'attached',
-                  drawingAction: 'other',
-                }),
-              }
-            : { content: '위쪽 화살표는 왼쪽으로 연결됨' },
-        }),
-    },
-  )
-
-  await mocked(
-    '맵 요청에서 모델이 선택한 도면의 분석 결과를 다음 도구 판단에 전달',
-    async (requests) => {
-      const question = '맵 생성해줘'
-      const state = {
-        task: { canGenerateAsset: true, images: ['plan.png'], wallTrace: true },
-        attachment: { name: 'plan.png', colors: { green: 2500 } },
-      }
-      const first = await service.aiPropose(
-        payload({ prompt: question, context: JSON.stringify(state) }),
-      )
-      assert.equal(first.target, 'map')
-      assert.equal(first.tool_calls.length, 1)
-      assert.equal(first.tool_calls[0].function.name, 'inspect_drawing')
-      const next = await service.aiPropose(
-        payload({
-          prompt: question,
-          context: JSON.stringify({
-            ...state,
-            task: { ...state.task, target: 'map', changed: false },
-          }),
-          history: [
-            user(question),
-            assistant(first.tool_calls),
-            observation(
-              JSON.stringify({ ok: true, result: { routeColor: 'green' } }),
-              'inspect_drawing',
-            ),
-          ],
-        }),
-      )
-      assert.equal(requests.length, 2)
-      assert.ok(requests[1].messages.some((m) => m.role === 'tool' && m.content.includes('green')))
-      assert.equal(next.tool_calls[0].function.name, 'generate_drawing_map')
-    },
-    {
-      capabilities: ['completion', 'tools', 'vision'],
-      chat: (request) =>
-        Response.json({
-          done: true,
-          message: request.format
-            ? {
-                content: JSON.stringify({
-                  target: 'map',
-                  goal: '표시된 도면 경로 생성',
-                  source: 'attached',
-                  drawingAction: 'other',
-                }),
-              }
-            : assistant([call('generate_drawing_map', { drawingColor: 'green' })]),
-        }),
-    },
-  )
-
-  await mocked(
-    '현재 요청에서 완료한 도면 전체 관찰을 다시 실행하지 않고 상세 관찰과 확인 질문 유지',
-    async (requests) => {
-      const context = JSON.stringify({
-        map: { nodes: 0, edges: 0, ports: 0, readOnly: false },
-        task: { target: 'map', changed: false, canGenerateAsset: true },
-        attachment: { name: 'diagram.png' },
-      })
-      const result = await service.aiPropose(
-        payload({
-          context,
-          history: [
-            user(),
-            assistant([call('inspect_drawing', { detail: 'overview' })]),
-            observation(
-              '{"ok":true,"result":{"routeColor":"unknown","summary":"기준 치수 없음"}}',
-              'inspect_drawing',
-            ),
-          ],
-        }),
-      )
-      assert.equal(requests.length, 2)
-      for (const request of requests) {
-        const inspect = request.tools.find(({ function: fn }) => fn.name === 'inspect_drawing')
-        assert.deepEqual(inspect.function.parameters.properties.detail.enum, ['objects'])
-        assert.ok(inspect.function.parameters.required.includes('detail'))
-      }
-      assert.deepEqual(result.tool_calls, [
-        { type: 'function', ...call('ask_user', { question: '실제 기준 길이를 알려주세요.' }) },
-      ])
-    },
-    {
-      chat: (_request, count) =>
-        Response.json({
-          done: true,
-          message: assistant(
-            count === 1
-              ? [call('inspect_drawing', { detail: 'overview' })]
-              : [call('ask_user', { question: '실제 기준 길이를 알려주세요.' })],
-          ),
-        }),
-    },
-  )
-
-  await mocked(
-    '도면 관찰 뒤 추가 조회를 거쳐도 모델의 경로 선택 또는 질문 유지',
-    async (requests) => {
-      const question = '표시한 통로로 지도 초안 생성해줘'
-      const routeCandidates = [
-        { color: 'red', maskComponents: 29, segments: 70, junctions: 20 },
-        { color: 'blue', maskComponents: 1, segments: 9, junctions: 3 },
-        { color: 'cyan', maskComponents: 2, segments: 5, junctions: 1 },
-      ]
-      const evidence = {
-        routeCandidates,
-        routeColor: 'unknown',
-        routeMarkers: [{ x: 500, y: 200, travel: 'bothWays' }],
-        summary: '단색으로 보이는 도면',
-        uncertainty: '통로의 색상 식별이 불확실함',
-      }
-      const createTurn = (extra = []) =>
-        service.aiPropose(
-          payload({
-            prompt: question,
-            context: JSON.stringify({
-              map: { nodes: 0, edges: 0, ports: 0, readOnly: false },
-              task: { target: 'map', changed: false, canGenerateAsset: true },
-              attachment: { name: 'ref.png', colors: { red: 15000, blue: 2000, cyan: 900 } },
+  // 업무 분류용 모의 응답 대신 네이티브 행동과 도구 관찰 왕복 검증
+  const evidence = {
+    summary: '분기와 화살표',
+    routeMarkers: [{ x: 500, y: 200, travel: 'bothWays' }],
+    references: [{ mm: 1500 }],
+  }
+  const inspect = call('inspect_drawing', { detail: 'overview', routes: true })
+  const ask = call('ask_user', {
+    question: '기준 길이가 얼마인가요?',
+    fields: [{ id: 'reference', label: '기준 길이', type: 'number' }],
+  })
+  const cases = [
+    ['도면 설명은 관찰 뒤 편집 없이 종료', [inspect]],
+    [
+      '도면 전체 관찰과 지도 초안',
+      [inspect, call('generate_drawing_map', { drawingColor: 'green' })],
+    ],
+    [
+      '전체 관찰 후 세부 관찰 및 질문',
+      [inspect, call('inspect_drawing', { detail: 'objects' }), ask],
+    ],
+    [
+      '추가 지도 조회 뒤 경로 선택',
+      [inspect, call(), call('plan_drawing_route', { waypoints: [] })],
+    ],
+    ['추가 지도 조회 뒤 정보 요청', [inspect, call(), ask]],
+    ['명시한 직전 사진 참조', [call('inspect_drawing', { source: 'previous' })]],
+    [
+      '장면과 독립 모델 및 수정 연속 요청',
+      [
+        call('get_app_commands', { scope: 'all' }),
+        call('generate_asset', { action: 'create' }),
+        call('generate_asset', { action: 'revise', draftId: 'draft', sizeScope: 'relative' }),
+      ],
+    ],
+    ['도면 작업 중 실제 입력 카드 요청', [inspect, ask]],
+    ['같은 요청 문맥의 조회와 실행', [call(), call('focus_map', { x: 0, y: 0 })]],
+    ['모델이 선택한 조회', [call()]],
+    ['모델이 선택한 사용자 질문', [ask]],
+    ['설명 본문은 수정 권한으로 해석하지 않음', []],
+  ]
+  for (const [name, actions] of cases)
+    await mocked(
+      name,
+      async (requests) => {
+        const history = [user()]
+        const turnId = crypto.randomUUID()
+        for (const expected of actions) {
+          const result = await service.aiPropose(
+            payload({
+              turnId,
+              history,
+              context: JSON.stringify({ task: { canGenerateAsset: true, images: ['plan.png'] } }),
             }),
-            history: [
-              user(question),
-              assistant([call('inspect_drawing', { detail: 'overview' })]),
-              observation(JSON.stringify({ ok: true, result: evidence }), 'inspect_drawing'),
-              ...extra,
-            ],
-          }),
-        )
-      const result = await createTurn()
-      assert.equal(requests.length, 1)
-      const request = requests[0]
-      assert.equal(request.format, undefined)
-      const observed = request.messages.findLast((message) => message.role === 'tool')
-      assert.deepEqual(JSON.parse(observed.content).result, evidence)
-      assert.ok(
-        request.messages.some(
-          (m) => m.role === 'system' && m.content.includes('segmentDirections'),
-        ),
-      )
-      const offered = request.tools.map(({ function: fn }) => fn.name)
-      assert.ok(!offered.includes('get_app_commands'))
-      for (const name of [
-        'generate_drawing_map',
-        'plan_drawing_route',
-        'ask_user',
-        'get_map_context',
-        'inspect_map_profile',
-      ])
-        assert.ok(offered.includes(name))
-      assert.equal(result.tool_calls[0].function.name, 'generate_drawing_map')
-      assert.equal(result.tool_calls[0].function.arguments.drawingColor, 'cyan')
-      const next = await createTurn([
-        assistant([call('get_map_context', { entity: 'summary' })]),
-        observation('{"ok":true,"result":{"nodes":0}}'),
-      ])
-      const after = requests.at(-1).tools.map(({ function: fn }) => fn.name)
-      assert.ok(after.includes('generate_drawing_map'))
-      assert.ok(!after.includes('execute_app_command'))
-      assert.equal(next.tool_calls[0].function.name, 'ask_user')
-      assert.equal(requests.length, 2)
-
-      // 관찰 이후 사라진 도구 호출은 실행하지 않고 동일 권한으로 한 번만 재판단
-      const retried = await createTurn()
-      assert.equal(requests.length, 4)
-      assert.deepEqual(requests[3].tools, requests[2].tools)
-      assert.equal(retried.tool_calls[0].function.name, 'ask_user')
-      await assert.rejects(createTurn(), /지원하지 않는 도구/)
-      assert.equal(requests.length, 6)
-    },
-    {
-      capabilities: ['completion', 'tools', 'vision'],
-      chat: (request, i) =>
-        Response.json({
-          done: true,
-          message:
-            i === 3 || i >= 5
-              ? assistant([call('get_app_commands', {})])
-              : i === 1
-                ? assistant([call('generate_drawing_map', { drawingColor: 'cyan' })])
-                : assistant([
-                    call('ask_user', {
-                      question: '사용할 통로를 선택하세요.',
-                      fields: [{ id: 'route', label: '통로', type: 'text' }],
-                    }),
-                  ]),
-        }),
-    },
-  )
-
-  await mocked(
-    '정정에서 명시한 직전 모델 사진만 장면 분석에 재사용',
-    async (requests) => {
-      const id = crypto.randomUUID()
-      const context = JSON.stringify({
-        task: {
-          canGenerateAsset: true,
-          images: [],
-          drafts: [{ id }],
-          currentDraft: id,
-          referenceImage: 'plan.png',
-        },
-      })
-      const result = await service.aiPropose(
-        payload({ context, prompt: '앞서 보낸 같은 사진으로 건물 구조를 그려줘' }),
-      )
-      assert.equal(result.target, 'scene')
-      assert.equal(result.reuseImage, true)
-      assert.equal(result.tool_calls[0].function.name, 'inspect_drawing')
-      assert.equal(requests.length, 1)
-    },
-    {
-      chat: () =>
-        Response.json({
-          done: true,
-          message: {
-            content: JSON.stringify({ target: 'scene', goal: '구조 편집', source: 'previous' }),
-          },
-        }),
-    },
-  )
-  await mocked(
-    '공통 계획에서 장면 편집과 독립 에셋 생성 및 정정 요청 구분',
-    async (requests) => {
-      const task = { canGenerateAsset: true, images: ['plan.png'], drafts: [] }
-      const context = JSON.stringify({
-        task,
-        attachment: { name: 'plan.png' },
-        map: { units: 'mm' },
-      })
-      const create = await service.aiPropose(
-        payload({ context, prompt: '별도 3D 모델을 제작해줘' }),
-      )
-      const asset = create.tool_calls[0].function
-      assert.equal(asset.name, 'generate_asset')
-      assert.equal(asset.arguments.action, 'create')
-      assert.equal(requests.length, 1)
-      const wall = await service.aiPropose(
-        payload({ context, prompt: '이미지를 기반으로 벽 생성해줘. 높이는 9.1m야' }),
-      )
-      assert.equal(wall.tool_calls[0].function.name, 'inspect_drawing')
-      assert.equal(wall.target, 'scene')
-      assert.ok(
-        !requests.at(-1).tools.some(({ function: fn }) => fn.name === 'generate_drawing_map'),
-      )
-      assert.ok(requests.at(-1).messages.some(({ content }) => content.includes('"mm":9100')))
-      const correction = await service.aiPropose(
-        payload({
-          context: JSON.stringify({
-            task: { ...task, images: [], drafts: [{ name: 'test', id: crypto.randomUUID() }] },
-          }),
-          prompt: 'GLB가 아니라 건물 구조를 만들어달라고',
-          history: [user('이전 요청'), create, observation('{"ok":true}', 'generate_asset')],
-        }),
-      )
-      assert.equal(correction.tool_calls[0].function.name, 'get_app_commands')
-      const info = await service.aiPropose(payload({ context, prompt: '이 기능은 어떤 원리야?' }))
-      assert.equal(info.tool_calls.length, 0)
-      assert.equal(requests.at(-1).tools, undefined)
-      assert.equal(requests.length, 7)
-    },
-    {
-      chat: (request, i) => {
-        if (request.format)
-          return Response.json({
-            done: true,
-            message: {
-              content: JSON.stringify({
-                target: i === 1 ? 'create_asset' : i === 6 ? 'answer' : 'scene',
-                goal: '요청 대상 처리',
-              }),
-            },
-          })
-        return Response.json({
-          done: true,
-          message:
-            i === 7
-              ? answer.message
-              : assistant([call(i === 3 ? 'inspect_drawing' : 'get_app_commands', {})]),
-        })
-      },
-    },
-  )
-  await mocked(
-    'Gemma 질문 구문 오류에서 원래 문맥으로 필수 입력만 복구',
-    async (requests) => {
-      const input = payload({ prompt: '도면대로 구조를 생성해줘' })
-      const result = await service.aiPropose(input)
-      assert.equal(result.tool_calls[0].function.name, 'ask_user')
-      assert.equal(result.tool_calls[0].function.arguments.fields[0].id, 'reference')
-      assert.equal(requests.length, 2)
-      assert.ok(requests[1].format)
-      assert.ok(requests[1].messages.at(-1).content.includes(input.prompt))
-    },
-    {
-      chat: (request) =>
-        request.format
-          ? Response.json({
-              done: true,
-              message: {
-                content: JSON.stringify({
-                  decision: 'ask_user',
-                  content: '기준 길이가 얼마인가요?',
-                  fields: [{ id: 'reference', label: '기준 길이', type: 'number' }],
-                  choices: [],
-                }),
-              },
-            })
-          : Response.json(
-              {
-                error:
-                  'invalid arguments in call to tool "ask_user": invalid character after object key:value pair',
-              },
-              { status: 500 },
-            ),
-    },
-  )
-
-  await mocked(
-    '도면 분석 뒤 본문으로 끝내려는 입력 요청을 질문 카드로 연결',
-    async () => {
-      const input = payload({
-        prompt: '여기 도면',
-        context: JSON.stringify({ attachment: { name: 'image.png', width: 2121, height: 1410 } }),
-        history: [
-          user('도면을 분석해서 벽체만 생성해 줘.'),
-          assistant([]),
-          user('여기 도면'),
-          assistant([call('inspect_drawing', {})]),
-          observation(
-            JSON.stringify({ ok: true, result: { references: [], mapChanged: false } }),
-            'inspect_drawing',
-          ),
-        ],
-      })
-      const response = await service.aiPropose(input)
-      assert.equal(response.tool_calls?.length, 1)
-      const question = response.tool_calls[0].function
-      assert.equal(question.name, 'ask_user')
-      const { parseAgentQuestion, validateAgentAnswer } = require('./load-source.cjs').loadSource(
-        'src/features/ai-assistant/model/questions.ts',
-      )
-      const card = parseAgentQuestion(question.arguments)
-      assert.equal(card.choices[0]?.id, 'draft')
-      assert.deepEqual(
-        card.fields.map((field) => field.id),
-        ['reference', 'thickness', 'height'],
-      )
-      assert.throws(() =>
-        validateAgentAnswer(card, {
-          status: 'answered',
-          values: { reference: '가로 100m', thickness: 0, height: 3 },
-        }),
-      )
-      const answer = validateAgentAnswer(card, {
-        status: 'answered',
-        values: { reference: '가로 100m', thickness: 150, height: 3 },
-        units: { thickness: 'mm', height: 'm' },
-      })
-      input.history.push(
-        response,
-        observation(
-          JSON.stringify({ ok: true, result: { answer, question: card.question } }),
-          'ask_user',
-        ),
-      )
-      const repeated = await service.aiPropose({ ...input, id: crypto.randomUUID() })
-      assert.equal(repeated.tool_calls.length, 0)
-      assert.match(repeated.content, /이미 답변/)
-    },
-    {
-      chat: (request, i) => {
-        const question = {
-          ...{
-            question: '도면의 기준 길이와 벽체 치수를 알려주세요.',
-            fields: [
-              { id: 'reference', label: '기준 구간과 길이', type: 'text' },
-              {
-                id: 'thickness',
-                label: '벽체 두께',
-                type: 'number',
-                units: ['mm', 'm'],
-                unit: 'mm',
-                min: 0.001,
-              },
-              {
-                id: 'height',
-                label: '벽체 높이',
-                type: 'number',
-                units: ['mm', 'm'],
-                unit: 'mm',
-                min: 0.001,
-              },
-            ],
-          },
-          choices: [{ id: 'draft', label: '초안 요청' }],
+          )
+          assert.deepEqual(result.tool_calls[0].function, expected.function)
+          if (history.length > 1)
+            assert.deepEqual(JSON.parse(requests.at(-1).messages.at(-1).content).result, evidence)
+          history.push(
+            result,
+            observation(JSON.stringify({ ok: true, result: evidence }), expected.function.name),
+          )
         }
-        if (request.format)
-          return Response.json({
-            done: true,
-            message: {
-              role: 'assistant',
-              content: JSON.stringify({
-                decision: 'ask_user',
-                content: question.question,
-                fields: question.fields,
-                choices: question.choices,
-              }),
-            },
-          })
-        return Response.json({
-          done: true,
-          message:
-            i > 1
-              ? assistant([call('ask_user', question)])
-              : {
-                  role: 'assistant',
-                  content:
-                    '도면 분석 결과, 주요 이동 통로의 중심선이 파악되었습니다. 벽체 생성을 위해 다음 정보가 필요합니다. 1. **도면의 실제 크기 (가로/세로):** 기준 길이를 알려주세요. 2. **벽체의 두께와 높이:** 생성할 벽체의 두께(mm)와 높이(mm)를 알려주세요. 초안을 생성할지 실제 치수를 기반으로 작업할지 결정해 주셔야 합니다.',
-                },
-        })
+        const final = await service.aiPropose(payload({ turnId, history }))
+        assert.equal(final.content, answer.message.content)
+        assert.deepEqual(final.tool_calls, [])
+        assert.equal(requests.length, actions.length + 1)
+        assert.ok(requests.every((request) => !request.format))
       },
-    },
-  )
+      {
+        chat: (_, i) =>
+          Response.json(
+            i > actions.length ? answer : { done: true, message: assistant([actions[i - 1]]) },
+          ),
+      },
+    )
   await mocked(
-    '동일한 본문에도 문맥에 따라 모델이 실행, 조회, 필수 질문 또는 설명 결정',
+    'Gemma 질문 구문 오류의 단일 복구',
     async (requests) => {
-      const ask = async (prompt, history = [], context = '{}') =>
-        service.aiPropose(payload({ prompt, history, context }))
-      const direct = await ask('선택한 노드를 오른쪽으로 1m 이동해줘')
-      assert.equal(direct.tool_calls[0]?.function.name, 'edit_selection')
-      assert.equal(requests.length, 1)
-      const run = await ask('선택한 노드를 오른쪽으로 1m 이동해줘')
-      assert.deepEqual(run.tool_calls, direct.tool_calls)
-      assert.equal(requests.length, 4)
-      assert.ok(requests[2].format)
-      assert.equal(requests[2].tools, undefined)
-      assert.equal(JSON.parse(requests[2].messages.at(-1).content).draft, '어떤 정보를 사용할까요?')
-      assert.deepEqual(requests[3].messages.slice(1), requests[1].messages.slice(1))
-      assert.notEqual(requests[3].messages[0].content, requests[1].messages[0].content)
-      const attached = await ask(
-        '도면을 분석해줘',
-        [],
-        JSON.stringify({ attachment: { name: 'image.png' } }),
-      )
-      assert.equal(attached.tool_calls[0]?.function.name, 'inspect_drawing')
-      const known = await ask('벽체 두께는 150mm야. 실측으로 생성해줘')
-      assert.deepEqual(
-        known.tool_calls[0]?.function.arguments.fields.map((f) => f.id),
-        ['vertical'],
-      )
-      const port = await ask('포트를 옮겨줘')
-      assert.equal(port.tool_calls[0]?.function.name, 'ask_user')
-      assert.equal(port.tool_calls[0]?.function.arguments.question, '어느 포트로 이동할까요?')
-      const info = await ask('입력 방식을 설명해줘')
-      assert.equal(info.tool_calls.length, 0)
-      assert.equal(info.content, '세부 설정은 선택 사항입니다.')
-      const rejected = await ask('이동해 줘', [
-        user('이동해 줘'),
-        assistant(),
-        observation('{"ok":false,"error":"오류"}'),
-      ])
-      assert.equal(rejected.tool_calls.length, 0)
-      const existing = await ask('벽을 그려 줘')
-      assert.equal(existing.tool_calls[0]?.function.arguments.choices[0].id, 'east')
-      assert.equal((await ask('맵 그려줘')).tool_calls.length, 0)
-      assert.equal(requests.length, 16)
+      const result = await service.aiPropose(payload())
+      assert.deepEqual(result.tool_calls[0].function, ask.function)
+      assert.equal(requests.length, 2)
+      assert.ok(requests[1].messages.at(-1).content.includes(prompt))
     },
     {
-      chat: (_, i) => {
-        const move = assistant([
-          call('edit_selection', { operation: 'move', target: 'nodes', dx: 1, dy: 0, unit: 'm' }),
-        ])
-        const candidate = { role: 'assistant', content: '어떤 정보를 사용할까요?' }
-        const decision = (data) => ({
-          role: 'assistant',
-          content: JSON.stringify({ fields: [], choices: [], content: '', ...data }),
-        })
-        const proceed = decision({ decision: 'proceed' })
-        const replies = [
-          move,
-          candidate,
-          proceed,
-          move,
-          { role: 'assistant', content: '도면을 업로드해 주세요.' },
-          proceed,
-          assistant([call('inspect_drawing', { detail: 'objects' })]),
-          { role: 'assistant', content: '벽체 두께와 높이를 알려주세요.' },
-          decision({
-            decision: 'ask_user',
-            content: '높이를 알려주세요.',
-            fields: [{ id: 'vertical', type: 'number', label: '높이' }],
-          }),
-          candidate,
-          decision({ decision: 'ask_user', content: '어느 포트로 이동할까요?' }),
-          candidate,
-          decision({ decision: 'answer', content: '세부 설정은 선택 사항입니다.' }),
-          candidate,
-          assistant([
-            call('ask_user', {
-              question: '방향을 선택하세요.',
-              choices: [{ id: 'east', label: '동쪽' }],
-            }),
-          ]),
-          { role: 'assistant', content: '작업을 완료했습니다.' },
-        ]
-        return Response.json({ done: true, message: replies[i - 1] })
-      },
+      chat: (_, i) =>
+        i === 1
+          ? Response.json(
+              { error: 'invalid arguments in call to tool "ask_user"' },
+              { status: 500 },
+            )
+          : Response.json({ done: true, message: assistant([ask]) }),
     },
   )
-
-  await mocked(
-    '재판단 응답을 편집 명령으로 실행하지 않고 미지원 서버에서 원문 보존',
-    async (requests) => {
-      for (const prompt of ['작업해줘', '계속해줘']) {
-        const reply = await service.aiPropose(payload({ prompt }))
-        assert.equal(reply.tool_calls.length, 0)
-        assert.equal(reply.content, '대상을 알려주세요.')
-      }
-      assert.equal(requests.length, 4)
-    },
-    {
-      chat: (request, i) => {
-        if (!request.format)
-          return Response.json({ done: true, message: { content: '대상을 알려주세요.' } })
-        if (i === 4) return Response.json({ error: 'unsupported format' }, { status: 400 })
-        return Response.json({
-          done: true,
-          message: { content: JSON.stringify({ decision: 'edit_selection', operation: 'delete' }) },
-        })
-      },
-    },
-  )
-
   const command = {
     id: 'scene.test-edit',
     label: '검증 편집',
@@ -1266,6 +922,30 @@ const regression = async () => {
     )
     assert(requests[0].tools.some((item) => item.function.name === 'app_scene_test_edit'))
   })
+  await mocked(
+    '전체 화면의 명령이 많아도 직전 인수 오류의 유효한 실행 규격 유지',
+    async (requests) => {
+      const commands = [
+        command,
+        ...Array.from({ length: 12 }, (_, i) => ({ ...command, id: 'test.' + i })),
+      ]
+      await service.aiPropose(
+        payload({
+          context: JSON.stringify({ capabilities: { commands, discovery: 'get_app_commands' } }),
+          history: [
+            user(),
+            assistant([call('execute_app_command', { id: command.id })]),
+            observation(
+              JSON.stringify({ ok: false, error: '입력 필요', command }),
+              'execute_app_command',
+            ),
+          ],
+        }),
+      )
+      assert(requests[0].tools.some((item) => item.function.name === 'app_scene_test_edit'))
+      assert(!requests[0].tools.some((item) => item.function.name === 'app_test_0'))
+    },
+  )
   await mocked('허용하지 않은 화면 입력 규격의 도구 노출 차단', async (requests) => {
     await service.aiPropose(
       payload({
@@ -1390,6 +1070,7 @@ const regression = async () => {
       const response = await service.aiPropose(
         payload({
           prompt: '독립 모델을 제작해 줘',
+          turnId: crypto.randomUUID(),
           context: JSON.stringify({ task: { canGenerateAsset: true } }),
         }),
       )
@@ -1402,7 +1083,13 @@ const regression = async () => {
       chat: () =>
         Response.json({
           done: true,
-          message: { content: JSON.stringify({ target: 'create_asset', goal: '독립 모델 제작' }) },
+          message: {
+            content: JSON.stringify({
+              content: '',
+              tool: 'generate_asset',
+              arguments: JSON.stringify({ action: 'create' }),
+            }),
+          },
         }),
     },
   )
@@ -1489,14 +1176,15 @@ const regression = async () => {
     await mocked(
       'GLB 요청이 서버 문맥 한도를 넘으면 입력과 스키마를 보존해 재전송',
       async (requests) => {
-        const glb = createGlbService({
-          request: service.requestJson,
-          defaultModel: model,
-          userData: __dirname,
-        })
-        const result = await glb.turn(payload(), () => {})
-
-        assert.equal(result, null)
+        const result = await structured(
+          service.requestJson,
+          model,
+          { type: 'object', properties: { review: { type: 'string' } } },
+          [user()],
+          new AbortController().signal,
+          1024,
+        )
+        assert.deepEqual(result, { review: prompt })
         assert.equal(requests.length, 2)
         const [initial, retry] = requests
         assert.equal(initial.options.num_ctx, 8192)
@@ -1510,7 +1198,7 @@ const regression = async () => {
             ? Response.json({ error: contextOverflow }, { status: 400 })
             : Response.json({
                 done: true,
-                message: { content: JSON.stringify({ action: 'delegate', request: prompt }) },
+                message: { content: JSON.stringify({ review: prompt }) },
               }),
       },
     )
@@ -1788,7 +1476,115 @@ const agentRegression = async () => {
 const completionRegression = async () => {
   const { loadSource } = require('./load-source.cjs')
   const { runAgent } = loadSource('src/features/ai-assistant/model/agent.ts')
+  await scenario('무변경 및 인수 오류 후 후속 도구와 이력 반복', async () => {
+    const original = global.window
+    const trace = []
+    const calls = [
+      call('edit_map', { operations: [] }),
+      call('edit_map', { operations: [{}] }),
+      call('history', { direction: 'undo' }),
+      call('history', { direction: 'undo' }),
+      call(),
+    ]
+    let index = 0
+    global.window = {
+      desktop: {
+        aiPropose: async () =>
+          index < calls.length ? assistant([calls[index++]]) : answer.message,
+      },
+    }
+    try {
+      await runAgent({
+        question: prompt,
+        history: [],
+        signal: new AbortController().signal,
+        context: () => ({}),
+        execute: async ({ function: operation }) => {
+          trace.push(operation.name)
+          if (trace.length === 1) return { status: 'noop' }
+          if (trace.length === 2) throw Error('입력 오류')
+          return { documentChanged: true }
+        },
+        progress: () => {},
+        step: () => {},
+        remember: () => {},
+      })
+      assert.deepEqual(
+        trace,
+        calls.map((c) => c.function.name),
+      )
+    } finally {
+      global.window = original
+    }
+  })
   const { requestProposal } = loadSource('src/features/ai-assistant/model/transport.ts')
+  await scenario('조회 권한과 중첩 인수 및 등록 계약 검증', async () => {
+    const { prepareBatch } = loadSource('src/features/ai-assistant/model/toolExecution.ts')
+    const { requireTool, tools, executionKey, isObservation } = loadSource(
+      'src/shared/lib/agent/toolContracts.ts',
+    )
+    // 도구 이름의 충돌과 등록되지 않은 실행 차단
+    assert.equal(tools.length, new Set(tools.map((entry) => entry.function.name)).size)
+    // 도면 모서리 조회만 허용하고 실제 절삭과 구분
+    assert.equal(isObservation('round_drawing_paths', { preview: true }), true)
+    assert.equal(isObservation('round_drawing_paths', {}), false)
+    assert.throws(() => requireTool('unknown', {}), /등록/)
+    assert.throws(() =>
+      requireTool('draw_map', {
+        operation: 'polyline',
+        points: [
+          { x: 0, y: 0 },
+          { x: 2, y: Infinity },
+        ],
+      }),
+    )
+    assert.throws(
+      () => prepareBatch([call(), call('history', { direction: 'undo' })], true),
+      /변경/,
+    )
+    assert.equal(prepareBatch([call('search_mgs_training', { query: 'SCMD' })], true).length, 1)
+    assert.equal(
+      executionKey(call('edit_map', { point: { x: 1, y: 2 } })),
+      executionKey(call('edit_map', { point: { y: 2, x: 1 } })),
+    )
+  })
+
+  await scenario('대화 내 화면 조회가 성공한 편집의 중복 방지를 초기화하지 않음', async () => {
+    const { createExecution } = loadSource('src/features/ai-assistant/model/toolExecution.ts')
+    const { executionKey } = loadSource('src/shared/lib/agent/toolContracts.ts')
+    const edit = call('move_nodes', { nodeIds: [3], dx: 10, dy: 0 })
+    const view = call('execute_app_command', { id: 'map.fit' })
+    const undo = call('history', { direction: 'undo' })
+    const execution = createExecution({
+      signal: new AbortController().signal,
+      step: () => {},
+      execute: async (command) =>
+        command === view
+          ? { id: 'map.fit', effect: 'view', status: 'completed' }
+          : { documentChanged: true },
+    })
+    for (const command of [edit, view])
+      await execution.execute(command, executionKey(command), true)
+    assert.match(execution.duplicate(executionKey(edit)), /중복/)
+    await execution.execute(undo, executionKey(undo), true)
+    assert.equal(execution.duplicate(executionKey(edit)), undefined)
+  })
+  await scenario('취소 뒤 도착한 비동기 결과의 완료 집계 차단', async () => {
+    const { createExecution } = loadSource('src/features/ai-assistant/model/toolExecution.ts')
+    const controller = new AbortController()
+    const execution = createExecution({
+      signal: controller.signal,
+      step: () => {},
+      execute: async () => {
+        controller.abort()
+        return { documentChanged: true }
+      },
+    })
+    await assert.rejects(execution.execute(call(), 'read', false), { name: 'AbortError' })
+    assert.equal(execution.completed, 0)
+    assert.equal(execution.observed, 0)
+  })
+
   await scenario('입력 전 편집 보류와 응답 후 최신 지시로 재계획', async () => {
     const original = global.window
     const trace = []
@@ -1892,8 +1688,9 @@ const completionRegression = async () => {
     global.window = {
       desktop: {
         aiPropose: async () => ({
-          ...assistant([call('get_app_commands', { id: queries[requests++ % queries.length] })]),
-          target: 'map',
+          ...assistant([
+            call('get_app_commands', { id: queries[requests++ % queries.length], purpose: 'edit' }),
+          ]),
         }),
       },
     }
@@ -1926,7 +1723,7 @@ const completionRegression = async () => {
       desktop: {
         aiPropose: async () =>
           ++calls === 1
-            ? { ...assistant([call('inspect_drawing', {})]), target: 'scene' }
+            ? { ...assistant([call('inspect_drawing', { purpose: 'edit' })]) }
             : { role: 'assistant', content: '벽 생성 완료' },
       },
     }
@@ -1959,7 +1756,7 @@ const completionRegression = async () => {
         aiPropose: async () => {
           if (called) throw Error('응답 시간 초과')
           called = true
-          return { ...assistant([call('inspect_drawing', {})]), target: 'map' }
+          return { ...assistant([call('inspect_drawing', { purpose: 'edit' })]) }
         },
       },
     }
@@ -2289,17 +2086,39 @@ const live = async () => {
         return response
       }
       try {
-        const result = await service.aiPropose(
-          payload({
-            prompt: item.prompt,
-            context: item.context ?? context,
-            history: item.history ?? [],
-          }),
-        )
+        // 실제 업무 호출까지 명세 탐색 결과만 전달하고 도메인 변경은 실행하지 않음
+        const turnId = crypto.randomUUID()
+        const history = [...(item.history ?? [user(item.prompt)])]
+        /** 동일한 업무의 추론 비용과 결과를 함께 기록 */
+        const propose = () =>
+          service.aiPropose(
+            payload({ turnId, prompt: item.prompt, context: item.context ?? context, history }),
+          )
+        let result = await propose()
+        for (
+          let round = 0;
+          round < 2 &&
+          result.tool_calls?.length === 1 &&
+          result.tool_calls[0].function.name === 'get_tool_contracts';
+          round++
+        ) {
+          const requested = result.tool_calls[0].function.arguments.names
+          const contracts = Array.isArray(requested)
+            ? tools.filter((t) => requested.includes(t.function.name))
+            : tools.map((t) => t.function.name)
+          history.push(
+            result,
+            observation(
+              JSON.stringify({ ok: true, status: 'observed', result: contracts }),
+              'get_tool_contracts',
+            ),
+          )
+          result = await propose()
+        }
         const names = result.tool_calls.map((tool) => tool.function.name)
         assert(
           names.every((name) => item.allowed.includes(name)),
-          '요청과 무관한 도구 선택 ' + names.join(','),
+          '요청과 무관한 도구 선택 ' + JSON.stringify(result.tool_calls),
         )
         if (item.allowed.length && !item.allowText) assert(names.length, '필요한 도구 호출 누락')
         if (item.allowed.length === 0) assert(result.content.trim())

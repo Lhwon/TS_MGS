@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer } from 'vite'
@@ -437,13 +437,13 @@ try {
       facility,
       list: listAppCommands,
       register: registerAppCommands,
-      call: (name, args, request = new AbortController()) =>
+      call: (name, args, request = new AbortController(), internal = () => {}) =>
         executeAgentTool({ function: { name, arguments: args } }, request, {
           context: () => agentContext(),
           drawing: async () => {
             throw Error('도면 접근 금지')
           },
-          internal: () => {},
+          internal,
           generated: () => {},
           focus: () => {},
           progress: () => {},
@@ -452,6 +452,67 @@ try {
         }),
     }
   })
+  /** 화면별 등록 명세와 실행 가능 조건 수집 */
+  const catalog = () =>
+    page.evaluate(async () => {
+      const { getAppCommandContracts } = await import('/src/shared/lib/input/commands.ts')
+      return getAppCommandContracts()
+    })
+  const mapCatalog = await catalog()
+  // 첫 화면에서도 다른 업무 기능을 탐색하되 비활성 화면의 실행 함수 차단
+  const inactive = await page.evaluate(() =>
+    window.commandTest.call('get_app_commands', { scope: 'all', id: 'scene.wall-create' }),
+  )
+  assert.equal(inactive.command.id, 'scene.wall-create')
+  assert.equal(inactive.command.available, false)
+  await assert.rejects(
+    page.evaluate(() =>
+      window.commandTest.call('execute_app_command', { id: 'scene.wall-create' }),
+    ),
+    /현재 화면/,
+  )
+
+  // 비동기 명령이 승인 대기 중에는 사용자 편집을 허용하고 실제 쓰기 구간에서만 자기 취소 방지
+  const guarded = await page.evaluate(async () => {
+    const { register, call } = window.commandTest
+    const states = []
+    let inside = false
+    let request = new AbortController()
+    const dispose = register(() => [
+      {
+        id: 'test.async',
+        label: '비동기 편집',
+        category: 'Test',
+        effect: 'edit',
+        description: '승인 대기와 변경 시점 확인',
+        /** 승인 응답 뒤 변경 구간의 소유권 검증 */
+        run: async (_args, commit) => {
+          await Promise.resolve()
+          states.push(inside)
+          return commit(() => states.push(inside))
+        },
+      },
+    ])
+    /** 취소 이전에 승인되었더라도 취소된 명령의 쓰기 차단 */
+    const execute = () =>
+      call('execute_app_command', { id: 'test.async' }, request, (active) => {
+        inside = active
+      })
+    try {
+      await execute()
+      request = new AbortController()
+      const late = execute()
+      request.abort()
+      const blocked = await late.then(
+        () => false,
+        (cause) => cause.name === 'AbortError',
+      )
+      return { states, inside, blocked }
+    } finally {
+      dispose()
+    }
+  })
+  assert.deepEqual(guarded, { states: [false, true, false], inside: false, blocked: true })
   const initial = await page.evaluate(() => window.commandTest.list({ limit: 30 }))
   // 화면에서 실제 등록된 조회 도구와 교육 자료의 현행 명령 연결 검증
   await page.evaluate(async () => {
@@ -531,6 +592,76 @@ try {
     editor.undo()
     editor.undo()
   })
+  // 리본 팝업과 동일한 편집기를 호출하고 취소 시 이력 보존 확인
+  const bulk = await page.evaluate(async () => {
+    const { feedback } = await import('/src/shared/lib/feedback.ts')
+    const { call, editor } = window.commandTest
+    const original = editor.document
+    /** 동적으로 등록된 명령을 실제 도구 진입점으로 실행 */
+    const run = (id, args) => call('execute_app_command', { id, arguments: args })
+    const grid = await run('map.grid', {
+      rows: 2,
+      columns: 2,
+      spacingX: 800,
+      spacingY: 1200,
+      x: 47000,
+      y: 35000,
+    })
+    const created = editor.document
+    const ids = created.nodes.slice(-4).map((node) => node.id)
+    const nearby = await run('map.nearby', { radius: 801 })
+    const unchanged = editor.document === created
+    /** 실제 확인창 요청을 확인한 다음 취소 또는 승인 */
+    const respond = async (id, args, answer) => {
+      const pending = run(id, args)
+      if (!feedback.value) {
+        const outcome = await pending
+        throw Error(id + ' 일괄 변경 확인 누락 ' + outcome.status)
+      }
+      feedback.value.finish(answer)
+      return (await pending).status
+    }
+    const args = { nodeIds: ids, start: 42000, step: 2, order: 'id', insert: false }
+    // 기본 잠금 상태의 채번 거부를 먼저 확인한 뒤 편집 권한이 있는 문서로 검증
+    const blocked = await run('map.real-ids', args).then(
+      () => false,
+      (cause) => cause.message.includes('Changeable'),
+    )
+    if (!blocked || editor.document !== created) throw Error('Real ID 변경 금지 위반')
+    editor.commit((doc) => {
+      for (const node of doc.nodes) if (ids.includes(node.id)) node.changeable = true
+    })
+    const editable = editor.document
+    const cancelled = await respond('map.real-ids', args, 'cancel')
+    if (editor.document !== editable) throw Error('취소한 채번 반영')
+    await respond('map.real-ids', args, 'apply')
+    const numbers = editor.document.nodes.slice(-4).map((n) => n.realId)
+    const controls = await respond('map.automatic-controls', { action: 'spin-on' }, 'apply')
+    if (controls === 'completed') editor.undo()
+    editor.undo()
+    if (JSON.stringify(editor.document) !== JSON.stringify(editable)) throw Error('채번 복원 실패')
+    editor.undo()
+    editor.undo()
+    return {
+      added: grid.result.nodesAdded,
+      pairs: nearby.result.pairs,
+      unchanged,
+      cancelled,
+      numbers,
+      controls,
+      restored: JSON.stringify(editor.document) === JSON.stringify(original),
+    }
+  })
+  assert.deepEqual(bulk, {
+    added: 4,
+    pairs: 2,
+    unchanged: true,
+    cancelled: 'cancelled',
+    numbers: [42000, 42002, 42004, 42006],
+    controls: 'completed',
+    restored: true,
+  })
+  console.log('PASS map batch operations', bulk)
   assert(initial.total > 60)
   assert(initial.commands.every((command) => !('run' in command)))
   await assert.rejects(
@@ -593,15 +724,34 @@ try {
   await page.getByTestId('open-ai').click()
   await page.getByTestId('ai-prompt').fill(request)
   await page.getByTestId('ai-send').click()
-  await page.waitForFunction(
-    () =>
-      !document.querySelector('[data-testid="ai-cancel"]') ||
-      !!document.querySelector('[data-testid="agent-question"]'),
-    undefined,
-    {
-      timeout: 300000,
-    },
-  )
+  try {
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('[data-testid="ai-cancel"]') ||
+        !!document.querySelector('[data-testid="agent-question"]'),
+      undefined,
+      {
+        timeout: 300000,
+      },
+    )
+  } finally {
+    // 응답 대기 한도에 도달하더라도 실제 문서 변경과 완료 문구를 따로 검증
+    if (live)
+      console.log(
+        'Observed document',
+        await page.evaluate(() => {
+          const { facility } = window.commandTest
+          return {
+            assets: facility.document.assets.map((item) => ({
+              id: item.id,
+              temperature: item.light?.temperature,
+            })),
+            instances: facility.document.instances.map((item) => item.assetId),
+            edits: facility.past.length,
+          }
+        }),
+      )
+  }
   assert.equal(
     await page.getByTestId('agent-question').count(),
     0,
@@ -793,10 +943,146 @@ try {
     failed: true,
     preserved: true,
   })
+  // 실제 생성된 이진 파일을 전달한 경우에만 대화 범위 내 등록과 후속 배치 검증
+  if (process.env.TS_MGS_AGENT_GLB) {
+    const bytes = await readFile(process.env.TS_MGS_AGENT_GLB)
+    const verified = await page.evaluate(async (encoded) => {
+      const { createToolSession } = await import('/src/widgets/ai-assistant/model/toolSession.ts')
+      const { editor, facility } = window.commandTest
+      const original = window.desktop
+      const data = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)).buffer
+      const draft = {
+        id: crypto.randomUUID(),
+        name: '검증 모델',
+        fileName: 'generated.glb',
+        bytes: data.byteLength,
+        warnings: [],
+      }
+      const request = new AbortController()
+      const turn = {
+        drafts: [draft],
+        sentImages: [],
+        project: editor.projectToken,
+        revision: editor.mapRevision,
+      }
+      let internal = false
+      const session = createToolSession(
+        turn,
+        {
+          attachment: {},
+          cadAttachment: {},
+          drawingSettings: {},
+          canReuseTrace: () => false,
+          internal: (value) => {
+            internal = value
+          },
+        },
+        request,
+        { diagnostics: { write: () => {} }, events: {}, applied: () => {}, progress: () => {} },
+      )
+      // 같은 요청 안에서 지도 조회와 생성 결과 등록 및 배치로 이어지는 실제 런타임 검증
+      const { runAgent } = await import('/src/features/ai-assistant/model/agent.ts')
+      const seen = []
+      /** 도구 반환값을 다음 제안에 사용하고 실행 순서를 검증 */
+      const propose = async ({ history }) => {
+        const last = history.at(-1)
+        const observation = last.role === 'tool' ? JSON.parse(last.content) : undefined
+        if (observation) seen.push(observation)
+        const next = (name, args) => ({
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name, arguments: args } }],
+        })
+        if (!observation) return next('inspect_map', {})
+        if (!observation.ok) throw Error(observation.error)
+        if (last.tool_name === 'inspect_map') return next('register_asset', { draftId: draft.id })
+        if (last.tool_name === 'register_asset')
+          return next('place_equipment', { assetId: observation.result.assetId, x: 100, y: 200 })
+        return { role: 'assistant', content: '작업 결과 확인' }
+      }
+      try {
+        window.desktop = {
+          aiPropose: propose,
+          setDirty: () => {},
+          glbRead: async (id) => (id === draft.id ? { bytes: data } : undefined),
+        }
+        await runAgent({
+          question: '지도 검사 후 모델 등록 및 배치',
+          history: [],
+          context: () => ({}),
+          execute: session.execute,
+          signal: request.signal,
+          step: () => {},
+          progress: () => {},
+          remember: () => {},
+          failed: () => {
+            throw Error('복합 작업 실패')
+          },
+        })
+        if (seen.map((item) => item.status).join() !== 'observed,changed,changed')
+          throw Error(JSON.stringify(seen.map((item) => item.status)))
+        const registered = seen[1].result
+        const placed = seen[2].result
+        const match = facility.document.instances.find((item) => item.id === placed.placed[0].id)
+        return {
+          registered: registered.documentChanged,
+          placed: placed.documentChanged,
+          matched: match?.assetId === registered.assetId,
+          internal,
+        }
+      } finally {
+        if (original) window.desktop = original
+        else delete window.desktop
+      }
+    }, bytes.toString('base64'))
+    assert.deepEqual(verified, { registered: true, placed: true, matched: true, internal: false })
+    console.log('PASS GLB registration and placement', verified)
+  }
   const waiting = await page.evaluate(() =>
     window.commandTest.call('execute_app_command', { id: 'scene.designer' }),
   )
   assert.equal(waiting.status, 'awaiting_user')
+  const sceneCatalog = await catalog()
+  // 실제 화면 구성과 레지스트리 비교로 새 버튼의 등록 누락 및 중복 방지
+  const ribbonIds = await page.evaluate(async () => {
+    const { MGS_RIBBON } = await import('/src/features/map-editor/config/ribbon.ts')
+    const { facilityRibbon } = await import('/src/widgets/header/config/ribbon.config.ts')
+    return {
+      map: MGS_RIBBON.flatMap((menu) =>
+        menu.groups.flatMap((group) => group.buttons.map((button) => 'map.ribbon.' + button.id)),
+      ),
+      scene: Object.values(facilityRibbon).flatMap((groups) =>
+        groups.flatMap((group) => group.buttons.map((button) => button.id)),
+      ),
+    }
+  })
+  for (const [ids, registered] of [
+    [ribbonIds.map, mapCatalog],
+    [ribbonIds.scene, sceneCatalog],
+  ]) {
+    const unique = new Set(registered.map((item) => item.id))
+    assert.equal(unique.size, registered.length)
+    assert.deepEqual(
+      ids.filter((id) => !unique.has(id)),
+      [],
+    )
+  }
+  console.log('PASS ribbon coverage', ribbonIds.map.length, new Set(ribbonIds.scene).size)
+
+  const offscreen = await page.evaluate(() =>
+    window.commandTest.call('get_app_commands', { scope: 'all', id: 'map.area' }),
+  )
+  assert.equal(offscreen.command.available, false)
+  // 실제 화면을 열기 전에 조회한 명세와 등록된 입력 규격 비교
+  assert.deepEqual(
+    inactive.command.parameters,
+    sceneCatalog.find((command) => command.id === 'scene.wall-create').parameters,
+  )
+  if (process.env.TS_MGS_COMMAND_REPORT)
+    await writeFile(
+      process.env.TS_MGS_COMMAND_REPORT,
+      JSON.stringify({ mapCatalog, sceneCatalog }, null, 2),
+    )
   const categories = state.commands.categories
   assert.deepEqual(errors, [])
   const report = {

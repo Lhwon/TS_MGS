@@ -62,7 +62,21 @@ const check = async () => {
     assert.equal(chat.content, '안녕하세요.')
     assert.deepEqual(chat.tool_calls, [])
     assert.equal(captured[0].format, undefined)
-    assert.ok(captured[0].tools.some((tool) => tool.function.name === 'layout_drawing'))
+    // 첫 요청의 이름 색인과 후속 요청의 전체 입력 계약을 함께 검증
+    const lookup = captured[0].tools.find((tool) => tool.function.name === 'get_tool_contracts')
+    assert.ok(lookup.function.parameters.properties.names.items.enum.includes('layout_drawing'))
+    await ask([
+      { role: 'user', content: '배경만 적용해줘' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { function: { name: 'get_tool_contracts', arguments: { names: ['layout_drawing'] } } },
+        ],
+      },
+      { role: 'tool', tool_name: 'get_tool_contracts', content: '{}' },
+    ])
+    assert.ok(captured.at(-1).tools.some((tool) => tool.function.name === 'layout_drawing'))
     response = {
       role: 'assistant',
       content: '',

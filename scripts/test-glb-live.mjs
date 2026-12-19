@@ -52,6 +52,16 @@ try {
     if (diagnostic) console.error(diagnostic[0])
   })
   await app.evaluate(({ dialog }, file) => {
+    // 실제 요청의 본문이나 파일을 남기지 않고 통신 횟수만 계측
+    const send = globalThis.fetch
+    globalThis.inference = { start: Date.now(), calls: 0, failed: 0 }
+    globalThis.fetch = async (...args) => {
+      const chat = String(args[0]).endsWith('/api/chat')
+      if (chat) globalThis.inference.calls++
+      const result = await send(...args)
+      if (chat && !result.ok) globalThis.inference.failed++
+      return result
+    }
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
   }, output)
   const page = await app.firstWindow({ timeout: 25000 })
@@ -133,7 +143,8 @@ try {
     assert.equal(await place.isDisabled(), true)
     await approval.check()
   }
-  await place.click()
+  // 모델 생성 뒤 후속 추론 중에는 문서 변경 버튼이 잠기므로 실제 활성화까지 대기
+  await place.click({ timeout: 180000 })
   await page.getByTestId('glb-import-dialog').waitFor()
   await page.getByTestId('glb-register').click()
   await page.getByTestId('direct-transform').waitFor()
@@ -142,6 +153,16 @@ try {
   failure = cause
   throw cause
 } finally {
+  if (app)
+    console.log(
+      '실제 통신',
+      await app
+        .evaluate(() => ({
+          ...globalThis.inference,
+          elapsed: Date.now() - globalThis.inference.start,
+        }))
+        .catch(() => undefined),
+    )
   if (app)
     await app
       .evaluate(({ app }) => {

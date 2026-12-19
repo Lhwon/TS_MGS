@@ -240,19 +240,26 @@ const run = async () => {
             }),
           },
         }
-      const answer = properties.action
-        ? { action, request: '검증' }
-        : properties.review
-          ? { review: '형상 검토 완료', issues: [] }
-          : properties.subject
-            ? observation
-            : (designResponse?.(body) ?? payload)
+      assert.equal(properties.action, undefined, '모델링 중 업무 재분류 금지')
+      const answer = properties.review
+        ? { review: '형상 검토 완료', issues: [] }
+        : properties.subject
+          ? observation
+          : (designResponse?.(body) ?? payload)
       return { done: true, message: { content: JSON.stringify(answer) } }
     },
   })
   /** 모델 응답 차례 구성 */
   const turn = (options = {}, callback = () => {}) =>
-    service.turn({ id: randomUUID(), prompt: '검증', ...options }, callback)
+    service.turn(
+      {
+        id: randomUUID(),
+        prompt: '검증',
+        plan: options.regenerate || action === 'delegate' ? undefined : { action },
+        ...options,
+      },
+      callback,
+    )
   /** 오류의 예상 원인 확인 */
   const causedBy = (pattern) => (error) => pattern.test(error.cause?.message ?? error.message)
   try {
@@ -308,6 +315,16 @@ const run = async () => {
     await assert.rejects(turn({ plan: { action: 'delegate' } }), /작업 종류/)
     const planned = await turn({ plan: { action: 'create' } })
     assert.ok(planned?.id && planned.polygons > 0)
+    // 부품 계획의 시간 만료는 같은 문의를 반복하지 않고 검증 가능한 후보 생성으로 진행
+    let planningCalls = 0
+    planResponse = () => {
+      planningCalls++
+      throw new DOMException('계획 제한 시간', 'TimeoutError')
+    }
+    const recoveredPlan = await turn({ plan: { action: 'create', complexity: 'complex' } })
+    planResponse = undefined
+    assert.equal(planningCalls, 1)
+    assert.ok(recoveredPlan?.id && recoveredPlan.polygons > 0 && recoveredPlan.warnings.length > 0)
     await assert.rejects(turn({ plan: { action: 'create', script: 'deny' } }), /형식/)
     const single = { name: '정면.png', data: 'data:image/png;base64,YWJj' }
     const multi = [single, { name: '후면.png', data: 'data:image/png;base64,ZGVm' }]

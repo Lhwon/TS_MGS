@@ -4,6 +4,7 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-07
  */
+import { turnId } from '../model/task.ts'
 import { listenToBackend } from '../model/diagnostics.ts'
 import { userMessage } from '@/shared/lib/userMessage.ts'
 import type { GlbStep, GlbTurn } from '@/features/ai-assistant/model/glbTypes.ts'
@@ -31,8 +32,16 @@ export const requestGlbTurn = async (
   signal.addEventListener('abort', cancel, { once: true })
 
   try {
-    const result = await desktop.glbTurn({ ...input, id })
+    const result = await desktop.glbTurn({ ...input, id, turnId: turnId(signal) })
     signal.throwIfAborted()
+    // IPC의 오류 직렬화 과정에서 질문이나 강제 중단 정보 유실 방지
+    if (result && 'status' in result) {
+      if (result.status === 'ask_user')
+        throw Object.assign(Error('모델링에 필요한 사용자 확인 대기'), {
+          question: result.question,
+        })
+      throw Object.assign(Error(result.message), { code: result.code })
+    }
     if (result) {
       const { width, depth, height } = result.dimensions
       if (
@@ -54,6 +63,7 @@ export const requestGlbTurn = async (
     return result
   } catch (cause) {
     signal.throwIfAborted()
+    if (cause instanceof Error && ('question' in cause || 'code' in cause)) throw cause
     throw new Error(glbError(cause))
   } finally {
     stopLog?.()

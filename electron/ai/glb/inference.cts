@@ -8,6 +8,7 @@ import type { GlbStep } from '../../../src/shared/desktop/glb.d.ts' with {
   'resolution-mode': 'import',
 }
 
+import type { OllamaThink } from '../capabilities.cjs'
 import { isOllamaFailure, type requestJson, type RequestOptions } from '../ollama.cjs'
 type ChatRequest = (
   path: '/api/chat',
@@ -46,14 +47,14 @@ export const structured = async <T = unknown,>(
   context = 8192,
 ): Promise<T> => {
   /** 모델 추론 요청 전달 */
-  const send = (think: boolean | undefined, contextTokens: number) =>
+  const requestOutput = (contextTokens: number) =>
     request('/api/chat', {
       method: 'POST',
       signal,
       body: JSON.stringify({
         model,
         stream: false,
-        think,
+
         format,
         options: {
           temperature: 0,
@@ -64,25 +65,6 @@ export const structured = async <T = unknown,>(
         messages,
       }),
     })
-  let think: boolean | undefined = false
-
-  /** 추론 옵션을 지원하지 않는 모델의 요청 호환 처리 */
-  const requestOutput = async (contextTokens: number) => {
-    try {
-      return await send(think, contextTokens)
-    } catch (cause) {
-      if (
-        !(cause instanceof Error) ||
-        think === undefined ||
-        !/does not support thinking|thinking is not supported/i.test(cause.message)
-      )
-        throw cause
-
-      think = undefined
-      return send(think, contextTokens)
-    }
-  }
-
   let result
   try {
     result = await requestOutput(context)
@@ -112,7 +94,12 @@ export const structured = async <T = unknown,>(
 }
 
 /** 각 생성 요청에서 관측한 속도와 마감 시각에 따른 추론 자원 제한 */
-export const createInference = (request: typeof requestJson, deadline: number) => {
+export const createInference = (
+  request: typeof requestJson,
+  deadline: number,
+  resolveThink?: (signal?: AbortSignal) => Promise<OllamaThink | undefined>,
+  ask?: (question: string) => never,
+) => {
   const metrics: Metrics = { inference: [], stages: [], repairs: 0, recovery: [] }
   let modelLimit = MAX_MODELING_CONTEXT_TOKENS
   let tokensPerSecond: number | undefined
@@ -132,7 +119,52 @@ export const createInference = (request: typeof requestJson, deadline: number) =
       ),
     }
     try {
-      const output = await request(pathname, options)
+      // 대화와 같은 기능 정보에 근거하여 지원하는 추론값만 전달
+      const think = await resolveThink?.(options.signal)
+      options.signal?.throwIfAborted()
+      // 구조화 명세를 작성할 수 없는 경우에도 같은 사용자 질문 경계로 복귀
+      if (ask && input.format && Array.isArray(input.messages)) {
+        input.format = {
+          anyOf: [
+            input.format,
+            {
+              type: 'object',
+              properties: { ask_user: { type: 'string' } },
+              required: ['ask_user'],
+              additionalProperties: false,
+            },
+          ],
+        }
+        input.messages.unshift({
+          role: 'system',
+          content:
+            'If and only if an essential user decision or required exact measurement is missing from the supplied evidence, return only {"ask_user":"one concise Korean question"}. Otherwise return the requested design JSON. Do not ask about internal APIs or optional details.',
+        })
+      }
+      const output = await request(pathname, {
+        ...options,
+        body: JSON.stringify({ ...input, think }),
+      })
+      // 불완전한 JSON과 사용자 취소 이후의 응답은 질문으로 해석하지 않도록 차단
+      options.signal?.throwIfAborted()
+      if (ask && output.done && output.done_reason !== 'length' && output.message?.content) {
+        let value: unknown
+        try {
+          value = JSON.parse(output.message.content)
+        } catch {
+          // 잘못된 JSON은 기존 구조화 응답 검증기로 전달
+        }
+        if (
+          value &&
+          typeof value === 'object' &&
+          Object.keys(value).length === 1 &&
+          'ask_user' in value &&
+          typeof value.ask_user === 'string' &&
+          value.ask_user.trim() &&
+          value.ask_user.length <= 2000
+        )
+          ask(value.ask_user.trim())
+      }
       entry.input = output.prompt_eval_count
       entry.output = output.eval_count
       entry.reason = output.done_reason

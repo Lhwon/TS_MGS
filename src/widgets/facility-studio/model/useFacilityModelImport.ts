@@ -23,7 +23,7 @@ import {
   updateCatalogLight,
   validateCatalogLight,
 } from '@/features/facility-editor/model/catalogLighting.ts'
-import { stageGlbModel } from '@/features/facility-editor/api/stageGlbModel.ts'
+import { prepareGlbAsset, glbNameIssue } from '@/features/facility-editor/api/stageGlbModel.ts'
 import { fitModelToFloor } from '@/entities/facility/model/floorPlacement.ts'
 import { createGlbImportPreview } from '@/entities/facility/lib/glbImportPreview.ts'
 
@@ -117,18 +117,7 @@ export const useFacilityModelImport = ({
 
   // 대소문자와 유니코드 표기 차이를 정규화한 모델명 중복 비교
   /** 표시용 모델 이름 정규화 */
-  const normalizeModelName = (name: string) => name.trim().normalize('NFC').toLowerCase()
-
-  const glbNameError = computed(() => {
-    const name = glbName.value.trim()
-    if (!name) return '모델 이름을 입력하세요.'
-    if (name.length > 300) return '모델 이름은 300자까지 입력할 수 있습니다.'
-    if (
-      catalogAssets().some((asset) => normalizeModelName(asset.name) === normalizeModelName(name))
-    )
-      return '같은 이름의 모델이 이미 있습니다.'
-    return ''
-  })
+  const glbNameError = computed(() => glbNameIssue(glbName.value, catalogAssets()))
 
   /** 새 파일과 모델명을 지정하는 등록 팝업 초기화 */
   const openGlbImport = () => {
@@ -268,19 +257,10 @@ export const useFacilityModelImport = ({
     glbImportError.value = ''
     studio.busy = true
     try {
-      const resource = await stageGlbModel(file, draft.bytes)
+      const asset = await prepareGlbAsset(file, draft.bytes, name, size, category, light)
       if (glbFile.value !== file || !glbImportOpen.value || draft !== glbDraft.value) return
       if (target !== studio.document)
         throw new Error('설비 문서가 변경되었습니다. 등록 대상을 다시 확인하세요.')
-      const asset: FacilityAsset = {
-        id: crypto.randomUUID(),
-        name,
-        kind: 'equipment',
-        parts: [],
-        catalogCategory: category,
-        glb: { ...resource, size, sourceName: file.name },
-        ...(category === 'lighting' ? { light } : {}),
-      }
       if (glbFloorTarget.value) {
         const area = floorAreas().find(({ id }) => id === glbFloorTarget.value)
         if (!area) throw new Error('GLB를 배치할 바닥 영역을 다시 선택하세요.')

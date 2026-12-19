@@ -159,8 +159,7 @@ export interface Relief {
   region?: number[]
   direction?: string
 }
-export type Route = Omit<AssetPlan, 'action'> & {
-  action: AssetPlan['action'] | 'delegate'
+export type Route = AssetPlan & {
   request?: string
 }
 

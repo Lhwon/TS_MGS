@@ -22,9 +22,22 @@ export const registerGlb = (
   glb: ReturnType<typeof createGlbService>,
 ) => {
   handle('ai:glb-turn', (event, payload) => {
-    return glb.turn(payload, (progress: GlbProgress) => {
-      if (!event.sender.isDestroyed()) event.sender.send('ai:glb-progress', progress)
-    })
+    return glb
+      .turn(payload, (progress: GlbProgress) => {
+        if (!event.sender.isDestroyed()) event.sender.send('ai:glb-progress', progress)
+      })
+      .catch((error: unknown) => {
+        // Electron 예외 전송 시 사라지는 중단 코드를 제한된 응답 계약으로 전달
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          (error.code === 'PERMISSION_DENIED' ||
+            error.code === 'BUDGET_EXCEEDED' ||
+            error.code === 'CANCELLED')
+        )
+          return { status: 'stopped' as const, code: error.code, message: error.message }
+        throw error
+      })
   })
   handle('ai:glb-read', (_event, id) => {
     return glb.read(id)

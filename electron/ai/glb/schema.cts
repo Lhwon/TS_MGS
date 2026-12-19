@@ -546,7 +546,7 @@ const batchSpecificationSchema = (
 const featureKinds = ['curvature', 'bend', 'recess', 'ridge', 'opening', 'rounding', 'thickness']
 const routeSchema = object(
   {
-    action: choice('delegate', 'create', 'revise'),
+    action: choice('create', 'revise'),
     request: { type: 'string', maxLength: 4000 },
     name: string(80),
     complexity: choice('regular', 'complex'),
@@ -561,6 +561,8 @@ const routeSchema = object(
     edit: choice('appearance', 'geometry', 'redesign', 'edgeBevel', 'surfaceForm', 'mixedMesh'),
     preserveMaterials: { type: 'boolean' },
     removalQuote: string(250),
+    sizeScope: { type: 'string', enum: ['overall', 'relative', 'stock', 'feature'] },
+    dimensionQuote: string(500),
     requiredFeatures: array(choice(...featureKinds), featureKinds.length),
     requiredOperations: array(
       choice('sweep', 'loft', 'revolve', 'solidify', 'bend', 'boolean', 'edgeBevel', 'surfaceForm'),

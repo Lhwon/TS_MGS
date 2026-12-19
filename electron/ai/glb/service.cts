@@ -7,6 +7,7 @@
 import type {
   GlbStep,
   GlbTurn,
+  GlbInterruption,
   GlbPreview,
   GlbResult,
 } from '../../../src/shared/desktop/glb.d.ts' with { 'resolution-mode': 'import' }
@@ -15,7 +16,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { createResult } from './result.cjs'
-import type { requestJson } from '../ollama.cjs'
+import { resolveAssistantThink } from '../capabilities.cjs'
+import { withModel, modelFeatures, type requestJson } from '../ollama.cjs'
 import { probe } from './blender.cjs'
 import { blenderSettings, execute } from './execution.cjs'
 import { createInference } from './inference.cjs'
@@ -110,7 +112,7 @@ export const createGlbService = ({
   const turn = async (
     payload: GlbTurn,
     postProgress: (event: { id: string; state: GlbStep }) => void,
-  ): Promise<GlbResult | null> => {
+  ): Promise<GlbResult | GlbInterruption | null> => {
     if (disposed) throw Error('TS_MGS가 종료 중입니다.')
 
     const submittedImages = validateTurn(payload, jobs)
@@ -118,11 +120,29 @@ export const createGlbService = ({
     const controller = new AbortController()
     const duration = 300000
     const deadline = Date.now() + duration
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(duration)])
+    // 모델의 추가 입력 요청 시 내부 복구 및 대기열을 종료하고 공통 대화에 제어권 반환
+    const waiting = new AbortController()
+    const signal = AbortSignal.any([
+      controller.signal,
+      waiting.signal,
+      AbortSignal.timeout(duration),
+    ])
     const started = Date.now()
 
-    const inference = createInference(request, deadline)
-    const { metrics, modelRequest } = inference
+    const model = payload.model ?? defaultModel
+    // Blender 단독 재사용 경로에서는 모델 조회를 생략하고 최초 추론 시에만 준비
+    const inference = createInference(
+      request,
+      deadline,
+      async () => resolveAssistantThink(await modelFeatures(model, signal, request), payload.think),
+      payload.turnId
+        ? (question) => {
+            waiting.abort(question)
+            throw new Error('모델링 입력 확인 대기')
+          }
+        : undefined,
+    )
+    const { metrics } = inference
     /** 생성 단계 변경 전달 */
     const progress = (state: GlbStep) => {
       metrics.stages.push({ state, ms: Date.now() - started })
@@ -130,19 +150,11 @@ export const createGlbService = ({
     }
     jobs.set(payload.id, controller)
     const finish = finishing()
-    const model = payload.model ?? defaultModel
     let directory
     let committed = false
     try {
       progress('routing')
-      const intent = await resolveIntent(
-        payload,
-        submittedImages,
-        results,
-        model,
-        modelRequest,
-        signal,
-      )
+      const intent = resolveIntent(payload, submittedImages, results)
       if (!intent) return null
       if (activeProbe) throw Error('Blender 설정 테스트가 완료된 뒤 다시 시도하세요.')
       const { references, source, prompt } = intent
@@ -151,7 +163,10 @@ export const createGlbService = ({
         try {
           privateEndpoint(visionAddress)
         } catch {
-          throw Error('사진을 Ollama에 보내려면 사내망 또는 루프백 서버 주소를 사용하세요.')
+          throw Object.assign(
+            Error('사진을 Ollama에 보내려면 사내망 또는 루프백 서버 주소를 사용하세요.'),
+            { code: 'PERMISSION_DENIED' },
+          )
         }
       }
       const installed = await probe(await configuration(), signal).catch((cause) => {
@@ -180,6 +195,13 @@ export const createGlbService = ({
         const { reference, plan } = design
         const reviewed = await reviewDesign(context, design)
         const { spec, current, assessment } = reviewed
+        signal.throwIfAborted()
+        // 검토 도중 삭제되었거나 기록이 끝나지 않은 파일은 대화 결과에서 제외
+        const file = await fs.stat(current.output)
+        if (!file.isFile() || file.size < 20) throw Error('내보낸 GLB 파일을 확인할 수 없습니다.')
+        // 보존된 후보와 완전한 개선 성공을 구별
+        if (metrics.recovery.length && !current.measured.warnings.length)
+          current.measured.warnings.push('자동 개선 중 오류가 발생해 검증된 초안을 유지했습니다.')
         signal.throwIfAborted()
         const record = createResult(design, reviewed, source?.info.id)
         const artifact = {
@@ -214,8 +236,15 @@ export const createGlbService = ({
       )
       return await run
     } catch (error) {
-      if (controller.signal.aborted) throw Error('GLB 작업을 취소했습니다.', { cause: error })
-      if (signal.aborted) throw Error('GLB 작업 제한 시간이 초과되었습니다.', { cause: error })
+      if (controller.signal.aborted)
+        throw Object.assign(Error('GLB 작업을 취소했습니다.', { cause: error }), {
+          code: 'CANCELLED',
+        })
+      if (waiting.signal.aborted) return { status: 'ask_user', question: waiting.signal.reason }
+      if (signal.aborted)
+        throw Object.assign(Error('GLB 작업 제한 시간이 초과되었습니다.', { cause: error }), {
+          code: 'BUDGET_EXCEEDED',
+        })
       if (error instanceof Error && 'log' in error && typeof error.log === 'string' && error.log) {
         const lines = error.log.trim().split(/\r?\n/)
         const detail = lines.findLast((line) => /(?:ValueError|RuntimeError):/.test(line))
@@ -236,7 +265,9 @@ export const createGlbService = ({
   }
 
   return {
-    turn,
+    /** 대화와 동일한 서버 및 호출 예산으로 모델링 작업 실행 */
+    turn: (payload: GlbTurn, progress: Parameters<typeof turn>[1]) =>
+      withModel(payload, defaultModel, (model) => turn({ ...payload, model }, progress)),
     status,
     configure,
     test,

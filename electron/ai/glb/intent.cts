@@ -15,7 +15,7 @@ import type {
 import type { Route, Design, Assessment, Observation, Plan, MeshPart, Operation } from './types.cjs'
 import { routeSchema, verify } from './specification.cjs'
 import { selectDraft } from './mesh-edit.cjs'
-import { structured, type createInference, type Metrics } from './inference.cjs'
+import type { Metrics } from './inference.cjs'
 
 export interface Artifact {
   directory: string
@@ -67,17 +67,6 @@ const getReferenceImages = ({ image, images }: GlbTurn): readonly GlbReferenceIm
 
 /** 자연어에서 축 이름과 절대 치수가 나란히 명시된 경우 원문 수치를 검증 기준으로 적용 */
 const explicitDimensions = (prompt: string) => {
-  if (/늘려|줄여|높여|낮춰|증가|감소|더\s*크게|shorten|increase|decrease|extend by/i.test(prompt))
-    return {}
-  const stock = /(?:절곡|가공|성형|변형)\s*전|before\s+(?:bending|forming|deformation)/i
-  if (stock.test(prompt)) {
-    const finished =
-      /(?:절곡|가공|성형|변형)\s*후|완성\s*치수|after\s+(?:bending|forming|deformation)/i.exec(
-        prompt,
-      )
-    if (!finished) return {}
-    prompt = prompt.slice(finished.index + finished[0].length)
-  }
   const axes: Record<string, keyof GlbDimensions> = {
     가로: 'width',
     폭: 'width',
@@ -105,16 +94,7 @@ const explicitDimensions = (prompt: string) => {
     for (const axis of ['width', 'depth', 'height'] as const)
       if (tuple[axis]) dimensions[axis] = Number(tuple[axis]) * unit
   }
-  const reliefStart =
-    /표면\s*(?:중앙|위|에)|(?:돌출\s*리브|돌출\s*라인|홈|리브)의?\s*(?:폭|가로)|\bsurface\s+(?:ridge|groove)\b/i.exec(
-      prompt,
-    )
-  const text = prompt.includes('전체')
-    ? prompt.slice(prompt.indexOf('전체')).split(/,(?!\d{3})(?!\s*(?:전체|가로|깊이|높이))|\n/)[0]
-    : reliefStart
-      ? prompt.slice(0, reliefStart.index)
-      : prompt
-  for (const [, label, amount, unit] of text.matchAll(
+  for (const [, label, amount, unit] of prompt.matchAll(
     /(?:^|[\s,(])(가로|폭|깊이|높이|width\b|depth\b|height\b)\s*(?:는|을|를|이|가|:|=|of)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mm|cm|m|밀리미터|센티미터|미터)(?![a-z])/gi,
   )) {
     dimensions[axes[label.toLowerCase()]] ??=
@@ -123,7 +103,7 @@ const explicitDimensions = (prompt: string) => {
   if (dimensions.width && !dimensions.depth) {
     const length =
       /(?:^|[\s,(])(?:길이|length\b)\s*(?:는|를|가|:|=|of)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mm|cm|m|밀리미터|센티미터|미터)(?![a-z])/i.exec(
-        text,
+        prompt,
       )
     if (length)
       dimensions.depth = Number(length[1].replaceAll(',', '')) * units[length[2].toLowerCase()]
@@ -161,14 +141,17 @@ export const validateTurn = (payload: GlbTurn, jobs: ReadonlyMap<string, AbortCo
   return submittedImages
 }
 
-/** 일반 대화와 지도 요청을 제외하고 모델 생성 및 수정에 필요한 정보 반환 */
-export const resolveIntent = async (
+/**
+ * 에이전트가 선택한 모델 연산과 유효한 참조를 결합하고 치수 근거 확인
+ * @param payload 명시적인 생성 또는 수정 요청
+ * @param submittedImages 이번 요청의 원본 사진
+ * @param results 접근 가능한 결과 목록
+ * @returns 독립 모델링에 필요한 정보 또는 실행 대상 없음
+ */
+export const resolveIntent = (
   payload: GlbTurn,
   submittedImages: readonly GlbReferenceImage[],
   results: ReadonlyMap<string, Artifact>,
-  model: string,
-  modelRequest: ReturnType<typeof createInference>['modelRequest'],
-  signal: AbortSignal,
 ) => {
   const previous = payload.previous ? results.get(payload.previous) : undefined
   const drafts = [...new Set([payload.previous, ...(payload.drafts ?? [])])]
@@ -177,56 +160,15 @@ export const resolveIntent = async (
   if (payload.regenerate && !previous) throw Error('다시 생성할 결과가 만료되었습니다.')
   const prompt = payload.regenerate && previous ? previous.originalPrompt : payload.prompt
 
-  const routed: Route =
-    payload.regenerate && previous
-      ? {
-          action: 'create',
-          request: prompt,
-          form: previous.metrics.engine === 'curved' ? 'formedSurface' : 'planarAssembly',
-        }
-      : payload.plan
-        ? { ...payload.plan, request: prompt }
-        : await structured<Route>(
-            modelRequest,
-            model,
-            routeSchema,
-            [
-              {
-                role: 'system',
-                content:
-                  'Classify the latest user message. create creates a standalone 3D asset. revise changes a previously generated asset. Delegate map or floor-plan creation, edits to map nodes, ports, routes, drawing import, placement of existing assets, and ordinary questions. A photo or a previous draft alone does not turn a map request into an asset request. ' +
-                  'Use the actual user request for request and a short object name for name. Keep explicit measurements. ' +
-                  'Set complexity to complex only if curved parts, folds, variable sections or recesses are required. Simple rectangular assemblies and repeated straight parts are regular. ' +
-                  'Set form from the main geometry: planarAssembly for straight panels and repetition; formedSurface for meaningful face curvature; changingProfile for swept or varying sections; bentProfile for folds; surfaceRelief for a physical recess or ridge; roundedEnvelope for intentional rounded outer proportions. Classify features, not the subject name. Small edge bevels and straight round stock do not change a planar assembly. ' +
-                  'List requiredFeatures and requiredOperations explicitly requested, excluding negations. For revise set edit: appearance for cosmetic changes, edgeBevel for edge machining, surfaceForm for local relief, mixedMesh for both, geometry for other shape changes, redesign for broad requests. Set preserveMaterials if requested. Only for an explicit deletion copy the exact removal directive to removalQuote. If the user specifies an earlier model by name, ID or ordinal, set draftId to the exact listed result ID. Return draftId="unknown" if a named target does not match. Choose the exact draftId even for the current model when multiple results exist.',
-              },
-              {
-                role: 'user',
-                content: JSON.stringify({
-                  prompt: payload.prompt,
-                  hasImage: submittedImages.length > 0,
-                  imageCount: submittedImages.length,
-                  currentDraft: previous?.info.id,
-                  drafts: drafts.map(({ info }) => ({ id: info.id, name: info.name })),
-                  ...(payload.context ? { recentConversation: payload.context } : {}),
-                }),
-              },
-            ],
-            signal,
-            1024,
-          )
-            .then((value) => {
-              verify(routeSchema, value)
-              return value
-            })
-            .catch((cause) => {
-              signal.throwIfAborted()
-              console.warn('GLB 요청 분기 실패:', cause.message)
-              return { action: 'delegate' } as const
-            })
-  const route = routed
-  if (route.action === 'delegate') return null
-
+  // 독립 모델링은 전달된 계약만 실행하고 일반 대화를 재분류하지 않음
+  if (!payload.plan && !payload.regenerate) return null
+  const route: Route = payload.plan
+    ? { ...payload.plan, request: prompt }
+    : {
+        action: 'create',
+        request: prompt,
+        form: previous?.metrics.engine === 'curved' ? 'formedSurface' : 'planarAssembly',
+      }
   const editing: Artifact | undefined =
     route.action === 'revise' ? selectDraft(route.draftId, drafts) : undefined
   if (route.action === 'revise' && !editing) throw Error('수정할 생성 모델이 없습니다.')
@@ -246,9 +188,22 @@ export const resolveIntent = async (
 
   const source = payload.regenerate ? previous : editing
   const rebuilding = !!(payload.regenerate || redesign)
+  // 증분이나 부품 치수가 전체 모델 크기를 덮어쓰지 않도록 원문 근거 검증
+  const quote = route.dimensionQuote?.trim()
+  const overall =
+    route.sizeScope && route.sizeScope !== 'overall'
+      ? undefined
+      : quote
+        ? prompt.includes(quote)
+          ? quote
+          : undefined
+        : !editing && !route.sizeScope
+          ? prompt
+          : undefined
+
   const dimensions = {
     ...source?.spec.expectedDimensions,
-    ...(!localEdit ? explicitDimensions(prompt) : {}),
+    ...(!localEdit && overall ? explicitDimensions(overall) : {}),
   }
   const references = submittedImages.length ? submittedImages : (source?.referenceImages ?? [])
 

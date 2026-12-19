@@ -50,7 +50,18 @@ export interface GlbReferenceImage {
   data: string
 }
 
+// 모델 파일과 구분하여 런타임으로 반환하는 질문 또는 강제 중단 사유
+export type GlbInterruption =
+  | { status: 'ask_user'; question: string }
+  | {
+      status: 'stopped'
+      code: 'PERMISSION_DENIED' | 'CANCELLED' | 'BUDGET_EXCEEDED'
+      message: string
+    }
+
 export interface GlbTurn {
+  turnId?: string
+  think?: import('./assistant.d.ts').AssistantThink
   id: string
   prompt: string
   model?: string
@@ -69,6 +80,8 @@ export interface GlbTurn {
     edit?: string
     preserveMaterials?: boolean
     removalQuote?: string
+    sizeScope?: 'overall' | 'relative' | 'stock' | 'feature'
+    dimensionQuote?: string
     requiredFeatures?: (
       'curvature' | 'bend' | 'recess' | 'ridge' | 'opening' | 'rounding' | 'thickness'
     )[]

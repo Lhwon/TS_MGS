@@ -124,8 +124,8 @@ const observePhoto = async (
   }
 }
 
-/** 검증한 요청의 참조 자료와 설계 명세 및 후속 수정 조건 반환 */
-const planDesign = async ({
+/** 원본 참조와 사진 실측을 후속 설계 및 검토에서 공유할 근거로 변환 */
+const collectEvidence = async ({
   intent,
   request,
   signal,
@@ -136,21 +136,9 @@ const planDesign = async ({
   installed,
   submittedImages,
 }: GenerationContext) => {
-  const { modelRequest, stageTime, metrics, limitContext } = inference
-  const {
-    prompt,
-    route,
-    localEdit,
-    redesign,
-    shapeEdit,
-    base,
-    keepMaterials,
-    allowRemoval,
-    source,
-    rebuilding,
-    dimensions,
-    references,
-  } = intent
+  const { modelRequest, limitContext } = inference
+  const { prompt, route, redesign, source, references } = intent
+  // 이미지 수에 따른 입력 문맥 확보
   let contextSize = references.length > 2 ? 12288 : 8192
   const imageData = references.map(({ data }) => data.slice(data.indexOf(',') + 1))
   const question =
@@ -237,6 +225,33 @@ const planDesign = async ({
     const photo = photos.find(({ index }) => index === item.index)
     return { ...item, view: photo?.view, viewSource: photo?.viewSource }
   })
+
+  return {
+    contextSize,
+    imageData,
+    question,
+    reference,
+    photos,
+    supportsVision,
+    modelingPhotos,
+    attachment,
+    analysis,
+    designWarnings,
+    envelope,
+    projections,
+  }
+}
+
+/** 형상 근거가 요구하는 부품 계획만 수립하고 시간 만료 시 남은 명세 생성 예산 보존 */
+const planAssembly = async (
+  { intent, model, signal, inference, progress }: GenerationContext,
+  evidence: Awaited<ReturnType<typeof collectEvidence>>,
+) => {
+  const { base, route, redesign, source, prompt } = intent
+  const { modelRequest, metrics, stageTime } = inference
+  const { reference, attachment, envelope, contextSize, question, designWarnings, projections } =
+    evidence
+  // 이전 계획이 있으면 재사용하고 원본에 없는 변경만 후속 단계에 위임
   let plan = base?.plan
   const initialFamily = selectModelingFamily(route, reference, plan, projections)
   // 복잡도는 부품 분석 여부에만 사용하고 공법은 실제 형상 단서로 재판단
@@ -244,8 +259,12 @@ const planDesign = async ({
     initialFamily === 'curved' || route.complexity === 'complex' || reference || redesign
   if (!base && needsPlan) {
     progress('planning')
+    // 동일한 추론이 두 차례 시간 초과하던 예산을 단계 전체에 한 번만 배정
+    const allowance = stageTime(2400, 90000, 18000)
+    const deadline = AbortSignal.timeout(allowance)
+    const planningSignal = AbortSignal.any([signal, deadline])
     let problem
-    for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+    for (let attempt = 0; attempt < 2 && !plan && allowance > 0; attempt++) {
       try {
         const planning = attachment(reference?.parts ?? [])
         const proposed = await structured<Plan>(
@@ -274,7 +293,7 @@ const planDesign = async ({
               ...(planning.images.length ? { images: planning.images } : {}),
             },
           ],
-          AbortSignal.any([signal, AbortSignal.timeout(45000)]),
+          planningSignal,
           2400,
           contextSize,
         )
@@ -288,7 +307,13 @@ const planDesign = async ({
         signal.throwIfAborted()
         problem = error
         metrics.recovery.push(diagnostic(error))
-        if (modelingError(error).contextOverflow) break
+        // 형식 오류는 교정 근거가 있을 때 재시도하고 동일 시간 초과 요청은 중지
+        if (
+          deadline.aborted ||
+          (error instanceof Error && error.name === 'TimeoutError') ||
+          modelingError(error).contextOverflow
+        )
+          break
       }
     }
     if (
@@ -302,6 +327,47 @@ const planDesign = async ({
       designWarnings.push('사진과 부품 계획의 대응을 일부 확인하지 못했습니다.')
     }
   }
+
+  return plan
+}
+
+/** 검증한 요청의 참조 자료와 설계 명세 및 후속 수정 조건 반환 */
+
+const planDesign = async (context: GenerationContext) => {
+  const { intent, inference, progress, model, signal } = context
+  const { modelRequest, stageTime, metrics } = inference
+  const {
+    prompt,
+    route,
+    localEdit,
+    shapeEdit,
+    base,
+    keepMaterials,
+    allowRemoval,
+    source,
+    rebuilding,
+    dimensions,
+    references,
+  } = intent
+
+  // 초안과 수정 후보가 같은 원본 관찰을 사용하도록 작업별로 고정
+  const evidence = await collectEvidence(context)
+  const {
+    contextSize,
+    imageData,
+    question,
+    reference,
+    photos,
+    supportsVision,
+    modelingPhotos,
+    attachment,
+    analysis,
+    designWarnings,
+    envelope,
+    projections,
+  } = evidence
+  const plan = await planAssembly(context, evidence)
+  signal.throwIfAborted()
 
   const engine = modelingEngine(
     selectModelingFamily(route, reference, plan, projections),

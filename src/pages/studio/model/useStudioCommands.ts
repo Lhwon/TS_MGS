@@ -4,6 +4,9 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-12
  */
+import { facilityRibbon, type RibbonCommandId } from '@/widgets/header/config/ribbon.config.ts'
+import type { RibbonAction } from '@/shared/ui/ribbonAction.ts'
+import { sceneCatalog } from '@/widgets/facility-studio/model/sceneContracts.ts'
 import { confirmDelete, userMessage } from '@/shared/lib/feedback.ts'
 import { nextTick, onBeforeUnmount, onMounted, type Ref } from 'vue'
 import { DEFAULT_LAYERS, type Layers } from '@/entities/map/model/view.ts'
@@ -24,7 +27,40 @@ import {
   type AppCommand,
 } from '@/shared/lib/input/commands.ts'
 
+// 실제 설비 리본에서 마우스 이벤트 없이 호출 가능한 동작만 허용
+type StudioAction = Omit<RibbonAction, 'run'> & { run: () => unknown }
+type ActiveRibbon = { actions: Record<RibbonCommandId, StudioAction>; menu: string }
+
+// 전용 입력 계약이 없는 버튼은 실제 리본의 표시명과 동일한 실행 ID로 탐색
+const custom = new Set(sceneCatalog.map((item) => item.id))
+const dialogs = new Set([
+  'scene.model-edit',
+  'scene.tutorial',
+  'scene.interior-layout',
+  'scene.light-edit',
+  'scene.project-open-folder',
+])
+const additional = Object.entries(facilityRibbon).flatMap(([menu, groups]) =>
+  groups
+    .flatMap((group) => [...group.buttons])
+    .filter((button) => !custom.has(button.id))
+    .map((button) => ({
+      id: button.id,
+      label: button.label,
+      category: '3D/' + menu,
+      menu,
+      description:
+        menu + ' 리본에서 ' + button.label + ' 실행. 사용자 입력 도구는 실제 편집 완료와 구분',
+      effect:
+        button.id === 'scene.workspace.equipment'
+          ? ('view' as const)
+          : dialogs.has(button.id)
+            ? ('dialog' as const)
+            : ('interactive' as const),
+    })),
+)
 interface StudioBindings {
+  ribbon: Readonly<Ref<ActiveRibbon | undefined>>
   mode: Ref<'map' | 'facility'>
   layers: Layers
   files: ReturnType<typeof useMapFiles>
@@ -35,7 +71,9 @@ interface StudioBindings {
   savePickerOpen: Ref<boolean>
   saveDialogOpen: Ref<boolean>
   openFacility: () => void
-  loadProjectScene: () => Promise<void>
+  loadProjectScene: (
+    commit?: import('@/shared/lib/input/commands.ts').CommandMutation,
+  ) => Promise<void>
   requestSave: (saveAs?: boolean) => Promise<boolean | undefined>
 }
 // 원본 연결 설정 단축키와 리본 명령의 대응 관계
@@ -46,6 +84,7 @@ const snapCommands = new Map([
 ])
 /** 활성 작업 화면과 파일 대화상태에 맞춘 공통 명령과 키 입력 연결 */
 export const useStudioCommands = ({
+  ribbon,
   mode,
   layers,
   files,
@@ -300,7 +339,36 @@ export const useStudioCommands = ({
    *
    * @returns 에이전트에 제공할 명령 목록
    */
+  /**
+   * 활성 메뉴에서 제공하는 실제 리본 콜백과 실행 제한 연결
+   * @returns 화면 전환 중에는 빈 목록, 설비 편집 중에는 추가 등록 명령
+   */
+  const ribbonCommands = (): AppCommand[] => {
+    const current = ribbon.value
+    if (!current || mode.value !== 'facility') return []
+    return additional.map(({ menu, ...definition }) => {
+      const action = current.actions[definition.id]
+      const reason =
+        menu !== current.menu
+          ? 'scene.menu로 ' + menu + ' 메뉴 선택 필요'
+          : !action || action.visible === false || action.disabled || facility.busy
+            ? '현재 리본에서 사용할 수 없는 기능입니다.'
+            : editor.readOnly && definition.effect !== 'view' && menu !== 'Help'
+              ? editor.editBlockReason || '읽기 전용 지도입니다.'
+              : undefined
+      return {
+        ...definition,
+        label: action?.label ?? definition.label,
+        available: !reason,
+        unavailableReason: reason,
+        // 리본 자체의 승인과 상호작용 절차 유지
+        run: () => action.run(),
+      }
+    })
+  }
+
   const createAppCommands = (): AppCommand[] => [
+    ...ribbonCommands(),
     defineAppCommand({
       id: 'workspace.mode',
       label: '2D 및 3D 화면 전환',
@@ -314,11 +382,12 @@ export const useStudioCommands = ({
         mode: { type: 'string', enum: ['map', 'facility'] },
       },
       required: ['mode'],
-      run: async ({ mode: value }) => {
+      run: async ({ mode: value }, commit) => {
         // 3D 화면 전환 전 비동기 컴포넌트 로드 및 축척 검증
         if (value === 'facility') {
           await import('@/widgets/facility-studio/ui/FacilityStudio.vue')
-          openFacility()
+          commit(openFacility)
+          await loadProjectScene(commit)
         } else {
           mode.value = 'map'
         }
@@ -328,7 +397,6 @@ export const useStudioCommands = ({
         if (mode.value !== value) throw new Error(editor.message)
 
         if (mode.value === 'facility') {
-          await loadProjectScene()
           // 비동기 화면에 명령이 등록된 후에만 다음 도구 호출 허용
           const deadline = performance.now() + 5000
           while (
@@ -440,7 +508,10 @@ export const useStudioCommands = ({
     },
   ]
   // 에이전트 명령 등록 및 컴포넌트 해제 시 사용할 등록 해제 함수 보관
-  const unregisterCommands = registerAppCommands(createAppCommands)
+  const unregisterCommands = registerAppCommands(createAppCommands, [
+    ...sceneCatalog,
+    ...additional,
+  ])
 
   onMounted(() => window.addEventListener('keydown', keyboard))
   onBeforeUnmount(() => {

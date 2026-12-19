@@ -414,7 +414,7 @@ export const useMapRibbonCommands = ({
               effect,
               available: !reason,
               unavailableReason: reason,
-              run: async () => {
+              run: async (_, commit) => {
                 if (resets[button.id] && !(await approveReset(button.id)))
                   return {
                     commandStatus: 'cancelled',
@@ -423,7 +423,7 @@ export const useMapRibbonCommands = ({
                   }
                 const before = editor.document
                 const previousMessage = editor.message
-                executeRibbonCommand(button.id)
+                commit(() => executeRibbonCommand(button.id))
                 if (effect === 'edit') {
                   const changed = before !== editor.document
                   if (changed && editor.message === previousMessage)

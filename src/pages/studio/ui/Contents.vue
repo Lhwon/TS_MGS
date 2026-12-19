@@ -289,7 +289,7 @@ const requestSave = async (saveAs = false, only = false, exiting = false) => {
  * 현재 프로젝트의 3D 설계 파일을 조회하여 비어 있는 설비 편집 화면에 로드
  * 조회 중 프로젝트 또는 편집 문서가 변경된 경우 이전 조회 결과 반영 방지
  */
-const readProjectScene = async () => {
+const readProjectScene = async (commit?: import('@/shared/lib/input/commands.ts').CommandMutation) => {
   const token = editor.projectToken
 
   // 로딩 조건과 기존 설계 또는 미저장 변경 여부 확인
@@ -336,7 +336,8 @@ const readProjectScene = async () => {
     // 설계 파일 파싱 후 현재 설비 편집 상태에 반영
     const document = parseFacilitySceneFile(file)
 
-    facility.loadDocument(document, file.name)
+    if(commit)commit(()=>facility.loadDocument(document,file.name))
+    else facility.loadDocument(document, file.name)
     facility.message = `${file.name} 설계를 불러왔습니다.`
   } catch (error) {
     // 현재 프로젝트와 일치하는 조회의 오류만 표시
@@ -353,9 +354,9 @@ const readProjectScene = async () => {
  *
  * @returns 진행 중이거나 새로 시작한 3D 설계 로딩 작업
  */
-const loadProjectScene = () => {
+const loadProjectScene = (commit?: import('@/shared/lib/input/commands.ts').CommandMutation) => {
   if (!projectSceneLoading) {
-    projectSceneLoading = readProjectScene().finally(() => {
+    projectSceneLoading = readProjectScene(commit).finally(() => {
       projectSceneLoading = undefined
     })
   }
@@ -406,6 +407,7 @@ useCloseProtection(
 )
 
 useStudioCommands({
+  ribbon: facilityRibbon,
   mode,
   layers,
   files,
@@ -428,7 +430,7 @@ watch([savePickerOpen, saveDialogOpen], ([picker, options]) => {
 })
 
 // 작업 모드 또는 지도 프로젝트가 변경되면 3D 설계의 자동 로딩 조건 확인
-watch(() => [mode.value, editor.projectToken, editor.mapRevision], loadProjectScene)
+watch(() => [mode.value, editor.projectToken, editor.mapRevision], () => loadProjectScene())
 
 watch(
   () => [

@@ -82,6 +82,7 @@ export const saveSolid = async (
   position: Point3,
   target: FacilityInstance | undefined,
   allowed: () => boolean,
+  apply: <T>(change: () => T) => T = (change) => change(),
 ) => {
   const before = studio.document
   if (
@@ -139,15 +140,17 @@ export const saveSolid = async (
     delete instance.wallOpacity
     delete instance.wallDoors
   }
-  studio.commit((doc) => {
-    if (!doc.mapRef.geometryKey) doc.mapRef = reference
-    if (target) {
-      doc.instances = doc.instances.map((item) => (item.id === target.id ? instance : item))
-      if (!doc.instances.some((item) => item.assetId === target.assetId))
-        doc.assets = doc.assets.filter((item) => item.id !== target.assetId)
-    } else doc.instances.push(instance)
-    doc.assets.push(asset)
-  })
+  apply(() =>
+    studio.commit((doc) => {
+      if (!doc.mapRef.geometryKey) doc.mapRef = reference
+      if (target) {
+        doc.instances = doc.instances.map((item) => (item.id === target.id ? instance : item))
+        if (!doc.instances.some((item) => item.assetId === target.assetId))
+          doc.assets = doc.assets.filter((item) => item.id !== target.assetId)
+      } else doc.instances.push(instance)
+      doc.assets.push(asset)
+    }),
+  )
   studio.selectedAssetId = asset.id
   studio.selectedId = id
   studio.message = '건물 형상을 적용했습니다.'

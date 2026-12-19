@@ -18,6 +18,9 @@ export interface CommandParameter {
   maxItems?: number
 }
 
+// 비동기 준비 이후 실제 문서 반영 구간만 요청 소유로 보호
+export type CommandMutation = <T>(apply: () => T) => T
+
 /** 기존 화면 동작과 실행 결과의 의미를 연결하는 기능 계약 정의 */
 export interface AppCommand {
   id: string
@@ -28,10 +31,15 @@ export interface AppCommand {
   available?: boolean
   unavailableReason?: string
   parameters?: Record<string, CommandParameter>
-  required?: string[]
-  resolves?: string[]
-  run: (args: Record<string, unknown>) => unknown | Promise<unknown>
+  required?: readonly string[]
+  resolves?: readonly string[]
+  // 실행 취소와 다시 실행처럼 이력 위치가 다음 명령의 입력인 경우에만 허용
+  repeatable?: boolean
+  run: (args: Record<string, unknown>, commit: CommandMutation) => unknown | Promise<unknown>
 }
+
+// 다른 작업 화면에서는 실행 권한을 제외한 정적 규격만 유지
+export type CommandDefinition = Omit<AppCommand, 'run' | 'available' | 'unavailableReason'>
 
 type ParameterValue<P extends CommandParameter> = P extends { enum: readonly (infer Value)[] }
   ? Value
@@ -61,24 +69,44 @@ export const defineAppCommand = <
   definition: Omit<AppCommand, 'parameters' | 'required' | 'run'> & {
     parameters: Schema
     required?: Required
-    run: (args: CommandInputs<NoInfer<Schema>, NoInfer<Required>[number]>) => Result
+    run: (
+      args: CommandInputs<NoInfer<Schema>, NoInfer<Required>[number]>,
+      commit: CommandMutation,
+    ) => Result
   },
 ): AppCommand & { run: (args: Record<string, unknown>) => Result } => ({
   ...definition,
   required: definition.required && [...definition.required],
   // 실행 진입점에서 규격과 필수 입력값을 검증한 인자 전달
-  run: (args) => definition.run(args as CommandInputs<Schema, Required[number]>),
+  run: (args, commit: CommandMutation = (apply) => apply()) =>
+    definition.run(args as CommandInputs<Schema, Required[number]>, commit),
 })
 
 /** 화면이 소유한 기능 공급자만 보관하여 별도 문서 상태 생성 방지 */
 const sources = new Map<symbol, () => AppCommand[]>()
 
+const library = new Map<string, CommandDefinition>()
+
 /** 화면 수명과 함께 실제 기능을 등록하고 해당 소유자의 해제 함수 반환 */
-export const registerAppCommands = (provide: () => AppCommand[]) => {
+export const registerAppCommands = (
+  provide: () => AppCommand[],
+  catalog: readonly CommandDefinition[] = [],
+) => {
+  // 초기 진입 이전에도 탐색 가능한 작업 화면별 명세 보관
+  for (const definition of catalog) library.set(definition.id, definition)
   const owner = Symbol()
   sources.set(owner, provide)
   return () => {
+    // 등록 해제 뒤 UI 콜백이나 현재 문서 참조가 남지 않도록 순수 명세만 보관
+    for (const {
+      run: _run,
+      available: _available,
+      unavailableReason: _reason,
+      ...spec
+    } of provide())
+      library.set(spec.id, spec)
     sources.delete(owner)
+    if (!sources.size) library.clear()
   }
 }
 
@@ -91,7 +119,10 @@ const currentCommands = () => {
 }
 
 /** 실행 함수를 노출하지 않고 기능의 매개변수와 상태만 반환 */
-const describe = ({ run: _run, ...command }: AppCommand) => ({
+const describe = ({
+  run: _run,
+  ...command
+}: Omit<AppCommand, 'run'> & Partial<Pick<AppCommand, 'run'>>) => ({
   ...command,
   available: command.available !== false,
   unavailableReason: command.available === false ? command.unavailableReason : undefined,
@@ -108,12 +139,32 @@ export const getAppCommandContracts = () => currentCommands().map(describe)
 
 /** 페이지 조회 또는 정확한 기능 식별자로 현재 지원 기능과 입력 규격 반환 */
 export const listAppCommands = (
-  options: { id?: string; query?: string; category?: string; offset?: number; limit?: number } = {},
+  options: {
+    scope?: string
+    id?: string
+    query?: string
+    category?: string
+    offset?: number
+    limit?: number
+  } = {},
 ) => {
   for (const key of ['id', 'query', 'category'] as const)
     if (options[key] !== undefined && typeof options[key] !== 'string')
       throw new Error(`${key} 검색 입력을 확인하세요.`)
-  const commands = currentCommands()
+  const all = options.scope === 'all'
+  const active = currentCommands()
+  const commands: (Omit<AppCommand, 'run'> & Partial<Pick<AppCommand, 'run'>>)[] = [...active]
+  if (all) {
+    const ids = new Set(active.map((command) => command.id))
+    for (const spec of library.values()) {
+      if (!ids.has(spec.id))
+        commands.push({
+          ...spec,
+          available: false,
+          unavailableReason: 'workspace.mode로 해당 편집 화면 전환 후 재조회 필요',
+        })
+    }
+  }
   if (options.id) {
     const command = commands.find((item) => item.id === options.id)
     if (command) return { command: describe(command) }
@@ -130,7 +181,7 @@ export const listAppCommands = (
   const query = (options.query || options.id || '').toLowerCase()
   const category = (options.category ?? '').toLowerCase()
   /** 명령의 소속 분류 판정 */
-  const inCategory = (command: AppCommand) =>
+  const inCategory = (command: CommandDefinition) =>
     !category ||
     command.category.toLowerCase() === category ||
     command.category.toLowerCase().startsWith(category + '/') ||
@@ -153,7 +204,7 @@ export const listAppCommands = (
     : 15
   const modeSwitch = commands.find((item) => item.id === 'workspace.mode')
   return {
-    scope: '현재 화면에 등록된 기능만 조회',
+    scope: all ? '전체 화면 명세 검색' : '현재 화면에 등록된 기능만 조회',
     ...(modeSwitch ? { modeSwitch: describe(modeSwitch) } : {}),
     note: '검색 결과가 없으면 기능 미지원으로 판단하지 말고 작업 화면 전환 후 다시 조회 필요. 모델이나 객체 이름은 get_map_context로 조회하고 기능 식별자와 구분 필요',
     ...(filtered.length === 0
@@ -177,27 +228,51 @@ export const listAppCommands = (
   }
 }
 
+/** 등록된 기능의 인수 제약과 실제 실패 원인을 호출자에게 전달 */
+const inputError = (
+  field: string,
+  expected: CommandParameter | undefined,
+  value: unknown,
+  reason: string,
+) =>
+  Object.assign(Error(reason), {
+    issue: {
+      field: 'arguments.' + field,
+      code: value === undefined ? 'required' : expected ? 'invalid' : 'unknown',
+      expected: expected ?? { allowed: false },
+      actualType: Array.isArray(value) ? 'array' : typeof value,
+      reason,
+    },
+  })
+
 /** 허용한 매개변수의 형식과 범위만 통과시키는 실행 경계 검증 */
 const validateParameter = (value: unknown, parameter: CommandParameter, name: string): void => {
   if (parameter.type === 'array') {
     if (!Array.isArray(value) || value.length > (parameter.maxItems ?? 200))
-      throw new Error(`${name} 목록을 확인하세요.`)
-    if (parameter.items) for (const item of value) validateParameter(item, parameter.items, name)
+      throw inputError(name, parameter, value, `${name} 목록을 확인하세요.`)
+    if (parameter.items)
+      for (const [index, item] of value.entries())
+        validateParameter(item, parameter.items, name + '[' + index + ']')
     return
   }
   if (typeof value !== parameter.type)
-    throw new Error(`${name} 입력값 형식은 ${parameter.type}입니다.`)
+    throw inputError(name, parameter, value, `${name} 입력값 형식은 ${parameter.type}입니다.`)
   if (parameter.enum && !parameter.enum.includes(value as string | number | boolean))
-    throw new Error(`${name} 입력값은 ${parameter.enum.join(', ')} 중에서 선택하세요.`)
+    throw inputError(
+      name,
+      parameter,
+      value,
+      `${name} 입력값은 ${parameter.enum.join(', ')} 중에서 선택하세요.`,
+    )
   if (
     typeof value === 'number' &&
     (!Number.isFinite(value) ||
       (parameter.minimum !== undefined && value < parameter.minimum) ||
       (parameter.maximum !== undefined && value > parameter.maximum))
   )
-    throw new Error(`${name} 범위를 확인하세요.`)
+    throw inputError(name, parameter, value, `${name} 범위를 확인하세요.`)
   if (typeof value === 'string' && value.length > 4000)
-    throw new Error(`${name} 입력 길이를 확인하세요.`)
+    throw inputError(name, parameter, value, `${name} 입력 길이를 확인하세요.`)
 }
 
 /** 실행 조건 미충족을 실행 중 오류와 구분하는 공통 거부 사유 반환 */
@@ -205,7 +280,11 @@ export const commandRejected = (message: string) =>
   Object.assign(new Error(message), { code: 'COMMAND_REJECTED' as const })
 
 /** 조회 시점 이후의 가용 상태와 입력을 다시 검증하여 기존 화면 기능 실행 */
-export const executeAppCommand = async (id: string, args: Record<string, unknown> = {}) => {
+export const executeAppCommand = async (
+  id: string,
+  args: Record<string, unknown> = {},
+  commit: CommandMutation = (apply) => apply(),
+) => {
   const previous = currentCommands()
   const command = previous.find((item) => item.id === id)
   if (!command)
@@ -220,13 +299,20 @@ export const executeAppCommand = async (id: string, args: Record<string, unknown
     if (!args || typeof args !== 'object' || Array.isArray(args))
       throw new Error('기능 입력값을 확인하세요.')
     for (const required of command.required ?? [])
-      if (args[required] === undefined) throw new Error(`${required} 입력이 필요합니다.`)
+      if (args[required] === undefined)
+        throw inputError(
+          required,
+          command.parameters?.[required],
+          undefined,
+          `${required} 입력이 필요합니다.`,
+        )
     for (const [key, value] of Object.entries(args)) {
       const parameter = command.parameters?.[key]
-      if (!parameter) throw new Error(`허용되지 않은 기능 입력입니다: ${key}`)
+      if (!parameter || !Object.hasOwn(command.parameters ?? {}, key))
+        throw inputError(key, undefined, value, `허용되지 않은 기능 입력입니다: ${key}`)
       validateParameter(value, parameter, key)
     }
-    result = await command.run(args)
+    result = await command.run(args, commit)
   } catch (cause) {
     if (cause instanceof Error) Object.assign(cause, { command: describe(command) })
     throw cause
@@ -252,6 +338,7 @@ export const executeAppCommand = async (id: string, args: Record<string, unknown
     label: command.label,
     effect: command.effect,
     resolvedCommands: command.resolves ?? [],
+    ...(command.repeatable ? { repeatable: true } : {}),
     status,
     result,
     ...(changed ? { availableCommands: next.map(({ id, label }) => ({ id, label })) } : {}),

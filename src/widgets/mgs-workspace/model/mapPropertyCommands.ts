@@ -4,6 +4,14 @@
  * 작성자: 이희원
  * 작성일자: 2026-12-13
  */
+import { confirmAction } from '@/shared/lib/feedback.ts'
+import { createGrid } from '@/features/map-editor/model/grid.ts'
+import { findNearbyNodes } from '@/features/map-editor/model/nearby.ts'
+import { assignRealIds } from '@/features/map-editor/model/realIds.ts'
+import {
+  applyAutomaticControls,
+  MAP_CONTROL_ACTIONS,
+} from '@/features/map-editor/model/automaticControls.ts'
 import { createPortGroup, syncPortGroup } from '@/entities/map/model/editing.ts'
 import { emptyAreas } from '@/entities/map/model/areas.ts'
 import { areaFields, commitAreas, patchAreaRow } from '@/features/map-editor/model/areaEditing.ts'
@@ -57,7 +65,133 @@ export const mapPropertyCommands = (
     unavailableReason: reason || undefined,
   } as const
 
+  /**
+   * 일괄 변경 승인 중 원본 지도 교체와 권한 변경 방지
+   * @param message 사용자에게 확인할 변경 범위
+   * @returns 원본 문서에 대한 승인 여부
+   */
+  const approveBatch = async (message: string) => {
+    const current = editor.captureMapContext()
+    if (!(await confirmAction({ title: '지도 일괄 변경', message, action: '적용', danger: true })))
+      return false
+    if (!current()) throw Error('지도가 변경되었습니다. 적용 대상을 다시 확인하세요.')
+    editor.requireEditable()
+    return true
+  }
+
   return [
+    defineAppCommand({
+      ...access,
+      id: 'map.grid',
+      label: '격자 노드 생성',
+      description:
+        '기존 지도에 행, 열과 X/Y 간격 및 시작 좌표(mm)로 직교 격자 추가. 중복 좌표와 개수 제한 검사',
+      resolves: ['map.ribbon.BT_make_grid'],
+      parameters: {
+        rows: { type: 'number', minimum: 1 },
+        columns: { type: 'number', minimum: 1 },
+        spacingX: { type: 'number', minimum: 1, description: '가로 간격(mm)' },
+        spacingY: { type: 'number', minimum: 1, description: '세로 간격(mm)' },
+        x: { type: 'number' },
+        y: { type: 'number' },
+      },
+      required: ['rows', 'columns', 'spacingX', 'spacingY', 'x', 'y'],
+      /** 창에서 사용하는 생성 및 중복 검사 결과를 단일 이력으로 반영 */
+      run: (options) => {
+        editor.requireEditable()
+        const before = editor.document
+        if (before.units !== 'mm') throw Error('실측 지도에서만 격자를 추가할 수 있습니다.')
+        const grid = createGrid(before, options)
+        editor.commit((map) => Object.assign(map, grid))
+        return {
+          nodesAdded: editor.document.nodes.length - before.nodes.length,
+          edgesAdded: editor.document.edges.length - before.edges.length,
+        }
+      },
+    }),
+    defineAppCommand({
+      id: 'map.nearby',
+      label: '근접 노드 검사',
+      category: '2D/Data',
+      effect: 'view',
+      description:
+        '지정한 반경(mm) 이내의 노드 쌍 수와 가장 가까운 상대 노드 및 거리 조회. 선택 상태 유지',
+      resolves: ['map.ribbon.BT_check_closer_node'],
+      parameters: { radius: { type: 'number', minimum: 0, maximum: 1e8 } },
+      required: ['radius'],
+      /** 대량 조회로 대화 기록이 넘치지 않도록 전체 건수와 일부 상세 정보 구분 */
+      run: ({ radius }) => {
+        const { nodes, pairs } = findNearbyNodes(editor.document, radius)
+        return { pairs, total: nodes.length, nodes: nodes.slice(0, 200) }
+      },
+    }),
+    defineAppCommand({
+      ...access,
+      id: 'map.real-ids',
+      label: '노드 Real ID 일괄 지정',
+      description:
+        '지정한 실제 노드를 정렬해 Real ID 지정. insert가 참이면 범위 밖의 번호도 이동 가능. 승인 필요',
+      resolves: ['map.ribbon.BT_set_real_id_in_area'],
+      parameters: {
+        nodeIds: numbers,
+        start: { type: 'number', minimum: 1 },
+        step: { type: 'number', minimum: 1 },
+        order: { type: 'string', enum: ['id', 'xy', 'yx'] },
+        insert: { type: 'boolean' },
+      },
+      required: ['nodeIds', 'start', 'step', 'order', 'insert'],
+      /** 누락된 대상에 대한 부분 채번을 차단하고 기존 오프셋 동기화 규칙 적용 */
+      run: async ({ nodeIds, ...options }, commit) => {
+        const actual = new Set(
+          editor.document.nodes
+            .filter((node) => !node.virtual && !node.curve)
+            .map((node) => node.id),
+        )
+        if (new Set(nodeIds).size !== nodeIds.length || nodeIds.some((id) => !actual.has(id)))
+          throw Error('중복 없는 실제 노드 목록이 필요합니다.')
+        const output = assignRealIds(editor.document, nodeIds, options)
+        const changes = output.map.nodes.filter(
+          (node, index) => node.realId !== editor.document.nodes[index]?.realId,
+        ).length
+        if (!changes) return { commandStatus: 'noop' }
+        if (
+          !(await approveBatch(
+            '노드 ' +
+              changes +
+              '개의 Real ID를 변경합니다.' +
+              (options.insert ? ' 기존 번호 밀기 포함' : ''),
+          ))
+        )
+          return { commandStatus: 'cancelled' }
+        commit(() => editor.commit((map) => Object.assign(map, output.map)))
+        return { changed: changes }
+      },
+    }),
+    defineAppCommand({
+      ...access,
+      id: 'map.automatic-controls',
+      label: 'Control Map Data 적용',
+      description: '전체 지도 회전 및 목표 전송과 명령 유지 설정. 승인 후 선택 작업 하나를 적용',
+      resolves: ['map.ribbon.BT_control_map_data'],
+      parameters: {
+        action: { type: 'string', enum: MAP_CONTROL_ACTIONS.map((item) => item.value) },
+      },
+      required: ['action'],
+      /** 편집기와 동일한 자동 제어 목록 및 원본 지도 참조 사용 */
+      run: async ({ action }, commit) => {
+        const selected = MAP_CONTROL_ACTIONS.find((item) => item.value === action)
+        if (!selected) throw Error('적용할 제어 항목을 확인하세요.')
+        if (!(await approveBatch('전체 지도에 다음 설정을 적용합니다. ' + selected.title)))
+          return { commandStatus: 'cancelled' }
+        const before = editor.document
+        commit(() =>
+          editor.commit((map) =>
+            Object.assign(map, applyAutomaticControls(map, action, editor.legacySource)),
+          ),
+        )
+        return { commandStatus: before === editor.document ? 'noop' : 'completed', action }
+      },
+    }),
     defineAppCommand({
       id: 'map.fields',
       label: '편집 속성 조회',

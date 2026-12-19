@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.blocks.json",
+  "compilerOptions": {
+    "rootDir": "src/shared/lib/agent"
+  },
+  "include": ["src/shared/lib/agent/toolContracts.ts"]
+}

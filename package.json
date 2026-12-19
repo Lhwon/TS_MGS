@@ -6,7 +6,7 @@
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
-    "build:electron": "tsc -p tsconfig.blocks.json && tsc -p tsconfig.electron.json",
+    "build:electron": "tsc -p tsconfig.blocks.json && tsc -p tsconfig.agent.json && tsc -p tsconfig.electron.json",
     "predev": "npm run build:electron",
     "predev:web": "npm run build:electron",
     "prestart": "npm run build:electron",
